@@ -1660,26 +1660,39 @@ function AgentMonitorPage({ ctx }) {
                         className: 'am-bar',
                         children: [
                           jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: ['本会话直接成本: ', jsx('strong', { className: 'am-orange', children: fmtMoney(sessionModal.data?.totalCostUsd, currency, fx) })] }) }),
+                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: ['总 Token: ', jsx('strong', { children: fmtNum(sessionModal.data?.totalTokens || 0) }), ` (${fmtNum(sessionModal.data?.totalApiCalls || 0)}c · in ${fmtNum(sessionModal.data?.totalInputTokens || 0)} / cache ${fmtNum(sessionModal.data?.totalCacheReadTokens || 0)} / out ${fmtNum(sessionModal.data?.totalOutputTokens || 0)})`] }) }),
                           jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: ['缓存节省: ', jsx('strong', { className: 'am-green', children: fmtMoney(sessionModal.data?.totalCacheSavingsUsd, currency, fx) })] }) })
                         ]
                       }),
                       jsxs('div', {
-                        style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 },
+                        style: { display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 10 },
                         children: [
                           jsxs('div', {
                             className: 'am-panel',
-                            style: { maxHeight: 240 },
+                            style: { maxHeight: 320 },
                             children: [
-                              jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `MODEL CALLS (${sessionModal.data?.tasks?.length || 0})` }),
+                              jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `MODEL CALLS (${sessionModal.data?.tasks?.length || 0}${(sessionModal.data?.totalTaskRows || 0) > (sessionModal.data?.tasks?.length || 0) ? ` / ${sessionModal.data.totalTaskRows}` : ''})` }),
                               jsx('div', {
                                 className: 'am-scroll',
                                 style: { fontFamily: 'var(--mono)', fontSize: 10 },
                                 children: (sessionModal.data?.tasks || []).map(t =>
                                   jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
+                                    style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' },
                                     children: [
-                                      jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: `[${t.canonicalModel || t.model}] ${t.title}` }),
-                                      jsx('span', { className: 'am-orange', style: { flexShrink: 0 }, children: fmtMoney(t.costUsd, currency, fx) })
+                                      jsxs('div', {
+                                        style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
+                                        children: [
+                                          jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: `${fmtTime(t.ts, true)} [${t.canonicalModel || t.model}] ${t.title}` }),
+                                          jsx('span', { className: 'am-orange', style: { flexShrink: 0 }, children: `${fmtMoney(t.costUsd, currency, fx)} · ${fmtNum(t.tokens)}` })
+                                        ]
+                                      }),
+                                      jsxs('div', {
+                                        style: { display: 'flex', justifyContent: 'space-between', gap: 6, fontSize: 9, color: 'var(--text-dim)' },
+                                        children: [
+                                          jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: t.detail || '' }),
+                                          jsx('span', { style: { flexShrink: 0 }, children: `in ${fmtNum(t.inputTokens || 0)} / cache ${fmtNum(t.cacheReadTokens || 0)} / out ${fmtNum(t.outputTokens || 0)}` })
+                                        ]
+                                      })
                                     ]
                                   }, t.id)
                                 )
@@ -1688,18 +1701,18 @@ function AgentMonitorPage({ ctx }) {
                           }),
                           jsxs('div', {
                             className: 'am-panel',
-                            style: { maxHeight: 240 },
+                            style: { maxHeight: 320 },
                             children: [
                               jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `TOOLS (${sessionModal.data?.connectorCalls?.length || 0})` }),
                               jsx('div', {
                                 className: 'am-scroll',
                                 style: { fontFamily: 'var(--mono)', fontSize: 10 },
-                                children: (sessionModal.data?.connectorCalls || []).slice(0, 40).map(c =>
+                                children: (sessionModal.data?.connectorCalls || []).slice(0, 60).map(c =>
                                   jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
+                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6, padding: '3px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' },
                                     children: [
-                                      jsx('span', { children: `${c.connector} · ${c.action}` }),
-                                      jsx('span', { className: 'am-mono', children: `×${c.call_count || 1}` })
+                                      jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: `${fmtTime(c.ts, true)} · ${c.connector} · ${c.action}` }),
+                                      jsx('span', { className: 'am-mono', style: { flexShrink: 0 }, children: `×${c.call_count || 1}` })
                                     ]
                                   }, c.id)
                                 )

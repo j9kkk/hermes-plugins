@@ -62,13 +62,16 @@ def test_register_hooks_match_declared_manifest():
 
 def test_extract_tokens_handles_five_buckets():
     mod = _load_module("agent_monitor_tokens_test", PLUGIN_DIR / "__init__.py")
+    # Hermes CanonicalUsage sends input_tokens (uncached) AND prompt_tokens (input + cache)
     tok = mod._extract_tokens(
         {
             "input_tokens": 100,
+            "prompt_tokens": 525,
             "output_tokens": 50,
             "cache_read_tokens": 400,
             "cache_write_tokens": 25,
             "reasoning_tokens": 15,
+            "total_tokens": 575,
         }
     )
     assert tok["input"] == 100
@@ -78,6 +81,34 @@ def test_extract_tokens_handles_five_buckets():
     assert tok["cache_total"] == 425
     assert tok["reasoning"] == 15
     assert tok["total"] == 590
+
+    # 100% cache hit (input_tokens == 0) must not fall back to prompt_tokens
+    full_hit = mod._extract_tokens(
+        {
+            "input_tokens": 0,
+            "prompt_tokens": 1000,
+            "output_tokens": 20,
+            "cache_read_tokens": 1000,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+        }
+    )
+    assert full_hit["input"] == 0
+    assert full_hit["cache_read"] == 1000
+    assert full_hit["total"] == 1020
+
+    # Raw OpenAI-style usage without input_tokens subtracts cache from prompt_tokens
+    openai_raw = mod._extract_tokens(
+        {
+            "prompt_tokens": 1200,
+            "completion_tokens": 50,
+            "cache_read_tokens": 1000,
+        }
+    )
+    assert openai_raw["input"] == 200
+    assert openai_raw["output"] == 50
+    assert openai_raw["cache_read"] == 1000
+    assert openai_raw["total"] == 1250
 
 
 def test_dashboard_api_exposes_router_and_routes():

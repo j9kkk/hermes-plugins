@@ -203,18 +203,30 @@ def _match_high_risk(command: str, cfg: dict[str, Any]) -> Optional[str]:
 def _extract_tokens(usage: Any) -> dict[str, int]:
     if not isinstance(usage, dict):
         return {"total": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning": 0, "cache_total": 0}
-    prompt = max(0, int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0))
-    completion = max(0, int(usage.get("completion_tokens") or usage.get("output_tokens") or 0))
     cache_r = max(0, int(usage.get("cache_read_tokens") or 0))
     cache_w = max(0, int(usage.get("cache_write_tokens") or 0))
     reasoning = max(0, int(usage.get("reasoning_tokens") or 0))
+    # Hermes CanonicalUsage provides `input_tokens` as UNCACHED input and
+    # `prompt_tokens = input_tokens + cache_read_tokens + cache_write_tokens`.
+    # Always prefer explicit `input_tokens` (including 0 on 100% cache hit);
+    # only fall back to `prompt_tokens - cache` for raw OpenAI-style payloads.
+    if "input_tokens" in usage and usage.get("input_tokens") is not None:
+        uncached_input = max(0, int(usage.get("input_tokens") or 0))
+    elif "prompt_tokens" in usage and usage.get("prompt_tokens") is not None:
+        uncached_input = max(0, int(usage.get("prompt_tokens") or 0) - cache_r - cache_w)
+    else:
+        uncached_input = 0
+    if "output_tokens" in usage and usage.get("output_tokens") is not None:
+        output = max(0, int(usage.get("output_tokens") or 0))
+    else:
+        output = max(0, int(usage.get("completion_tokens") or 0))
     cache_total = cache_r + cache_w
+    summed = uncached_input + output + cache_total + reasoning
     explicit_total = max(0, int(usage.get("total_tokens") or 0))
-    summed = prompt + completion + cache_total + reasoning
     return {
         "total": max(explicit_total, summed),
-        "input": prompt,
-        "output": completion,
+        "input": uncached_input,
+        "output": output,
         "cache_read": cache_r,
         "cache_write": cache_w,
         "reasoning": reasoning,
@@ -342,6 +354,18 @@ def _post_api_request(**kwargs: Any) -> None:
     tokens = tok["total"]
     tools_count = int(kwargs.get("assistant_tool_call_count") or 0)
     finish_reason = str(kwargs.get("finish_reason") or "stop")
+    call_seq = int(kwargs.get("api_call_count") or 0)
+    tool_names: list[str] = []
+    asst_msg = kwargs.get("assistant_message")
+    raw_tcs = getattr(asst_msg, "tool_calls", None) if asst_msg is not None else None
+    if isinstance(raw_tcs, (list, tuple)):
+        for tc in raw_tcs[:4]:
+            fn = getattr(tc, "function", None) if not isinstance(tc, dict) else tc.get("function")
+            tname = (getattr(fn, "name", None) if not isinstance(fn, dict) else fn.get("name")) if fn is not None else None
+            if not tname and isinstance(tc, dict):
+                tname = tc.get("name")
+            if tname:
+                tool_names.append(str(tname))
     fallback_ws, fallback_path = _detect_workspace(platform)
     agent_tag = _detect_profile_agent()
 
@@ -350,6 +374,16 @@ def _post_api_request(**kwargs: Any) -> None:
         prompt = meta.get("prompt") or f"Hermes {platform} turn"
         ws = meta.get("workspace") or fallback_ws
         ws_path = meta.get("workspace_path") or fallback_path
+
+    detail_parts = []
+    if call_seq > 0:
+        detail_parts.append(f"#{call_seq}")
+    if tool_names:
+        extra = f"+{tools_count - len(tool_names)}" if tools_count > len(tool_names) else ""
+        detail_parts.append(f"tools: {', '.join(tool_names)}{extra}")
+    else:
+        detail_parts.append(finish_reason)
+    detail_parts.append(f"in:{tok['input']} cache:{tok['cache_read']} out:{tok['output']}")
 
     _emit(
         "/api/events/task",
@@ -365,7 +399,7 @@ def _post_api_request(**kwargs: Any) -> None:
             "channel": platform.lower() or "hermes",
             "connector": _classify_connector("", platform),
             "title": prompt,
-            "detail": f"{model} · {finish_reason} · {tools_count} tools",
+            "detail": " · ".join(detail_parts),
             "latencyMs": latency_ms,
             "toolsCount": max(1, tools_count),
             "apiCalls": 1,
