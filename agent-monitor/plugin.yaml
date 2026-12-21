@@ -1,0 +1,24 @@
+name: agent-monitor
+label: "监控看板"
+kind: standalone
+version: 1.1.0
+author: j9kkk
+homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
+description: >
+  Real-time AI Agent telemetry HUD & multi-dimensional cost ledger (Projects,
+  Kanban Chains, Sessions, Official Pricing) for Hermes Agent, Hermes Web
+  Dashboard, and Hermes Desktop.
+tags: [telemetry, monitoring, cost-ledger, dashboard, desktop]
+provides_tools: []
+provides_hooks:
+  - on_session_start
+  - on_session_end
+  - pre_llm_call
+  - post_llm_call
+  - post_api_request
+  - post_auxiliary_call
+  - api_request_error
+  - pre_tool_call
+  - post_tool_call
+  - pre_approval_request
+  - post_approval_response

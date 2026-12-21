@@ -1,0 +1,15 @@
+{
+  "endpoint": "http://127.0.0.1:8787",
+  "approval_mode": "observe",
+  "approval_timeout_ms": 25000,
+  "on_timeout": "escalate",
+  "high_risk_patterns": [
+    "\\brm\\s+-[a-zA-Z]*r[a-zA-Z]*f\\b",
+    "\\bgit\\s+push\\b.*(--force|-f\\b)",
+    "\\bchmod\\s+777\\b",
+    "\\bcurl\\b.*\\|\\s*(sh|bash)\\b",
+    "\\bwget\\b.*\\|\\s*(sh|bash)\\b",
+    "\\bdd\\s+if=",
+    "\\bmkfs\\b|\\bshutdown\\b|\\breboot\\b"
+  ]
+}
