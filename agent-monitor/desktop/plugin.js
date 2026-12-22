@@ -87,6 +87,20 @@ const SCOPED_CSS = `
   font-size: 12px;
   height: 100%;
   width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.am-win-spacer {
+  flex-shrink: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.am-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 12px 14px 16px;
@@ -94,6 +108,13 @@ const SCOPED_CSS = `
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.am-root[data-has-win-spacer="1"] .am-body {
+  padding-top: 6px;
+}
+.am-bar button, .am-bar input, .am-bar select, .am-bar .am-kpi-cost,
+.am-filters button, .am-filters input, .am-filters select {
+  -webkit-app-region: no-drag;
 }
 
 .am-root[data-theme="hud"] {
@@ -258,19 +279,100 @@ const SCOPED_CSS = `
 .am-root[data-theme="hud"] .am-chip { border-color: var(--am-border-hi); background: rgba(255, 107, 43, 0.08); }
 .am-bar-track { height: 7px; background: var(--am-bar-track); border-radius: 3px; overflow: hidden; }
 .am-bar-fill { height: 100%; background: var(--am-bar-fill); border-radius: 3px; }
-.am-deliverable {
-  position: absolute; right: 12px; bottom: 10px;
-  background: color-mix(in srgb, var(--am-surface) 92%, transparent);
-  backdrop-filter: blur(6px);
-  border: 1px solid var(--am-border-hi); border-radius: var(--am-radius-ctrl);
-  padding: 6px 9px; max-width: 240px; pointer-events: none;
+.am-ftabs {
+  display: inline-flex; gap: 2px; padding: 2px;
+  border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl); background: var(--am-surface-2);
+}
+.am-ftabs button {
+  background: transparent; border: none; color: var(--am-text-dim);
+  font-family: var(--am-sans); font-size: 10px; font-weight: 600;
+  padding: 2px 7px; border-radius: calc(var(--am-radius-ctrl) - 2px); cursor: pointer; transition: all .14s ease;
+}
+.am-ftabs button:hover { color: var(--am-text); }
+.am-ftabs button.active { background: var(--am-surface); color: var(--am-accent); box-shadow: inset 0 0 0 1px var(--am-accent-border); }
+.am-root[data-theme="hud"] .am-ftabs { background: #120e0c; border-color: var(--am-border-hi); }
+.am-root[data-theme="hud"] .am-ftabs button { font-family: var(--am-mono); }
+.am-root[data-theme="hud"] .am-ftabs button.active { background: var(--am-accent); color: #120905; box-shadow: none; }
+.am-fstage {
+  position: relative; flex: 1; width: 100%; min-height: 320px; cursor: grab; overflow: hidden;
+}
+.am-fstage:active { cursor: grabbing; }
+.am-fstage canvas { display: block; width: 100%; height: 100%; }
+.am-frail {
+  position: absolute; top: 4px; bottom: 4px; width: clamp(166px, 27%, 224px);
+  display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+  pointer-events: none; z-index: 2;
+}
+.am-frail-l { left: 0; }
+.am-frail-r { right: 0; width: clamp(174px, 28.5%, 236px); }
+.am-fcard {
+  background: color-mix(in srgb, var(--am-surface) 84%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  padding: 6px 8px; pointer-events: auto;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.am-root[data-theme="hud"] .am-fcard {
+  background: rgba(13, 11, 10, 0.84); border-color: var(--am-border-hi);
+}
+.am-fcard-h {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-family: var(--am-mono); font-size: 9px; font-weight: 700;
+  color: var(--am-text-dim); letter-spacing: .04em;
+}
+.am-frow {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 2px 4px; margin: 0 -4px; border-radius: var(--am-radius-chip);
+  transition: background .12s ease, box-shadow .12s ease;
+}
+.am-frow.am-fclick { cursor: pointer; }
+.am-frow.am-fclick:hover { background: var(--am-surface-hover); }
+.am-frow.am-factive { background: var(--am-surface-active); box-shadow: inset 0 0 0 1px var(--am-accent-border); }
+.am-frow-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-family: var(--am-mono); font-size: 10px; font-variant-numeric: tabular-nums;
+}
+.am-fname {
+  color: var(--am-text); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.am-fval { color: var(--am-text-2); flex-shrink: 0; font-size: 9.5px; }
+.am-fbar { height: 4px; background: var(--am-bar-track); border-radius: 2px; overflow: hidden; }
+.am-fbar-fill { height: 100%; border-radius: 2px; background: var(--am-accent); transition: width .25s ease; }
+.am-fstack { height: 6px; display: flex; border-radius: 3px; overflow: hidden; background: var(--am-bar-track); gap: 1px; }
+.am-fkv {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-family: var(--am-mono); font-size: 10px; font-variant-numeric: tabular-nums;
+}
+.am-fdeliv {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 4px 6px; border-radius: var(--am-radius-chip);
+  background: var(--am-surface-2); border: 1px solid var(--am-border);
+  cursor: pointer; transition: border-color .12s ease, background .12s ease;
+}
+.am-fdeliv:hover { border-color: var(--am-accent-border); background: var(--am-surface-hover); }
+.am-fdeliv-t {
+  font-size: 10px; color: var(--am-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.am-fdeliv-go {
+  background: transparent; border: 1px solid var(--am-border); color: var(--am-text-2);
+  font-family: var(--am-mono); font-size: 9px; padding: 0 4px; border-radius: 3px; cursor: pointer; flex-shrink: 0;
+}
+.am-fdeliv-go:hover { border-color: var(--am-accent); color: var(--am-accent); }
+.am-fbottom-hint {
+  position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%);
+  font-family: var(--am-mono); font-size: 9.5px; color: var(--am-text-dim);
+  background: color-mix(in srgb, var(--am-surface) 76%, transparent);
+  backdrop-filter: blur(4px); padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--am-border); pointer-events: none; z-index: 2; white-space: nowrap;
 }
 .am-callout {
-  position: absolute; right: 14px; top: 48%; transform: translateY(-50%); width: 235px;
+  position: relative; width: 100%; pointer-events: auto;
   background: color-mix(in srgb, var(--am-surface) 95%, transparent);
   backdrop-filter: blur(8px);
-  border: 1px solid var(--am-red-border); border-radius: var(--am-radius-panel);
-  padding: 9px 11px; z-index: 4; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--am-red-border); border-radius: var(--am-radius-ctrl);
+  padding: 8px 9px; z-index: 4; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
 }
 .am-root[data-theme="hud"] .am-callout {
   background: rgba(16, 10, 10, 0.94); border-color: rgba(244, 63, 94, 0.65); box-shadow: 0 0 22px rgba(244, 63, 94, 0.22);
@@ -300,20 +402,30 @@ const SCOPED_CSS = `
 }
 .am-modal-bg {
   position: fixed; inset: 0; background: var(--am-backdrop); backdrop-filter: blur(4px); z-index: 9999;
-  display: grid; place-items: center; padding: 16px;
+  display: grid; place-items: center; padding: max(16px, var(--am-win-inset-top, 0px)) 16px 16px;
 }
 .am-modal {
   width: min(860px, 94vw); max-height: 85vh; overflow-y: auto;
   background: var(--am-surface); border: 1px solid var(--am-border-hi); border-radius: 10px; padding: 14px 16px;
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.36);
 }
+@media (max-width: 1280px) {
+  .am-frail { width: 162px; }
+  .am-frail-r { width: 172px; }
+}
 @media (max-width: 1120px) {
   .am-grid { grid-template-columns: 1fr; grid-template-rows: auto; }
   .am-p-worker, .am-p-tp, .am-p-funnel, .am-mid-right, .am-p-trace, .am-p-conn, .am-p-sb { grid-column: 1 / -1; grid-row: auto; }
   .am-p-worker, .am-p-tp { min-height: 175px; }
-  .am-p-funnel { min-height: 390px; }
+  .am-p-funnel { min-height: 410px; }
   .am-cost-kpis { grid-template-columns: repeat(2, 1fr); }
   .am-cost-charts { grid-template-columns: 1fr; height: auto; }
+}
+@media (max-width: 780px) {
+  .am-fstage { min-height: 240px; display: flex; flex-direction: column; gap: 6px; }
+  .am-fstage canvas { height: 220px; }
+  .am-frail { position: static; width: 100%; pointer-events: auto; }
+  .am-fbottom-hint { display: none; }
 }
 `
 
@@ -673,14 +785,39 @@ function drawCostTrend(canvas, series, mult, sym, themeMode) {
 }
 
 // ---------------------------------------------------------------------------
-// 3D Fiber Work Funnel Component
+// 3D Fiber Work Funnel Component (Preserves luminous 3D hyperboloid centerpiece
+// with real telemetry left/right HUD rails and workflow/token mode switching)
 // ---------------------------------------------------------------------------
-function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinText, themeMode }) {
+function Funnel3D({
+  pendingApproval,
+  onDecision,
+  recentDone,
+  funnel,
+  funnelMode,
+  kpis,
+  filters,
+  providerColors,
+  currency,
+  fx,
+  onSpinState,
+  onToggleWorkspace,
+  onToggleModel,
+  onOpenSession,
+  onOpenDetail,
+  themeMode,
+}) {
   const canvasRef = useRef(null)
   const pendingRef = useRef(Boolean(pendingApproval))
   const themeModeRef = useRef(themeMode)
+  const modeRef = useRef(funnelMode)
+  const flowMetaRef = useRef({ tpm: 0, cacheRatio: 0 })
   pendingRef.current = Boolean(pendingApproval)
   themeModeRef.current = themeMode
+  modeRef.current = funnelMode
+  flowMetaRef.current = {
+    tpm: Number(kpis?.recentTasksPerMin || 0),
+    cacheRatio: Math.max(0, Math.min(1, Number(funnel?.tokens?.cacheHitPct || kpis?.cacheHitPct || 0) / 100)),
+  }
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -698,22 +835,34 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
       rs: 0.9 + (i % 9) * 0.02,
       br: 0.16 + ((i * 37) % 100) / 260,
     }))
-    const parts = Array.from({ length: 120 }, () => ({
+    const parts = Array.from({ length: 120 }, (_, i) => ({
       y: Math.random() * 2 - 1,
-      sp: 0.0045 + Math.random() * 0.008,
+      sp: 0.0045 + Math.random() * 0.0075,
       a: Math.random() * Math.PI * 2,
       tw: (Math.random() > 0.5 ? 1 : -1) * 1.6,
       sz: 0.9 + Math.random() * 1.6,
+      slot: i / 120,
     }))
 
-    const onDown = (e) => { dragging = true; lx = e.clientX; ly = e.clientY }
+    const emitSpin = (isDragging) => {
+      if (!onSpinState) return
+      const deg = (((spin * 180) / Math.PI) % 360 + 360) % 360
+      onSpinState({ dragging: isDragging, deg })
+    }
+
+    const onDown = (e) => { dragging = true; lx = e.clientX; ly = e.clientY; emitSpin(true) }
     const onMove = (e) => {
       if (!dragging) return
       spin += (e.clientX - lx) * 0.008
       tilt = Math.max(-0.55, Math.min(0.65, tilt + (e.clientY - ly) * 0.005))
       lx = e.clientX; ly = e.clientY
+      emitSpin(true)
     }
-    const onUp = () => { dragging = false }
+    const onUp = () => {
+      if (!dragging) return
+      dragging = false
+      emitSpin(false)
+    }
     canvas.addEventListener('pointerdown', onDown)
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -731,6 +880,7 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
 
     let frameIdx = 0
     let pal = readCanvasTheme(canvas, themeModeRef.current)
+    let greenRgb = resolveVarRgb(canvas, 'var(--am-green)', { r: 31, g: 138, b: 101 })
     let lastMode = themeModeRef.current
     const tick = () => {
       const prep = prepCanvas(canvas)
@@ -738,10 +888,17 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
         const { w, h } = prep
         if (frameIdx % 20 === 0 || lastMode !== themeModeRef.current) {
           pal = readCanvasTheme(canvas, themeModeRef.current)
+          greenRgb = resolveVarRgb(canvas, 'var(--am-green)', { r: 31, g: 138, b: 101 })
           lastMode = themeModeRef.current
         }
-        if (!dragging) spin += 0.0042
-        const cx = w * 0.44, cy = h * 0.51, sc = Math.min(w * 0.42, h * 0.48)
+        const meta = flowMetaRef.current
+        const speedMult = Math.min(1.55, 0.85 + Math.log1p(Math.max(0, meta.tpm)) * 0.22)
+        if (!dragging) spin += 0.0042 * (0.9 + (speedMult - 0.85) * 0.25)
+
+        // Centered cleanly between left and right HUD rails
+        const cx = w * 0.5
+        const cy = h * 0.49
+        const sc = Math.min(w * 0.34, h * 0.47)
         const baseColor = pal.isHud ? { r: 255, g: 175, b: 115 } : pal.accent
         const midColor = pal.isHud
           ? { r: 255, g: 232, b: 204 }
@@ -785,16 +942,21 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
           ctx.strokeStyle = g
           ctx.stroke()
         }
+        const isTokenView = modeRef.current === 'tokens'
         for (const pt of parts) {
-          pt.y += pt.sp
+          pt.y += pt.sp * speedMult
           if (pt.y > 1.04) { pt.y = -1.02; pt.a = Math.random() * Math.PI * 2 }
           const r = hRad(pt.y) * 0.95
           const th = pt.a + pt.tw * pt.y * 0.5
           const q = proj(Math.cos(th) * r, pt.y * 0.95, Math.sin(th) * r, cx, cy, sc)
           const nw = 1 - Math.min(1, Math.abs(pt.y))
+          const isCachedPt = isTokenView && pt.slot < meta.cacheRatio
+          const ptColor = isCachedPt
+            ? (pal.isLight ? greenRgb : mixRgb(greenRgb, { r: 220, g: 255, b: 235 }, 0.35))
+            : (pal.isLight ? midColor : (pal.isHud ? { r: 255, g: 215, b: 165 } : midColor))
           ctx.beginPath()
           ctx.arc(q.sx, q.sy, pt.sz * q.p, 0, Math.PI * 2)
-          ctx.fillStyle = rgbaOf(pal.isLight ? midColor : (pal.isHud ? { r: 255, g: 215, b: 165 } : midColor), (pal.isLight ? 0.28 : 0.25) + nw * (pal.isLight ? 0.58 : 0.72))
+          ctx.fillStyle = rgbaOf(ptColor, (pal.isLight ? 0.28 : 0.25) + nw * (pal.isLight ? 0.58 : 0.72))
           ctx.fill()
         }
         const core = proj(0, 0, 0, cx, cy, sc)
@@ -810,10 +972,6 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
         ctx.restore()
 
         frameIdx += 1
-        if (frameIdx % 6 === 0 && onSpinText) {
-          const deg = (((spin * 180) / Math.PI) % 360 + 360) % 360
-          onSpinText(`2,200 FIBERS · SPIN ${deg.toFixed(1)}°`)
-        }
       }
       raf = requestAnimationFrame(tick)
     }
@@ -824,40 +982,547 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
-  }, [onSpinText])
+  }, [onSpinState])
+
+  const channels = funnel?.channels || []
+  const topWs = funnel?.topWorkspaces || []
+  const topModels = funnel?.topModels || []
+  const stages = funnel?.stages || {
+    signals: kpis?.inboundItems || 0,
+    apiCalls: kpis?.totalTasks || 0,
+    autoPassed: Math.max(0, (kpis?.totalTasks || 0) - (kpis?.askedCount || 0)),
+    asked: kpis?.askedCount || 0,
+    blocked: kpis?.blockedSandbox || 0,
+    delivered: kpis?.outboundDeliverables || 0,
+  }
+  const tok = funnel?.tokens || {
+    total: kpis?.totalTokens || 0,
+    input: 0,
+    cacheRead: kpis?.totalCacheTokens || 0,
+    cacheWrite: 0,
+    output: 0,
+    reasoning: 0,
+    cacheHitPct: kpis?.cacheHitPct || 0,
+    cacheSavingsUsd: kpis?.totalCacheSavingsUsd || 0,
+  }
+
+  const maxChanCalls = Math.max(1, ...channels.map(c => c.calls || 0))
+  const maxWsCost = Math.max(0.0001, ...topWs.map(w => w.costUsd || 0))
+  const maxWsCalls = Math.max(1, ...topWs.map(w => w.calls || 0))
+  const maxModelCost = Math.max(0.0001, ...topModels.map(m => m.costUsd || 0))
+
+  const tokSum = Math.max(1, tok.cacheRead + tok.input + tok.cacheWrite + tok.output + tok.reasoning)
+  const cacheShare = Math.round((tok.cacheRead / tokSum) * 100)
+  const inputShare = Math.round(((tok.input + tok.cacheWrite) / tokSum) * 100)
+  const outputShare = Math.max(0, 100 - cacheShare - inputShare)
+
+  const sigBase = Math.max(1, stages.signals)
+  const callBarPct = stages.apiCalls > 0 ? Math.max(22, Math.min(86, Math.round((stages.apiCalls / sigBase) * 100))) : 0
+  const gateBarPct = stages.apiCalls > 0 ? Math.max(18, Math.round((stages.autoPassed / Math.max(1, stages.apiCalls)) * callBarPct)) : 0
+  const delivBarPct = stages.delivered > 0 ? Math.max(16, Math.round((stages.delivered / Math.max(1, stages.apiCalls)) * callBarPct)) : 0
+
+  const tokenBreakdown = [
+    { key: 'cacheRead', label: 'Cache 读', val: tok.cacheRead, color: 'var(--am-green)' },
+    { key: 'input', label: '新输入 In', val: tok.input, color: 'var(--am-accent)' },
+    { key: 'output', label: '输出 Out', val: tok.output, color: 'var(--am-chart-3)' },
+    tok.reasoning > 0
+      ? { key: 'reasoning', label: '推理 Reas', val: tok.reasoning, color: 'var(--am-chart-4)' }
+      : { key: 'cacheWrite', label: 'Cache 写', val: tok.cacheWrite, color: 'var(--am-chart-4)' },
+  ]
 
   return jsxs('div', {
-    className: 'am-cwrap',
-    style: { minHeight: 320, cursor: 'grab' },
+    className: 'am-fstage',
     children: [
       jsx('canvas', { ref: canvasRef }),
-      pendingApproval ? jsxs('div', {
-        className: 'am-callout',
-        children: [
-          jsxs('div', {
-            className: 'am-mono am-red',
-            style: { fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 },
-            children: [jsx('span', { className: 'am-dot am-dot-r' }), 'APPROVAL · WAITING 等你点头']
-          }),
-          jsx('div', { style: { fontSize: 11, marginBottom: 7 }, children: `${pendingApproval.id} · ${pendingApproval.title}` }),
-          jsxs('div', {
-            style: { display: 'flex', gap: 6 },
-            children: [
-              jsx('button', { className: 'am-gbtn am-gbtn-ok', onClick: () => onDecision(pendingApproval.id, 'approve'), children: '批准放行' }),
-              jsx('button', { className: 'am-gbtn am-gbtn-no', onClick: () => onDecision(pendingApproval.id, 'deny'), children: '拒绝拦截' })
+
+      // LEFT RAIL: INTAKE (Channels + Top Workspaces | Token Composition + Top Models)
+      jsxs('div', {
+        className: 'am-frail am-frail-l',
+        children: funnelMode === 'tokens'
+          ? [
+              jsxs('div', {
+                className: 'am-fcard',
+                children: [
+                  jsxs('div', {
+                    className: 'am-fcard-h',
+                    children: [
+                      jsx('span', { children: 'IN · TOKEN 构成' }),
+                      jsx('span', { className: 'am-orange', children: fmtNum(tok.total) })
+                    ]
+                  }),
+                  ...tokenBreakdown.map(item => {
+                    const pct = tokSum > 0 ? ((item.val / tokSum) * 100) : 0
+                    const w = item.val > 0 ? Math.max(3, Math.round(pct)) : 0
+                    return jsxs('div', {
+                      className: 'am-frow',
+                      children: [
+                        jsxs('div', {
+                          className: 'am-frow-top',
+                          children: [
+                            jsx('span', { className: 'am-fname', children: item.label }),
+                            jsx('span', { className: 'am-fval', children: `${fmtNum(item.val)} · ${pct >= 1 ? pct.toFixed(0) : pct.toFixed(1)}%` })
+                          ]
+                        }),
+                        jsx('div', {
+                          className: 'am-fbar',
+                          children: jsx('div', { className: 'am-fbar-fill', style: { width: `${w}%`, background: item.color } })
+                        })
+                      ]
+                    }, item.key)
+                  })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-fcard',
+                children: [
+                  jsxs('div', {
+                    className: 'am-fcard-h',
+                    children: [
+                      jsx('span', { children: 'TOP 模型' }),
+                      jsx('span', { children: '点击筛选' })
+                    ]
+                  }),
+                  ...(topModels.length > 0
+                    ? topModels.slice(0, 4).map(m => {
+                        const active = filters?.model === m.name
+                        const w = m.costUsd > 0 ? Math.max(6, Math.round((m.costUsd / maxModelCost) * 100)) : 8
+                        return jsxs('div', {
+                          className: `am-frow am-fclick ${active ? 'am-factive' : ''}`,
+                          onClick: () => onToggleModel && onToggleModel(m.name),
+                          title: `${m.name} · ${fmtNum(m.calls)} calls · ${fmtNum(m.tokens)} tok`,
+                          children: [
+                            jsxs('div', {
+                              className: 'am-frow-top',
+                              children: [
+                                jsx('span', { className: 'am-fname', children: m.name }),
+                                jsx('span', { className: 'am-fval am-orange', children: `${fmtMoney(m.costUsd, currency, fx)} · ${m.pct}%` })
+                              ]
+                            }),
+                            jsx('div', {
+                              className: 'am-fbar',
+                              children: jsx('div', { className: 'am-fbar-fill', style: { width: `${w}%`, background: providerColors?.[m.provider] || 'var(--am-accent)' } })
+                            })
+                          ]
+                        }, m.name)
+                      })
+                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: '暂无模型数据' })])
+                ]
+              })
             ]
-          })
-        ]
-      }) : null,
-      lastDone ? jsxs('div', {
-        className: 'am-deliverable',
+          : [
+              jsxs('div', {
+                className: 'am-fcard',
+                children: [
+                  jsxs('div', {
+                    className: 'am-fcard-h',
+                    children: [
+                      jsx('span', { children: 'IN · 真实入口渠道' }),
+                      jsx('span', { children: `${channels.length} 源` })
+                    ]
+                  }),
+                  ...(channels.length > 0
+                    ? channels.slice(0, 4).map(c => {
+                        const w = Math.max(6, Math.round(((c.calls || 0) / maxChanCalls) * 100))
+                        return jsxs('div', {
+                          className: 'am-frow',
+                          title: `${c.name}: ${c.calls.toLocaleString()} calls · ${fmtMoney(c.costUsd, currency, fx)}`,
+                          children: [
+                            jsxs('div', {
+                              className: 'am-frow-top',
+                              children: [
+                                jsx('span', { className: 'am-fname', children: c.name }),
+                                jsx('span', { className: 'am-fval', children: `${fmtNum(c.calls)} · ${c.pct}%` })
+                              ]
+                            }),
+                            jsx('div', {
+                              className: 'am-fbar',
+                              children: jsx('div', { className: 'am-fbar-fill', style: { width: `${w}%` } })
+                            })
+                          ]
+                        }, c.name)
+                      })
+                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: '等待流量接入...' })])
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-fcard',
+                children: [
+                  jsxs('div', {
+                    className: 'am-fcard-h',
+                    children: [
+                      jsx('span', { children: 'TOP 工作区' }),
+                      jsx('span', { children: filters?.workspace ? '已筛选' : '点击筛选' })
+                    ]
+                  }),
+                  ...(topWs.length > 0
+                    ? topWs.slice(0, 4).map(ws => {
+                        const active = filters?.workspace === ws.name
+                        const useCost = maxWsCost > 0.001 && ws.costUsd > 0
+                        const w = useCost
+                          ? Math.max(6, Math.round((ws.costUsd / maxWsCost) * 100))
+                          : Math.max(6, Math.round(((ws.calls || 0) / maxWsCalls) * 100))
+                        return jsxs('div', {
+                          className: `am-frow am-fclick ${active ? 'am-factive' : ''}`,
+                          onClick: () => onToggleWorkspace && onToggleWorkspace(ws.name),
+                          title: `${ws.name} · ${ws.sessions} sessions · ${fmtNum(ws.calls)} calls`,
+                          children: [
+                            jsxs('div', {
+                              className: 'am-frow-top',
+                              children: [
+                                jsx('span', { className: 'am-fname', children: ws.name }),
+                                jsx('span', { className: 'am-fval am-orange', children: useCost ? fmtMoney(ws.costUsd, currency, fx) : `${fmtNum(ws.calls)} calls` })
+                              ]
+                            }),
+                            jsx('div', {
+                              className: 'am-fbar',
+                              children: jsx('div', { className: 'am-fbar-fill', style: { width: `${w}%`, background: active ? 'var(--am-green)' : 'var(--am-accent)' } })
+                            })
+                          ]
+                        }, ws.name)
+                      })
+                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: '暂无工作区记录' })])
+                ]
+              })
+            ]
+      }),
+
+      // RIGHT RAIL: PIPELINE & DELIVERABLES (or Approval Gate Callout when waiting)
+      jsxs('div', {
+        className: 'am-frail am-frail-r',
         children: [
-          jsx('div', { className: 'am-mono am-orange', style: { fontWeight: 700 }, children: `${lastDone.workspace} · ${lastDone.canonicalModel || lastDone.model}` }),
-          jsx('div', { className: 'am-mono', children: `${fmtMoney(lastDone.costUsd, currency, fx)} · ${fmtNum(lastDone.tokens)} tok` })
+          pendingApproval ? jsxs('div', {
+            className: 'am-callout',
+            children: [
+              jsxs('div', {
+                className: 'am-mono am-red',
+                style: { fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 },
+                children: [jsx('span', { className: 'am-dot am-dot-r' }), 'APPROVAL · WAITING 等你点头']
+              }),
+              jsx('div', { style: { fontSize: 11, marginBottom: 7 }, children: `${pendingApproval.id} · ${pendingApproval.title}` }),
+              jsxs('div', {
+                style: { display: 'flex', gap: 6 },
+                children: [
+                  jsx('button', { className: 'am-gbtn am-gbtn-ok', onClick: () => onDecision(pendingApproval.id, 'approve'), children: '批准放行' }),
+                  jsx('button', { className: 'am-gbtn am-gbtn-no', onClick: () => onDecision(pendingApproval.id, 'deny'), children: '拒绝拦截' })
+                ]
+              })
+            ]
+          }) : null,
+
+          ...(funnelMode === 'tokens'
+            ? [
+                jsxs('div', {
+                  className: 'am-fcard',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-fcard-h',
+                      children: [
+                        jsx('span', { children: 'CACHE · 缓存压缩核心' }),
+                        jsx('span', { className: 'am-green', children: `省 ${fmtMoney(tok.cacheSavingsUsd, currency, fx)}` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', margin: '1px 0 2px' },
+                      children: [
+                        jsx('span', { className: 'am-green', style: { fontFamily: 'var(--mono)', fontSize: 19, fontWeight: 800 }, children: `${Number(tok.cacheHitPct || 0).toFixed(1)}%` }),
+                        jsx('span', { className: 'am-mono', children: 'PROMPT CACHE HIT' })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-fstack',
+                      children: [
+                        jsx('div', { style: { width: `${cacheShare}%`, background: 'var(--am-green)' }, title: `Cache Read ${cacheShare}%` }),
+                        jsx('div', { style: { width: `${inputShare}%`, background: 'var(--am-accent)' }, title: `Input ${inputShare}%` }),
+                        jsx('div', { style: { width: `${outputShare}%`, background: 'var(--am-chart-3)' }, title: `Output ${outputShare}%` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-fkv',
+                      style: { fontSize: 9, color: 'var(--am-text-dim)' },
+                      children: [
+                        jsx('span', { children: `Cache ${cacheShare}%` }),
+                        jsx('span', { children: `In ${inputShare}%` }),
+                        jsx('span', { children: `Out ${outputShare}%` })
+                      ]
+                    })
+                  ]
+                }),
+                jsxs('div', {
+                  className: 'am-fcard',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-fcard-h',
+                      children: [
+                        jsx('span', { children: 'UNIT COST · 单价效率' }),
+                        jsx('span', { children: `${fmtNum(funnel?.activeSessions || 0)} SESS` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-fkv',
+                      children: [
+                        jsx('span', { className: 'am-mono', children: '有效均价 / 1M tok' }),
+                        jsx('strong', { className: 'am-orange', children: fmtMoney(funnel?.effectiveUsdPerMTok || 0, currency, fx) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-fkv',
+                      children: [
+                        jsx('span', { className: 'am-mono', children: '均次 API 调用' }),
+                        jsx('strong', { children: fmtMoney(funnel?.avgCostPerCallUsd || 0, currency, fx) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-fkv',
+                      children: [
+                        jsx('span', { className: 'am-mono', children: '单会话均耗' }),
+                        jsx('strong', { children: fmtMoney(funnel?.avgCostPerSessionUsd || 0, currency, fx) })
+                      ]
+                    })
+                  ]
+                }),
+                jsxs('div', {
+                  className: 'am-fcard',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-fcard-h',
+                      children: [
+                        jsx('span', { children: 'TOP 消耗项目' }),
+                        jsx('span', { children: '点击筛选' })
+                      ]
+                    }),
+                    ...(topWs.length > 0
+                      ? topWs.slice(0, 3).map(ws => {
+                          const active = filters?.workspace === ws.name
+                          return jsxs('div', {
+                            className: `am-frow am-fclick ${active ? 'am-factive' : ''}`,
+                            onClick: () => onToggleWorkspace && onToggleWorkspace(ws.name),
+                            children: [
+                              jsxs('div', {
+                                className: 'am-frow-top',
+                                children: [
+                                  jsx('span', { className: 'am-fname', children: ws.name }),
+                                  jsx('span', { className: 'am-fval am-orange', children: `${fmtMoney(ws.costUsd, currency, fx)} · ${ws.pct}%` })
+                                ]
+                              })
+                            ]
+                          }, ws.name)
+                        })
+                      : [jsx('div', { className: 'am-mono', children: '暂无项目花费' })])
+                  ]
+                })
+              ]
+            : [
+                !pendingApproval ? jsxs('div', {
+                  className: 'am-fcard',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-fcard-h',
+                      children: [
+                        jsx('span', { children: 'PIPELINE · 漏斗转化' }),
+                        jsx('span', { className: 'am-orange', children: `${(funnel?.toolsPerCall || 0).toFixed(1)} tools/call` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-frow',
+                      children: [
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: '① 输入信号' }), jsx('span', { className: 'am-fval', children: fmtNum(stages.signals) })] }),
+                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: stages.signals > 0 ? '100%' : '0%' } }) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-frow',
+                      children: [
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: '② 模型调用' }), jsx('span', { className: 'am-fval', children: fmtNum(stages.apiCalls) })] }),
+                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${callBarPct}%` } }) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-frow',
+                      children: [
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: '③ 安全门控' }), jsx('span', { className: 'am-fval am-green', children: `${Number(kpis?.autoRate ?? 100).toFixed(1)}% · 拦 ${stages.blocked}` })] }),
+                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${gateBarPct}%`, background: stages.blocked > 0 ? 'var(--am-amber)' : 'var(--am-green)' } }) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-frow',
+                      children: [
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: '④ 完成交付' }), jsx('span', { className: 'am-fval am-orange', children: fmtNum(stages.delivered) })] }),
+                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${delivBarPct}%`, background: 'var(--am-chart-3)' } }) })
+                      ]
+                    })
+                  ]
+                }) : null,
+
+                jsxs('div', {
+                  className: 'am-fcard',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-fcard-h',
+                      children: [
+                        jsx('span', { children: `CACHE 命中 ${Number(tok.cacheHitPct || 0).toFixed(1)}%` }),
+                        jsx('span', { className: 'am-green', children: `省 ${fmtMoney(tok.cacheSavingsUsd, currency, fx)}` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-fstack',
+                      children: [
+                        jsx('div', { style: { width: `${cacheShare}%`, background: 'var(--am-green)' }, title: `Cache Read ${cacheShare}%` }),
+                        jsx('div', { style: { width: `${inputShare}%`, background: 'var(--am-accent)' }, title: `Input ${inputShare}%` }),
+                        jsx('div', { style: { width: `${outputShare}%`, background: 'var(--am-chart-3)' }, title: `Output ${outputShare}%` })
+                      ]
+                    })
+                  ]
+                }),
+
+                jsxs('div', {
+                  className: 'am-fcard',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-fcard-h',
+                      children: [
+                        jsx('span', { children: 'OUT · 最近交付' }),
+                        jsx('span', { children: '点击看明细' })
+                      ]
+                    }),
+                    ...(recentDone && recentDone.length > 0
+                      ? recentDone.slice(0, 2).map(item =>
+                          jsxs('div', {
+                            className: 'am-fdeliv',
+                            onClick: () => item.sessionId && onOpenDetail && onOpenDetail(item.sessionId, item.agent),
+                            title: `${item.title}\n${item.workspace} · ${item.canonicalModel || item.model}`,
+                            children: [
+                              jsxs('div', {
+                                className: 'am-frow-top',
+                                children: [
+                                  jsx('span', { className: 'am-fname am-orange', children: `${item.workspace} · ${item.canonicalModel || item.model}` }),
+                                  item.sessionId
+                                    ? jsx('button', {
+                                        className: 'am-fdeliv-go',
+                                        onClick: e => { e.stopPropagation(); onOpenSession && onOpenSession(item.sessionId, item.agent) },
+                                        title: '打开原对话',
+                                        children: '↗'
+                                      })
+                                    : null
+                                ]
+                              }),
+                              jsx('div', { className: 'am-fdeliv-t', children: item.title }),
+                              jsx('div', { className: 'am-mono', style: { fontSize: 9 }, children: `${fmtMoney(item.costUsd, currency, fx)} · ${fmtNum(item.tokens)} tok` })
+                            ]
+                          }, item.id)
+                        )
+                      : [jsx('div', { className: 'am-mono', style: { padding: '3px 0' }, children: '当前窗口暂无交付记录' })])
+                  ]
+                })
+              ])
         ]
-      }) : null
+      }),
+
+      jsx('div', {
+        className: 'am-fbottom-hint',
+        children: `IN ${fmtNum(stages.signals)} → OUT ${fmtNum(stages.delivered)} · 拖拽旋转 3D 漏斗`
+      })
     ]
   })
+}
+
+// ---------------------------------------------------------------------------
+// Desktop Native Window Controls Safe-Area Detector
+// Clears Windows/Linux/WSLg top-right (- □ ×) caption controls when the host
+// shell does not already inset the plugin page, without double-padding newer
+// Portal shells, macOS (left traffic lights), fullscreen, or Web Dashboard.
+// ---------------------------------------------------------------------------
+function resolveCssLengthPx(hostEl, cssExpr) {
+  if (!cssExpr || typeof document === 'undefined') return 0
+  const trimmed = String(cssExpr).trim()
+  if (!trimmed) return 0
+  const directPx = /^(-?[\d.]+)px$/i.exec(trimmed)
+  if (directPx) return Number(directPx[1]) || 0
+  try {
+    const parent = hostEl || document.body || document.documentElement
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;height:0;overflow:hidden;'
+    probe.style.width = trimmed
+    parent.appendChild(probe)
+    const w = probe.getBoundingClientRect().width
+    probe.remove()
+    return Number.isFinite(w) ? w : 0
+  } catch {
+    return 0
+  }
+}
+
+function measureWindowControlsTopInset(rootEl) {
+  if (!rootEl || typeof window === 'undefined' || typeof document === 'undefined') return 0
+  const rootRect = rootEl.getBoundingClientRect()
+  if (rootRect.width <= 0 || rootRect.height <= 0) return 0
+
+  let controlsBottom = 0
+  let controlsLeft = window.innerWidth
+
+  // 1. Exact DOM measurement for Hermes Desktop self-drawn caption cluster (- □ ×)
+  const ctrlEl = document.querySelector('[data-window-controls]')
+  if (ctrlEl) {
+    const cr = ctrlEl.getBoundingClientRect()
+    if (cr.width > 0 && cr.height > 0) {
+      controlsBottom = Math.max(controlsBottom, cr.bottom)
+      controlsLeft = Math.min(controlsLeft, cr.left)
+    }
+  }
+
+  // 2. Native Electron / Chromium Window Controls Overlay (Windows/Linux titleBarOverlay)
+  const wco = typeof navigator !== 'undefined' ? navigator.windowControlsOverlay : null
+  if (wco && wco.visible && typeof wco.getTitlebarAreaRect === 'function') {
+    try {
+      const tr = wco.getTitlebarAreaRect()
+      const rightGap = window.innerWidth - (tr.x + tr.width)
+      if (rightGap > 24 && tr.height > 0) {
+        controlsBottom = Math.max(controlsBottom, tr.y + tr.height)
+        controlsLeft = Math.min(controlsLeft, tr.x + tr.width)
+      }
+    } catch {
+      // ignore WCO probe failure
+    }
+  }
+
+  // 3. Fallback to Hermes Desktop root CSS variables / attribute
+  const docEl = document.documentElement
+  if (controlsBottom === 0 && docEl) {
+    const hasEndAttr = docEl.hasAttribute('data-window-controls-end')
+    const cs = getComputedStyle(docEl)
+    const rightPx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-controls-right'))
+    if (hasEndAttr || rightPx > 24) {
+      const topNativePx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-native-top'))
+      const portalTopPx = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640
+        ? resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-workspace-inset-top')) +
+          resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-chat-bar-height'))
+        : 0
+      controlsBottom = Math.max(topNativePx, portalTopPx, 36)
+      controlsLeft = Math.min(controlsLeft, window.innerWidth - Math.max(rightPx, 138))
+    }
+  }
+
+  // 4. Last-resort fallback for non-macOS Electron desktop builds that paint native
+  //    titleBarOverlay without exposing [data-window-controls] or --window-controls-right
+  if (controlsBottom === 0 && docEl) {
+    const explicitRight = docEl.style.getPropertyValue('--window-controls-right').trim()
+    const isDesktopHost = docEl.hasAttribute('data-shell') ||
+      (typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || ''))
+    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '')
+    const isFullscreen = Boolean(document.fullscreenElement)
+    if (isDesktopHost && !isMac && !isFullscreen && explicitRight !== '0px' && rootRect.top < 36 && rootRect.right > window.innerWidth - 150) {
+      controlsBottom = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640 ? 54 : 38
+      controlsLeft = window.innerWidth - 148
+    }
+  }
+
+  if (controlsBottom <= 0) return 0
+
+  // Only add top inset if .am-root actually overlaps the top-right controls footprint
+  const overlapsRight = rootRect.right > controlsLeft + 2
+  const overlapTop = controlsBottom - rootRect.top
+  if (!overlapsRight || overlapTop <= 2) return 0
+
+  return Math.min(72, Math.ceil(overlapTop))
 }
 
 // ---------------------------------------------------------------------------
@@ -884,7 +1549,8 @@ function AgentMonitorPage({ ctx }) {
   const [snap, setSnap] = useState(null)
   const [offlineMsg, setOfflineMsg] = useState('')
   const [syncText, setSyncText] = useState('↻ 同步 Hermes')
-  const [spinText, setSpinText] = useState('2,200 FIBERS · SPIN 0.0°')
+  const [funnelMode, setFunnelMode] = useState('flow') // flow | tokens
+  const [spinState, setSpinState] = useState({ dragging: false, deg: 0 })
   const [clock, setClock] = useState(() => {
     const d = new Date()
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
@@ -892,13 +1558,16 @@ function AgentMonitorPage({ ctx }) {
 
   const [costSummary, setCostSummary] = useState(null)
   const [costProjects, setCostProjects] = useState(null)
+  const [costProfiles, setCostProfiles] = useState(null)
   const [costKanban, setCostKanban] = useState(null)
   const [costSessions, setCostSessions] = useState(null)
   const [pricingCfg, setPricingCfg] = useState(null)
   const [pricingSaveMsg, setPricingSaveMsg] = useState('保存并全量重算历史成本')
   const [expandedChains, setExpandedChains] = useState(() => new Set())
   const [sessionModal, setSessionModal] = useState(null)
+  const [winTopInset, setWinTopInset] = useState(0)
 
+  const rootRef = useRef(null)
   const workerCanvasRef = useRef(null)
   const tpCanvasRef = useRef(null)
   const heatCanvasRef = useRef(null)
@@ -925,6 +1594,50 @@ function AgentMonitorPage({ ctx }) {
     const obs = new MutationObserver(() => setHostThemeTick(t => t + 1))
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
     return () => obs.disconnect()
+  }, [])
+
+  // Detect native/self-drawn Desktop window controls (- □ ×) overlapping the top-right corner
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return
+    let rafId = 0
+    const updateInset = () => {
+      const next = measureWindowControlsTopInset(rootRef.current)
+      setWinTopInset(prev => (prev === next ? prev : next))
+    }
+    const scheduleUpdate = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(updateInset)
+    }
+    updateInset()
+    rafId = requestAnimationFrame(updateInset)
+
+    window.addEventListener('resize', scheduleUpdate)
+    const wco = typeof navigator !== 'undefined' ? navigator.windowControlsOverlay : null
+    if (wco && typeof wco.addEventListener === 'function') {
+      wco.addEventListener('geometrychange', scheduleUpdate)
+    }
+    let ro = null
+    if (typeof ResizeObserver !== 'undefined' && rootRef.current) {
+      ro = new ResizeObserver(scheduleUpdate)
+      ro.observe(rootRef.current)
+    }
+    let mo = null
+    if (typeof MutationObserver !== 'undefined') {
+      mo = new MutationObserver(scheduleUpdate)
+      mo.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-shell', 'data-window-controls-end', 'data-portal-sheet'],
+      })
+    }
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', scheduleUpdate)
+      if (wco && typeof wco.removeEventListener === 'function') {
+        wco.removeEventListener('geometrychange', scheduleUpdate)
+      }
+      if (ro) ro.disconnect()
+      if (mo) mo.disconnect()
+    }
   }, [])
 
   // Live clock: calm 1s cadence in Hermes Native mode, high-frequency ms cadence in Classic HUD mode
@@ -993,6 +1706,17 @@ function AgentMonitorPage({ ctx }) {
 
       if (costTab === 'projects') {
         setCostProjects(await ctx.rest('/costs/projects?' + qs))
+      } else if (costTab === 'profiles') {
+        try {
+          const profRes = await ctx.rest('/costs/profiles?' + qs)
+          if (profRes && Array.isArray(profRes.profiles)) {
+            setCostProfiles(profRes)
+          } else {
+            setCostProfiles({ profiles: sum?.byAgent || [], totalCostUsd: sum?.totals?.totalCostUsd || 0 })
+          }
+        } catch {
+          setCostProfiles({ profiles: sum?.byAgent || [], totalCostUsd: sum?.totals?.totalCostUsd || 0 })
+        }
       } else if (costTab === 'sessions') {
         setCostSessions(await ctx.rest('/costs/sessions?' + qs + '&limit=60'))
       } else if (costTab === 'pricing') {
@@ -1129,13 +1853,24 @@ function AgentMonitorPage({ ctx }) {
   }
   const isHistory = filters.range !== 'live'
   const pendingApproval = snap?.pendingApprovals?.[0] || null
-  const lastDone = (snap?.tasks || []).find(t => t.status === 'DONE' || t.status === 'SENT') || null
+  const recentDone = (snap?.tasks || []).filter(t => t.status === 'DONE' || t.status === 'SENT').slice(0, 3)
+  const funnelData = snap?.funnel || null
+  const funnelSummaryText = spinState.dragging
+    ? `SPIN ${spinState.deg.toFixed(1)}°`
+    : `${fmtNum(funnelData?.activeSessions ?? k.activeSessions ?? 0)} SESS · ${Number(funnelData?.tokens?.cacheHitPct ?? k.cacheHitPct ?? 0).toFixed(1)}% CACHE · ${(funnelData?.toolsPerCall ?? 0).toFixed(1)} TOOLS/CALL`
 
   return jsxs('div', {
+    ref: rootRef,
     className: 'am-root',
     'data-theme': themeMode,
+    'data-has-win-spacer': winTopInset > 0 ? '1' : undefined,
+    style: winTopInset > 0 ? { '--am-win-inset-top': `${winTopInset + 6}px` } : undefined,
     children: [
-      // TOP HEADER BAR
+      winTopInset > 0 ? jsx('div', { className: 'am-win-spacer', style: { height: winTopInset }, 'aria-hidden': 'true' }) : null,
+      jsxs('div', {
+        className: 'am-body',
+        children: [
+          // TOP HEADER BAR
       jsxs('div', {
         className: 'am-bar',
         children: [
@@ -1165,8 +1900,8 @@ function AgentMonitorPage({ ctx }) {
                     className: 'am-title',
                     children: [
                       jsx('span', { className: 'am-orange', children: snap?.host?.hostname || 'hermes' }),
-                      jsx('span', { style: { color: 'var(--am-text-muted)', margin: '0 5px' }, children: '//' }),
-                      '监控看板'
+                      jsx('span', { style: { color: 'var(--am-text-muted)', margin: '0 6px' }, children: '·' }),
+                      'Agent Monitor'
                     ]
                   })
                 ]
@@ -1187,7 +1922,10 @@ function AgentMonitorPage({ ctx }) {
               jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: 'TOKENS' }), jsx('div', { className: 'am-kpi-v', children: fmtNum(k.totalTokens) })] }),
               jsxs('div', {
                 className: 'am-kpi am-kpi-cost',
+                role: 'button',
+                tabIndex: 0,
                 onClick: () => setView('cost'),
+                onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView('cost') } },
                 title: '点击切换多维成本账本',
                 children: [
                   jsx('div', { className: 'am-kpi-l', children: 'EST. COST' }),
@@ -1385,25 +2123,38 @@ function AgentMonitorPage({ ctx }) {
               jsxs('div', {
                 className: 'am-phead',
                 children: [
-                  jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), 'WORK FUNNEL · 工作漏斗'] }),
-                  jsx('span', { className: 'am-mono', children: `→ IN ${k.inboundItems.toLocaleString()} · OUT ${k.outboundDeliverables.toLocaleString()}` })
-                ]
-              }),
-              jsxs('div', {
-                style: { display: 'flex', justifyContent: 'space-between', marginBottom: 2 },
-                className: 'am-mono',
-                children: [
-                  jsx('span', { children: 'IN notes · kanban · feishu · weixin · code' }),
-                  jsx('span', { children: spinText })
+                  jsxs('div', {
+                    style: { display: 'flex', alignItems: 'center', gap: 10 },
+                    children: [
+                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), 'WORK FUNNEL · 工作漏斗'] }),
+                      jsxs('div', {
+                        className: 'am-ftabs',
+                        children: [
+                          jsx('button', { className: funnelMode === 'flow' ? 'active' : '', onClick: () => setFunnelMode('flow'), children: '工作流' }),
+                          jsx('button', { className: funnelMode === 'tokens' ? 'active' : '', onClick: () => setFunnelMode('tokens'), children: 'Token 漏斗' })
+                        ]
+                      })
+                    ]
+                  }),
+                  jsx('span', { className: 'am-mono', children: funnelSummaryText })
                 ]
               }),
               jsx(Funnel3D, {
                 pendingApproval,
                 onDecision: handleApproval,
-                lastDone,
+                recentDone,
+                funnel: funnelData,
+                funnelMode,
+                kpis: k,
+                filters,
+                providerColors,
                 currency,
                 fx,
-                onSpinText: setSpinText,
+                onSpinState: setSpinState,
+                onToggleWorkspace: ws => setFilters(prev => ({ ...prev, workspace: prev.workspace === ws ? '' : ws })),
+                onToggleModel: m => setFilters(prev => ({ ...prev, model: prev.model === m ? '' : m })),
+                onOpenSession: openNativeSession,
+                onOpenDetail: openSessionModal,
                 themeMode,
               })
             ]
@@ -1673,6 +2424,7 @@ function AgentMonitorPage({ ctx }) {
                     style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
                     children: [
                       ['projects', '项目累计成本'],
+                      ['profiles', 'Profile 成本分布'],
                       ['kanban', '需求看板任务链成本'],
                       ['sessions', '单会话成本排行'],
                       ['pricing', '官方定价表 & 渠道折扣'],
@@ -1685,7 +2437,14 @@ function AgentMonitorPage({ ctx }) {
                       }, id)
                     )
                   }),
-                  jsx('span', { className: 'am-mono', children: '点击「对话 ↗」可直接跳转 Hermes Desktop 原对话' })
+                  jsx('span', {
+                    className: 'am-mono',
+                    children: costTab === 'projects'
+                      ? `按项目跨 Profile 汇总（${costProjects?.projects?.length || 0} 个项目${costProjects?.unassignedCostUsd > 0 ? ` · 非项目对话 ${fmtMoney(costProjects.unassignedCostUsd, currency, fx)} 已排除` : ''}）· 点击行筛选`
+                      : costTab === 'profiles'
+                        ? `按 Agent / Profile 维度统计（${(costProfiles?.profiles || costSummary?.byAgent || []).length} 个 Profile）· 点击行筛选`
+                        : '点击「对话 ↗」可直接跳转 Hermes Desktop 原对话'
+                  })
                 ]
               }),
 
@@ -1698,7 +2457,7 @@ function AgentMonitorPage({ ctx }) {
                     jsx('thead', {
                       children: jsxs('tr', {
                         children: [
-                          jsx('th', { children: '工作区 / 项目' }),
+                          jsx('th', { children: '项目' }),
                           jsx('th', { className: 'am-num', children: '累计总成本' }),
                           jsx('th', { className: 'am-num', children: '占比' }),
                           jsx('th', { className: 'am-num', children: '缓存节省' }),
@@ -1710,12 +2469,20 @@ function AgentMonitorPage({ ctx }) {
                       })
                     }),
                     jsx('tbody', {
-                      children: (costProjects?.projects || []).map(p =>
-                        jsxs('tr', {
+                      children: (costProjects?.projects || []).map(p => {
+                        const pKey = p.project || p.workspace
+                        const pLabel = p.displayName || pKey
+                        const pTitle = [
+                          pLabel !== pKey ? `${pLabel} (${pKey})` : pKey,
+                          p.primaryPath || '',
+                          p.profiles?.length ? `跨 ${p.profiles.length} 个 Profile: ${p.profiles.join(', ')}` : '',
+                        ].filter(Boolean).join(' · ')
+                        return jsxs('tr', {
                           className: 'am-click',
-                          onClick: () => setFilters(prev => ({ ...prev, workspace: p.workspace })),
+                          title: pTitle,
+                          onClick: () => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey })),
                           children: [
-                            jsxs('td', { children: [jsx('strong', { children: p.workspace }), jsx('span', { className: 'am-mono', children: ` (${p.sessions} sess)` })] }),
+                            jsxs('td', { children: [jsx('strong', { children: pLabel }), jsx('span', { className: 'am-mono', children: ` (${p.sessions} sess)` })] }),
                             jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: fmtMoney(p.costUsd, currency, fx) }) }),
                             jsx('td', { className: 'am-num', children: `${p.sharePct}%` }),
                             jsx('td', { className: 'am-num am-green', children: fmtMoney(p.cacheSavingsUsd, currency, fx) }),
@@ -1724,8 +2491,74 @@ function AgentMonitorPage({ ctx }) {
                             jsx('td', { className: 'am-num', children: `${fmtNum(p.apiCalls)} / ${fmtNum(p.tokens)}` }),
                             jsx('td', { children: jsx('span', { className: 'am-chip', children: p.topModel }) })
                           ]
-                        }, p.workspace)
-                      )
+                        }, pKey)
+                      })
+                    })
+                  ]
+                })
+              }) : null,
+
+              // TAB: PROFILES
+              costTab === 'profiles' ? jsx('div', {
+                style: { overflow: 'auto', flex: 1 },
+                children: jsxs('table', {
+                  className: 'am-table',
+                  children: [
+                    jsx('thead', {
+                      children: jsxs('tr', {
+                        children: [
+                          jsx('th', { children: 'Profile' }),
+                          jsx('th', { className: 'am-num', children: '累计总成本' }),
+                          jsx('th', { className: 'am-num', children: '占比' }),
+                          jsx('th', { className: 'am-num', children: '缓存节省' }),
+                          jsx('th', { className: 'am-num', children: '项目内成本' }),
+                          jsx('th', { className: 'am-num', children: '非项目对话' }),
+                          jsx('th', { className: 'am-num', children: '调用 / Token' }),
+                          jsx('th', { children: '主力模型' }),
+                          jsx('th', { children: '主要投入项目' })
+                        ]
+                      })
+                    }),
+                    jsx('tbody', {
+                      children: (costProfiles?.profiles || costSummary?.byAgent || []).map(pr => {
+                        const agentKey = pr.agent
+                        const profName = pr.profile || (String(agentKey || '').startsWith('hermes:') ? String(agentKey).slice(7) : agentKey)
+                        const topProjs = pr.topProjects || []
+                        return jsxs('tr', {
+                          className: 'am-click',
+                          title: `${agentKey} · 单会话均耗 ${fmtMoney(pr.avgCostPerSessionUsd || 0, currency, fx)} · 点击按此 Profile 筛选`,
+                          onClick: () => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey })),
+                          children: [
+                            jsxs('td', { children: [jsx('strong', { children: profName }), jsx('span', { className: 'am-mono', children: ` (${pr.sessions || 0} sess)` })] }),
+                            jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: fmtMoney(pr.costUsd, currency, fx) }) }),
+                            jsx('td', { className: 'am-num', children: `${pr.sharePct ?? 0}%` }),
+                            jsx('td', { className: 'am-num am-green', children: fmtMoney(pr.cacheSavingsUsd, currency, fx) }),
+                            jsx('td', { className: 'am-num', children: `${fmtMoney(pr.projectCostUsd || 0, currency, fx)} (${pr.projectCount || 0})` }),
+                            jsx('td', { className: 'am-num', children: fmtMoney(pr.generalCostUsd || 0, currency, fx) }),
+                            jsx('td', { className: 'am-num', children: `${fmtNum(pr.apiCalls)} / ${fmtNum(pr.tokens)}` }),
+                            jsx('td', { children: jsx('span', { className: 'am-chip', children: pr.topModel || '-' }) }),
+                            jsx('td', {
+                              children: topProjs.length > 0
+                                ? jsx('div', {
+                                    style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+                                    children: topProjs.map(tp =>
+                                      jsx('span', {
+                                        className: 'am-chip',
+                                        style: { cursor: 'pointer' },
+                                        title: `点击按项目 ${tp.displayName} 筛选`,
+                                        onClick: e => {
+                                          e.stopPropagation()
+                                          setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
+                                        },
+                                        children: `${tp.displayName} ${fmtMoney(tp.costUsd, currency, fx)}`
+                                      }, tp.project)
+                                    )
+                                  })
+                                : jsx('span', { className: 'am-mono', children: '-' })
+                            })
+                          ]
+                        }, agentKey)
+                      })
                     })
                   ]
                 })
@@ -1960,7 +2793,9 @@ function AgentMonitorPage({ ctx }) {
             ]
           })
         ]
-      }) : null,
+      }) : null
+        ]
+      }),
 
       // SESSION DETAIL MODAL
       sessionModal ? jsx('div', {
@@ -2065,11 +2900,11 @@ function AgentMonitorPage({ ctx }) {
 
 export default {
   id: 'agent-monitor',
-  name: '监控看板',
+  name: 'Agent Monitor',
   register(ctx) {
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(AgentMonitorPage, { ctx }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: ROUTE, label: '监控看板', codicon: 'pulse' } }
+      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: ROUTE, label: 'Agent Monitor', codicon: 'pulse' } }
     ])
   }
 }

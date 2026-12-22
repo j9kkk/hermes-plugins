@@ -120,6 +120,7 @@ def test_dashboard_api_exposes_router_and_routes():
         "/facets",
         "/costs/summary",
         "/costs/projects",
+        "/costs/profiles",
         "/costs/kanban",
         "/costs/sessions",
         "/pricing",

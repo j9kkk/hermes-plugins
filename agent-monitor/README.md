@@ -5,8 +5,8 @@ Hermes Agent 实时遥测监控看板与多维成本账本插件，同时提供 
 ## 核心特性
 
 - **Agent 生命周期遥测（11 项 Hooks）**：采集会话启停、LLM 调用（5 桶精确 Token：input / output / cache_read / cache_write / reasoning）、辅助调用、错误、工具调用及高危命令审批状态。
-- **实时黑橙战术 HUD**：3D 光纤工作漏斗、双区吞吐率（AUTO / ASK ZONE）、实时任务队列与在线审批、模型占比、决策日志、连接器热力图、沙箱审计。
-- **多维成本账本（USD / CNY）**：总成本趋势、按项目累计、Kanban 任务链穿透（支持共享会话 1/N 分摊）、单会话明细与原生对话跳转、官方定价表在线编辑与实时重算。
+- **实时 HUD 遥测与原生主题**：支持 Hermes 深色 / 浅色原生主题与经典 HUD 切换；双视角 3D 光纤工作漏斗（工作流 / Token 漏斗）、双区吞吐率（AUTO / ASK ZONE）、实时任务队列与在线审批、模型占比、决策日志、连接器热力图、沙箱审计。
+- **多维成本账本（USD / CNY）**：总成本趋势、按项目累计（跨 Profile 合并纯项目维度）、按 Profile 成本分布、Kanban 任务链穿透（支持共享会话 1/N 分摊）、单会话明细与原生对话跳转、官方定价表在线编辑与实时重算。
 - **三端一致 & 零外部构建依赖**：
   - `desktop/plugin.js`：Hermes Desktop 原生 ESM 页面（`@hermes/plugin-sdk`）
   - `dashboard/dist/index.js`：Hermes Web Dashboard 页面（`window.__HERMES_PLUGIN_SDK__`）

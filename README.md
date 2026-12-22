@@ -8,7 +8,7 @@
 
 | 插件 | 目录 | 类型 | 支持界面 | 说明 |
 | --- | --- | --- | --- | --- |
-| **监控看板** | [`agent-monitor/`](agent-monitor/) | `standalone` | Agent Hooks + Web Dashboard + Desktop | 实时 AI Agent 遥测 HUD（3D 光纤漏斗、吞吐、审批拦截、沙箱审计）与多维成本账本（项目累计、Kanban 任务链、单会话明细、官方定价表）。 |
+| **Agent Monitor** | [`agent-monitor/`](agent-monitor/) | `standalone` | Agent Hooks + Web Dashboard + Desktop | 实时 AI Agent 遥测 HUD（双视角 3D 光纤漏斗、吞吐、审批拦截、沙箱审计）与多维成本账本（项目累计、Profile 成本分布、Kanban 任务链、单会话明细、官方定价表）。 |
 
 ## 安装方式
 

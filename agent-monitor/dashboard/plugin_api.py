@@ -92,6 +92,11 @@ async def get_health(request: Request) -> JSONResponse:
     return await _proxy(request, "/api/health", timeout=4.0)
 
 
+@router.get("/dev/desktop-plugin")
+async def get_dev_desktop_plugin(request: Request) -> JSONResponse:
+    return await _proxy(request, "/api/dev/desktop-plugin", timeout=6.0)
+
+
 @router.get("/query")
 async def get_query(request: Request) -> JSONResponse:
     return await _proxy(request, "/api/query")
@@ -116,6 +121,11 @@ async def get_costs_summary(request: Request) -> JSONResponse:
 @router.get("/costs/projects")
 async def get_costs_projects(request: Request) -> JSONResponse:
     return await _proxy(request, "/api/costs/projects")
+
+
+@router.get("/costs/profiles")
+async def get_costs_profiles(request: Request) -> JSONResponse:
+    return await _proxy(request, "/api/costs/profiles")
 
 
 @router.get("/costs/kanban")
