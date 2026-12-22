@@ -55,129 +55,237 @@
 const ROUTE = '/agent-monitor'
 const POLL_LIVE_MS = 2500
 const STYLE_ID = 'agent-monitor-hud-style'
+const THEME_STORAGE_KEY = 'am_desktop_theme'
 
-const PROVIDER_COLORS = {
+const CLASSIC_PROVIDER_COLORS = {
   CLAUDE: '#ff7a33',
   GPT: '#f2d6b3',
   GEMINI: '#38bdf8',
   LOCAL: '#a78bfa',
 }
 
+const NATIVE_PROVIDER_COLORS = {
+  CLAUDE: 'var(--am-chart-1)',
+  GPT: 'var(--am-chart-2)',
+  GEMINI: 'var(--am-chart-3)',
+  LOCAL: 'var(--am-chart-4)',
+}
+
 const SCOPED_CSS = `
 .am-root {
-  --bg: #070606;
-  --bg-panel: #0d0b0a;
-  --bg-panel-alt: #13100e;
-  --border: #251f1b;
-  --border-hi: #3d2e24;
-  --text: #ece3da;
-  --text-dim: #8c7f75;
-  --text-muted: #5a5049;
-  --orange: #ff6b2b;
-  --orange-bright: #ff8c42;
-  --amber: #f59e0b;
-  --sand: #d6c3b0;
-  --red: #f43f5e;
-  --green: #4ade80;
-  --mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, Menlo, monospace;
-  --sans: "Inter", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --am-bg: var(--ui-bg-chrome, var(--dt-background, var(--ui-bg, #0b0d10)));
+  --am-surface: var(--ui-bg-editor, var(--dt-card, var(--ui-bg-elevated, var(--ui-surface, #12151a))));
+  --am-surface-2: var(--ui-bg-quinary, var(--ui-bg-tertiary, color-mix(in srgb, var(--am-text) 4%, var(--am-surface))));
+  --am-surface-ctrl: var(--ui-bg-quaternary, var(--ui-bg-tertiary, var(--am-surface-2)));
+  --am-surface-hover: var(--ui-control-hover-background, var(--ui-row-hover-background, color-mix(in srgb, var(--am-text) 6%, var(--am-surface))));
+  --am-surface-active: var(--ui-control-active-background, var(--ui-row-active-background, color-mix(in srgb, var(--am-accent) 14%, var(--am-surface))));
+  --am-border: var(--ui-stroke-tertiary, var(--ui-stroke-secondary, var(--dt-border, var(--ui-border, rgba(128, 138, 152, 0.2)))));
+  --am-border-hi: var(--ui-stroke-secondary, var(--ui-stroke-primary, var(--dt-border, rgba(128, 138, 152, 0.34))));
+  --am-row-divider: var(--ui-stroke-quaternary, color-mix(in srgb, var(--am-text) 7%, transparent));
+  --am-bar-track: var(--ui-bg-tertiary, color-mix(in srgb, var(--am-text) 9%, transparent));
+  --am-bar-fill: var(--am-accent);
+  --am-text: var(--ui-text-primary, var(--dt-foreground, var(--ui-text, #e6e8ec)));
+  --am-text-2: var(--ui-text-secondary, #a8b0bc);
+  --am-text-dim: var(--ui-text-tertiary, #7a8390);
+  --am-text-muted: var(--ui-text-quaternary, #5a6270);
+  --am-accent: var(--ui-accent, var(--theme-primary, #4c9aff));
+  --am-accent-soft: color-mix(in srgb, var(--am-accent) 12%, transparent);
+  --am-accent-border: color-mix(in srgb, var(--am-accent) 36%, transparent);
+  --am-green: var(--ui-green, var(--ui-success, #1f8a65));
+  --am-green-soft: color-mix(in srgb, var(--am-green) 13%, transparent);
+  --am-green-border: color-mix(in srgb, var(--am-green) 42%, transparent);
+  --am-amber: var(--ui-status-warning, var(--ui-yellow, #b45309));
+  --am-red: var(--ui-red, var(--dt-destructive, var(--destructive, #cf2d56)));
+  --am-red-soft: color-mix(in srgb, var(--am-red) 11%, transparent);
+  --am-red-border: color-mix(in srgb, var(--am-red) 42%, transparent);
+  --am-chart-1: var(--ui-blue, var(--chart-1, var(--am-accent)));
+  --am-chart-2: var(--ui-green, var(--chart-2, #1f8a65));
+  --am-chart-3: var(--ui-orange, var(--chart-3, #db704b));
+  --am-chart-4: var(--ui-purple, var(--chart-4, #9e94d5));
+  --am-radius-panel: 8px;
+  --am-radius-ctrl: 6px;
+  --am-radius-chip: 4px;
+  --am-mono: var(--dt-font-mono, "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, Menlo, monospace);
+  --am-sans: var(--dt-font-sans, var(--portal-font-body, "Inter", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif));
+  --am-backdrop: rgba(0, 0, 0, 0.36);
 
-  background: var(--bg);
-  background-image:
-    radial-gradient(circle at 28% 48%, rgba(255, 107, 43, 0.07), transparent 46%),
-    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px, 28px 28px;
-  color: var(--text);
-  font-family: var(--sans);
+  /* Semantic aliases */
+  --bg: var(--am-bg);
+  --bg-panel: var(--am-surface);
+  --bg-panel-alt: var(--am-surface-2);
+  --border: var(--am-border);
+  --border-hi: var(--am-border-hi);
+  --text: var(--am-text);
+  --text-dim: var(--am-text-dim);
+  --text-muted: var(--am-text-muted);
+  --orange: var(--am-accent);
+  --orange-bright: var(--am-accent);
+  --amber: var(--am-amber);
+  --sand: var(--am-text-2);
+  --red: var(--am-red);
+  --green: var(--am-green);
+  --mono: var(--am-mono);
+  --sans: var(--am-sans);
+
+  background: var(--am-bg);
+  color: var(--am-text);
+  font-family: var(--am-sans);
   font-size: 12px;
   min-height: calc(100vh - 64px);
   width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px 12px 14px;
+  padding: 12px 14px 16px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
+
+.am-root[data-theme="hud"] {
+  --am-bg: #070606;
+  --am-surface: #0d0b0a;
+  --am-surface-2: #13100e;
+  --am-surface-ctrl: #171311;
+  --am-surface-hover: rgba(255, 107, 43, 0.14);
+  --am-surface-active: rgba(255, 107, 43, 0.2);
+  --am-border: #251f1b;
+  --am-border-hi: #3d2e24;
+  --am-row-divider: rgba(255, 255, 255, 0.045);
+  --am-bar-track: #1a1512;
+  --am-bar-fill: linear-gradient(90deg, #ea580c, #ff8c42);
+  --am-text: #ece3da;
+  --am-text-2: #d6c3b0;
+  --am-text-dim: #8c7f75;
+  --am-text-muted: #5a5049;
+  --am-accent: #ff6b2b;
+  --am-accent-soft: rgba(255, 107, 43, 0.1);
+  --am-accent-border: rgba(255, 107, 43, 0.42);
+  --am-green: #4ade80;
+  --am-green-soft: rgba(74, 222, 128, 0.16);
+  --am-green-border: rgba(74, 222, 128, 0.55);
+  --am-amber: #f59e0b;
+  --am-red: #f43f5e;
+  --am-red-soft: rgba(244, 63, 94, 0.12);
+  --am-red-border: rgba(244, 63, 94, 0.55);
+  --am-radius-panel: 4px;
+  --am-radius-ctrl: 2px;
+  --am-radius-chip: 2px;
+  --am-backdrop: rgba(5, 4, 4, 0.78);
+  --orange-bright: #ff8c42;
+
+  background: #070606;
+  background-image:
+    radial-gradient(circle at 28% 48%, rgba(255, 107, 43, 0.07), transparent 46%),
+    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+}
+
 .am-root * { box-sizing: border-box; }
 .am-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 8px 11px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px;
+  padding: 9px 12px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
 }
-.am-brand { display: flex; align-items: center; gap: 9px; }
+.am-brand { display: flex; align-items: center; gap: 10px; }
 .am-badge {
-  width: 32px; height: 32px; border-radius: 5px;
-  background: linear-gradient(135deg, #ff7a33, #c2410c); color: #120905;
-  font-family: var(--mono); font-weight: 800; font-size: 13px;
-  display: grid; place-items: center; box-shadow: 0 0 16px rgba(255,107,43,0.32);
+  width: 32px; height: 32px; border-radius: 7px;
+  background: var(--am-accent-soft); color: var(--am-accent); border: 1px solid var(--am-accent-border);
+  font-family: var(--am-mono); font-weight: 700; font-size: 12px;
+  display: grid; place-items: center; flex-shrink: 0;
 }
-.am-sub { font-family: var(--mono); font-size: 9px; color: var(--text-dim); letter-spacing: .06em; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.am-title { font-family: var(--mono); font-size: 15px; font-weight: 700; letter-spacing: .04em; margin-top: 1px; }
-.am-kpis { display: flex; align-items: center; gap: 14px; font-family: var(--mono); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.am-root[data-theme="hud"] .am-badge {
+  border-radius: 5px; border: none;
+  background: linear-gradient(135deg, #ff7a33, #c2410c); color: #120905; font-weight: 800; font-size: 13px;
+  box-shadow: 0 0 16px rgba(255, 107, 43, 0.32);
+}
+.am-sub { font-family: var(--am-sans); font-size: 10px; color: var(--am-text-dim); letter-spacing: .01em; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.am-root[data-theme="hud"] .am-sub { font-family: var(--am-mono); font-size: 9px; letter-spacing: .06em; }
+.am-title { font-family: var(--am-sans); font-size: 15px; font-weight: 600; letter-spacing: -.01em; margin-top: 1px; color: var(--am-text); }
+.am-root[data-theme="hud"] .am-title { font-family: var(--am-mono); font-weight: 700; letter-spacing: .04em; }
+.am-kpis { display: flex; align-items: center; gap: 14px; font-family: var(--am-mono); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
 .am-kpi { text-align: right; }
-.am-kpi-l { font-size: 9px; color: var(--text-dim); letter-spacing: .07em; }
-.am-kpi-v { font-size: 14px; font-weight: 700; color: var(--text); }
-.am-kpi-cost { cursor: pointer; padding: 2px 7px; border-radius: 3px; border: 1px solid rgba(255,107,43,0.3); background: rgba(255,107,43,0.07); }
-.am-kpi-cost:hover { border-color: var(--orange); }
-.am-vsw { display: inline-flex; border: 1px solid var(--border-hi); border-radius: 3px; overflow: hidden; background: #120e0c; }
+.am-kpi-l { font-family: var(--am-sans); font-size: 10px; color: var(--am-text-dim); letter-spacing: .03em; }
+.am-root[data-theme="hud"] .am-kpi-l { font-family: var(--am-mono); font-size: 9px; letter-spacing: .07em; }
+.am-kpi-v { font-size: 14px; font-weight: 700; color: var(--am-text); }
+.am-kpi-cost { cursor: pointer; padding: 3px 8px; border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-accent-border); background: var(--am-accent-soft); transition: border-color .15s ease; }
+.am-kpi-cost:hover { border-color: var(--am-accent); }
+.am-vsw { display: inline-flex; border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl); overflow: hidden; background: var(--am-surface-2); padding: 2px; gap: 2px; }
 .am-vsw button {
-  background: transparent; border: none; color: var(--text-dim); font-family: var(--mono);
-  font-size: 10px; font-weight: 700; padding: 5px 9px; cursor: pointer;
+  background: transparent; border: none; color: var(--am-text-dim); font-family: var(--am-sans);
+  font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: calc(var(--am-radius-ctrl) - 2px); cursor: pointer; transition: all .14s ease;
 }
-.am-vsw button.active { background: var(--orange); color: #120905; }
+.am-vsw button:hover { color: var(--am-text); }
+.am-vsw button.active { background: var(--am-surface); color: var(--am-text); box-shadow: inset 0 0 0 1px var(--am-border-hi); }
+.am-root[data-theme="hud"] .am-vsw { padding: 0; gap: 0; border-color: var(--am-border-hi); background: #120e0c; }
+.am-root[data-theme="hud"] .am-vsw button { font-family: var(--am-mono); font-size: 10px; font-weight: 700; padding: 5px 9px; border-radius: 0; }
+.am-root[data-theme="hud"] .am-vsw button.active { background: var(--am-accent); color: #120905; box-shadow: none; }
 .am-btn {
-  background: #171311; border: 1px solid var(--border-hi); color: var(--sand);
-  font-family: var(--mono); font-size: 10px; padding: 3px 8px; border-radius: 2px; cursor: pointer;
+  background: var(--am-surface-ctrl); border: 1px solid var(--am-border); color: var(--am-text-2);
+  font-family: var(--am-sans); font-size: 11px; font-weight: 500; padding: 4px 9px; border-radius: var(--am-radius-ctrl); cursor: pointer; transition: all .14s ease;
 }
-.am-btn:hover { border-color: var(--orange); color: #fff; background: rgba(255,107,43,0.16); }
-.am-btn.active { background: var(--orange); border-color: var(--orange); color: #120905; font-weight: 700; }
+.am-btn:hover { border-color: var(--am-border-hi); color: var(--am-text); background: var(--am-surface-hover); }
+.am-btn.active { background: var(--am-accent-soft); border-color: var(--am-accent-border); color: var(--am-accent); font-weight: 600; }
+.am-root[data-theme="hud"] .am-btn { background: #171311; border-color: var(--am-border-hi); font-family: var(--am-mono); font-size: 10px; padding: 3px 8px; }
+.am-root[data-theme="hud"] .am-btn:hover { border-color: var(--am-accent); color: #fff; background: rgba(255, 107, 43, 0.16); }
+.am-root[data-theme="hud"] .am-btn.active { background: var(--am-accent); border-color: var(--am-accent); color: #120905; font-weight: 700; }
 .am-filters {
-  display: flex; align-items: center; justify-content: space-between; gap: 7px; flex-wrap: wrap;
-  padding: 5px 9px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
 }
 .am-ranges { display: flex; gap: 3px; flex-wrap: wrap; }
 .am-rbtn {
-  background: #14100e; border: 1px solid var(--border); color: var(--text-dim);
-  font-family: var(--mono); font-size: 10px; font-weight: 600; padding: 3px 7px; border-radius: 2px; cursor: pointer;
+  background: transparent; border: 1px solid transparent; color: var(--am-text-dim);
+  font-family: var(--am-mono); font-size: 10px; font-weight: 600; padding: 3px 8px; border-radius: var(--am-radius-ctrl); cursor: pointer; transition: all .14s ease;
 }
-.am-rbtn.active { background: rgba(255,107,43,0.2); border-color: var(--orange); color: var(--orange-bright); }
-.am-rbtn.live.active { background: rgba(74,222,128,0.16); border-color: rgba(74,222,128,0.55); color: var(--green); }
+.am-rbtn:hover { background: var(--am-surface-hover); color: var(--am-text); }
+.am-rbtn.active { background: var(--am-accent-soft); border-color: var(--am-accent-border); color: var(--am-accent); }
+.am-rbtn.live.active { background: var(--am-green-soft); border-color: var(--am-green-border); color: var(--am-green); }
+.am-root[data-theme="hud"] .am-rbtn { background: #14100e; border-color: var(--am-border); }
 .am-facets { display: flex; gap: 6px; flex: 1; min-width: 220px; flex-wrap: wrap; }
 .am-select, .am-input {
-  background: #130f0d; border: 1px solid var(--border); color: var(--sand);
-  font-family: var(--mono); font-size: 10px; padding: 3px 7px; border-radius: 2px; outline: none; max-width: 175px;
+  background: var(--am-surface); border: 1px solid var(--am-border); color: var(--am-text);
+  font-family: var(--am-sans); font-size: 11px; padding: 4px 8px; border-radius: var(--am-radius-ctrl); outline: none; max-width: 180px;
 }
-.am-select:focus, .am-input:focus { border-color: var(--orange); color: #fff; }
+.am-select option { background: var(--am-surface); color: var(--am-text); }
+.am-select:focus, .am-input:focus { border-color: var(--am-accent); }
+.am-root[data-theme="hud"] .am-select, .am-root[data-theme="hud"] .am-input {
+  background: #130f0d; color: var(--am-text-2); font-family: var(--am-mono); font-size: 10px; padding: 3px 7px;
+}
 .am-grid {
   display: grid; grid-template-columns: repeat(12, 1fr);
-  grid-template-rows: 172px 430px 235px; gap: 7px;
+  grid-template-rows: 174px 430px 236px; gap: 8px;
 }
 .am-panel {
-  background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px;
-  padding: 9px 11px; display: flex; flex-direction: column; min-height: 0; position: relative; overflow: hidden;
+  background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
+  padding: 10px 12px; display: flex; flex-direction: column; min-height: 0; position: relative; overflow: hidden;
 }
 .am-phead {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; flex-shrink: 0;
 }
 .am-ptitle {
-  font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--sand);
+  font-family: var(--am-sans); font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--am-text);
   display: flex; align-items: center; gap: 6px;
 }
-.am-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-.am-dot-o { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
-.am-dot-g { background: var(--green); box-shadow: 0 0 6px var(--green); }
-.am-dot-r { background: var(--red); box-shadow: 0 0 6px var(--red); }
-.am-mono { font-family: var(--mono); font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.am-root[data-theme="hud"] .am-ptitle {
+  font-family: var(--am-mono); font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--am-text-2);
+}
+.am-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.am-dot-o { background: var(--am-accent); }
+.am-dot-g { background: var(--am-green); }
+.am-dot-r { background: var(--am-red); }
+.am-root[data-theme="hud"] .am-dot-o { box-shadow: 0 0 6px var(--am-accent); }
+.am-root[data-theme="hud"] .am-dot-g { box-shadow: 0 0 6px var(--am-green); }
+.am-root[data-theme="hud"] .am-dot-r { box-shadow: 0 0 6px var(--am-red); }
+.am-mono { font-family: var(--am-mono); font-size: 10px; color: var(--am-text-dim); font-variant-numeric: tabular-nums; }
 .am-orange { color: var(--orange-bright) !important; }
-.am-green { color: var(--green) !important; }
-.am-red { color: #fb7185 !important; }
-.am-amber { color: var(--amber) !important; }
+.am-green { color: var(--am-green) !important; }
+.am-red { color: var(--am-red) !important; }
+.am-amber { color: var(--am-amber) !important; }
 .am-p-worker { grid-column: 1 / 5; grid-row: 1; }
 .am-p-tp { grid-column: 5 / 13; grid-row: 1; }
 .am-p-funnel { grid-column: 1 / 8; grid-row: 2; }
-.am-mid-right { grid-column: 8 / 13; grid-row: 2; display: flex; flex-direction: column; gap: 7px; min-height: 0; }
+.am-mid-right { grid-column: 8 / 13; grid-row: 2; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .am-p-trace { grid-column: 1 / 5; grid-row: 3; }
 .am-p-conn { grid-column: 5 / 9; grid-row: 3; }
 .am-p-sb { grid-column: 9 / 13; grid-row: 3; }
@@ -185,45 +293,65 @@ const SCOPED_CSS = `
 .am-cwrap canvas { display: block; width: 100%; height: 100%; }
 .am-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; min-height: 0; }
 .am-task {
-  background: var(--bg-panel-alt); border: 1px solid var(--border); border-left: 2px solid var(--orange);
-  border-radius: 3px; padding: 6px 8px;
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-left: 2px solid var(--am-accent);
+  border-radius: var(--am-radius-ctrl); padding: 6px 8px;
 }
-.am-task.ASK { border-color: rgba(244,63,94,0.5); border-left-color: var(--red); background: rgba(244,63,94,0.06); }
+.am-task.ASK { border-color: var(--am-red-border); border-left-color: var(--am-red); background: var(--am-red-soft); }
 .am-chip {
-  font-family: var(--mono); font-size: 9px; padding: 1px 5px; border-radius: 2px;
-  border: 1px solid var(--border-hi); background: rgba(255,107,43,0.08); color: var(--sand);
+  font-family: var(--am-mono); font-size: 9px; padding: 1px 6px; border-radius: var(--am-radius-chip);
+  border: 1px solid var(--am-border); background: var(--am-surface-2); color: var(--am-text-2);
+}
+.am-root[data-theme="hud"] .am-chip { border-color: var(--am-border-hi); background: rgba(255, 107, 43, 0.08); }
+.am-bar-track { height: 7px; background: var(--am-bar-track); border-radius: 3px; overflow: hidden; }
+.am-bar-fill { height: 100%; background: var(--am-bar-fill); border-radius: 3px; }
+.am-deliverable {
+  position: absolute; right: 12px; bottom: 10px;
+  background: color-mix(in srgb, var(--am-surface) 92%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--am-border-hi); border-radius: var(--am-radius-ctrl);
+  padding: 6px 9px; max-width: 240px; pointer-events: none;
 }
 .am-callout {
   position: absolute; right: 14px; top: 48%; transform: translateY(-50%); width: 235px;
-  background: rgba(16,10,10,0.94); border: 1px solid rgba(244,63,94,0.65); border-radius: 3px;
-  padding: 8px 10px; z-index: 4; box-shadow: 0 0 22px rgba(244,63,94,0.22);
+  background: color-mix(in srgb, var(--am-surface) 95%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--am-red-border); border-radius: var(--am-radius-panel);
+  padding: 9px 11px; z-index: 4; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
+.am-root[data-theme="hud"] .am-callout {
+  background: rgba(16, 10, 10, 0.94); border-color: rgba(244, 63, 94, 0.65); box-shadow: 0 0 22px rgba(244, 63, 94, 0.22);
+}
+.am-offline { border-color: var(--am-red-border) !important; background: var(--am-red-soft) !important; }
 .am-gbtn {
-  flex: 1; font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 3px 6px;
-  border-radius: 2px; cursor: pointer; border: 1px solid transparent;
+  flex: 1; font-family: var(--am-sans); font-size: 10px; font-weight: 600; padding: 4px 7px;
+  border-radius: var(--am-radius-chip); cursor: pointer; border: 1px solid transparent;
 }
-.am-gbtn-ok { background: rgba(74,222,128,0.18); border-color: rgba(74,222,128,0.55); color: var(--green); }
-.am-gbtn-no { background: rgba(244,63,94,0.16); border-color: rgba(244,63,94,0.55); color: #fb7185; }
+.am-gbtn-ok { background: var(--am-green-soft); border-color: var(--am-green-border); color: var(--am-green); }
+.am-gbtn-no { background: var(--am-red-soft); border-color: var(--am-red-border); color: var(--am-red); }
 .am-cost-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.am-cost-hero { font-family: var(--mono); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 4px 0; }
+.am-cost-hero { font-family: var(--am-mono); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 4px 0; color: var(--am-text); }
 .am-cost-charts { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; height: 215px; }
-.am-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
-.am-table th { text-align: left; font-size: 10px; color: var(--text-dim); padding: 6px 8px; border-bottom: 1px solid var(--border-hi); white-space: nowrap; }
-.am-table td { padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(--sand); vertical-align: middle; }
+.am-table { width: 100%; border-collapse: collapse; font-family: var(--am-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.am-table th { text-align: left; font-family: var(--am-sans); font-size: 11px; font-weight: 600; color: var(--am-text-dim); padding: 7px 8px; border-bottom: 1px solid var(--am-border-hi); white-space: nowrap; }
+.am-root[data-theme="hud"] .am-table th { font-family: var(--am-mono); font-size: 10px; }
+.am-table td { padding: 7px 8px; border-bottom: 1px solid var(--am-row-divider); color: var(--am-text-2); vertical-align: middle; }
 .am-table tr.am-click { cursor: pointer; }
-.am-table tr.am-click:hover td { background: rgba(255,107,43,0.07); }
+.am-table tr.am-click:hover td { background: var(--am-surface-hover); }
+.am-chain-detail { background: var(--am-surface-2); padding: 8px 14px 12px; }
+.am-chain-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-chip); font-size: 10px; }
 .am-num { text-align: right !important; white-space: nowrap; }
 .am-rinput {
-  width: 64px; background: #090807; border: 1px solid var(--border-hi); color: var(--orange-bright);
-  font-family: var(--mono); font-size: 11px; padding: 2px 5px; border-radius: 2px; text-align: right;
+  width: 64px; background: var(--am-surface-2); border: 1px solid var(--am-border-hi); color: var(--orange-bright);
+  font-family: var(--am-mono); font-size: 11px; padding: 2px 5px; border-radius: var(--am-radius-chip); text-align: right;
 }
 .am-modal-bg {
-  position: fixed; inset: 0; background: rgba(5,4,4,0.78); z-index: 9999;
+  position: fixed; inset: 0; background: var(--am-backdrop); backdrop-filter: blur(4px); z-index: 9999;
   display: grid; place-items: center; padding: 16px;
 }
 .am-modal {
   width: min(860px, 94vw); max-height: 85vh; overflow-y: auto;
-  background: #110e0c; border: 1px solid var(--border-hi); border-radius: 6px; padding: 14px 16px;
+  background: var(--am-surface); border: 1px solid var(--am-border-hi); border-radius: 10px; padding: 14px 16px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.36);
 }
 @media (max-width: 1120px) {
   .am-grid { grid-template-columns: 1fr; grid-template-rows: auto; }
@@ -289,6 +417,125 @@ function openNativeSession(sessionId, profileOrAgent) {
 }
 
 // ---------------------------------------------------------------------------
+// Theme-Aware Canvas Palette Resolver (resolves var(), color-mix(), oklch())
+// ---------------------------------------------------------------------------
+let _colorProbeCtx = null
+let _colorProbeEl = null
+
+function parseComputedRgb(colorStr, fallback) {
+  const fb = fallback || { r: 76, g: 154, b: 255 }
+  if (!colorStr) return fb
+  const s = String(colorStr).trim()
+  if (!s) return fb
+  if (s[0] === '#') {
+    let h = s.slice(1)
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]
+    if (h.length === 6) {
+      const n = parseInt(h, 16)
+      if (!Number.isNaN(n)) return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
+    }
+  }
+  const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(s)
+  if (m) return { r: Math.round(Number(m[1])), g: Math.round(Number(m[2])), b: Math.round(Number(m[3])) }
+  try {
+    if (!_colorProbeCtx && typeof document !== 'undefined') {
+      const c = document.createElement('canvas')
+      c.width = 1
+      c.height = 1
+      _colorProbeCtx = c.getContext('2d', { willReadFrequently: true })
+    }
+    if (_colorProbeCtx) {
+      _colorProbeCtx.clearRect(0, 0, 1, 1)
+      _colorProbeCtx.fillStyle = '#000000'
+      _colorProbeCtx.fillStyle = s
+      _colorProbeCtx.fillRect(0, 0, 1, 1)
+      const d = _colorProbeCtx.getImageData(0, 0, 1, 1).data
+      if (d[3] > 0) return { r: d[0], g: d[1], b: d[2] }
+    }
+  } catch {
+    // ignore probe failure
+  }
+  return fb
+}
+
+function resolveVarRgb(anchorEl, cssExpr, fallback) {
+  try {
+    const hostEl = (anchorEl && anchorEl.closest && anchorEl.closest('.am-root')) || (typeof document !== 'undefined' ? document.body : null)
+    if (hostEl && typeof document !== 'undefined') {
+      if (!_colorProbeEl) {
+        _colorProbeEl = document.createElement('span')
+        _colorProbeEl.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;'
+      }
+      if (_colorProbeEl.parentElement !== hostEl) hostEl.appendChild(_colorProbeEl)
+      _colorProbeEl.style.color = ''
+      _colorProbeEl.style.color = cssExpr
+      const computed = getComputedStyle(_colorProbeEl).color
+      if (computed) return parseComputedRgb(computed, fallback)
+    }
+  } catch {
+    // ignore
+  }
+  return parseComputedRgb(cssExpr, fallback)
+}
+
+function rgbaOf(rgb, a) {
+  return `rgba(${rgb.r},${rgb.g},${rgb.b},${Number(a).toFixed(3)})`
+}
+
+function mixRgb(a, b, t) {
+  return {
+    r: Math.round(a.r + (b.r - a.r) * t),
+    g: Math.round(a.g + (b.g - a.g) * t),
+    b: Math.round(a.b + (b.b - a.b) * t),
+  }
+}
+
+function readCanvasTheme(canvas, themeMode) {
+  const isHud = themeMode === 'hud'
+  if (isHud) {
+    return {
+      isHud: true,
+      isLight: false,
+      accent: { r: 255, g: 107, b: 43 },
+      accentBright: { r: 255, g: 140, b: 66 },
+      red: { r: 244, g: 63, b: 94 },
+      textPrimary: { r: 242, g: 231, b: 220 },
+      textSecondary: { r: 200, g: 185, b: 171 },
+      textDim: { r: 140, g: 127, b: 117 },
+      textMuted: { r: 90, g: 80, b: 73 },
+      gridLine: 'rgba(255,255,255,0.05)',
+      heatEmpty: '#161210',
+    }
+  }
+  let isLight = false
+  if (typeof document !== 'undefined') {
+    const hasDarkClass = document.documentElement.classList.contains('dark')
+    const bgRgb = resolveVarRgb(canvas, 'var(--am-bg)', hasDarkClass ? { r: 13, g: 13, b: 14 } : { r: 245, g: 247, b: 252 })
+    const lum = 0.299 * bgRgb.r + 0.587 * bgRgb.g + 0.114 * bgRgb.b
+    isLight = lum > 140
+  }
+  const accent = resolveVarRgb(canvas, 'var(--am-accent)', isLight ? { r: 0, g: 83, b: 253 } : { r: 76, g: 154, b: 255 })
+  const red = resolveVarRgb(canvas, 'var(--am-red)', isLight ? { r: 207, g: 45, b: 86 } : { r: 231, g: 94, b: 120 })
+  const textPrimary = resolveVarRgb(canvas, 'var(--am-text)', isLight ? { r: 23, g: 23, b: 26 } : { r: 230, g: 232, b: 236 })
+  const textSecondary = resolveVarRgb(canvas, 'var(--am-text-2)', isLight ? { r: 75, g: 85, b: 99 } : { r: 168, g: 176, b: 188 })
+  const textDim = resolveVarRgb(canvas, 'var(--am-text-dim)', isLight ? { r: 107, g: 114, b: 128 } : { r: 122, g: 131, b: 144 })
+  const textMuted = resolveVarRgb(canvas, 'var(--am-text-muted)', isLight ? { r: 156, g: 163, b: 175 } : { r: 90, g: 98, b: 112 })
+  return {
+    isHud: false,
+    isLight,
+    accent,
+    accentBright: isLight ? mixRgb(accent, { r: 0, g: 0, b: 0 }, 0.12) : mixRgb(accent, { r: 255, g: 255, b: 255 }, 0.2),
+    red,
+    textPrimary,
+    textSecondary,
+    textDim,
+    textMuted,
+    gridLine: isLight ? 'rgba(15,23,42,0.07)' : 'rgba(255,255,255,0.06)',
+    heatEmpty: isLight ? 'rgba(15,23,42,0.055)' : 'rgba(255,255,255,0.045)',
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Canvas 2D Renderers
 // ---------------------------------------------------------------------------
 function prepCanvas(canvas) {
@@ -307,16 +554,17 @@ function prepCanvas(canvas) {
   return { ctx, w, h }
 }
 
-function drawWorkerSpark(canvas, series) {
+function drawWorkerSpark(canvas, series, themeMode) {
   const p = prepCanvas(canvas)
   if (!p || !series || series.length < 2) return
   const { ctx, w, h } = p
+  const pal = readCanvasTheme(canvas, themeMode)
   const vals = series.map(b => b.tasks || 0)
   const max = Math.max(4, ...vals)
   const pts = vals.map((v, i) => ({ x: 2 + (i / (vals.length - 1)) * (w - 4), y: h - 4 - (v / max) * (h - 12) }))
   const grad = ctx.createLinearGradient(0, 6, 0, h)
-  grad.addColorStop(0, 'rgba(255,107,43,0.34)')
-  grad.addColorStop(1, 'rgba(255,107,43,0.02)')
+  grad.addColorStop(0, rgbaOf(pal.accent, pal.isLight ? 0.24 : 0.32))
+  grad.addColorStop(1, rgbaOf(pal.accent, 0.01))
   ctx.beginPath()
   ctx.moveTo(pts[0].x, h - 3)
   pts.forEach(pt => ctx.lineTo(pt.x, pt.y))
@@ -326,27 +574,28 @@ function drawWorkerSpark(canvas, series) {
   ctx.fill()
   ctx.beginPath()
   pts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)))
-  ctx.strokeStyle = '#ff7a33'
-  ctx.lineWidth = 1.6
+  ctx.strokeStyle = rgbaOf(pal.accent, 0.95)
+  ctx.lineWidth = 1.65
   ctx.stroke()
 }
 
-function drawThroughput(canvas, series) {
+function drawThroughput(canvas, series, themeMode) {
   const p = prepCanvas(canvas)
   if (!p || !series || series.length < 2) return
   const { ctx, w, h } = p
+  const pal = readCanvasTheme(canvas, themeMode)
   const padL = 6, padR = 8, padT = 8, padB = 14
   const pw = w - padL - padR, ph = h - padT - padB
   const askH = ph * 0.34
   const askGrad = ctx.createLinearGradient(0, padT, 0, padT + askH)
-  askGrad.addColorStop(0, 'rgba(244,63,94,0.14)')
-  askGrad.addColorStop(1, 'rgba(255,107,43,0.03)')
+  askGrad.addColorStop(0, rgbaOf(pal.red, pal.isLight ? 0.1 : 0.14))
+  askGrad.addColorStop(1, rgbaOf(pal.red, 0.01))
   ctx.fillStyle = askGrad
   ctx.fillRect(padL, padT, pw, askH)
 
   ctx.save()
   ctx.setLineDash([4, 4])
-  ctx.strokeStyle = 'rgba(255,107,43,0.4)'
+  ctx.strokeStyle = rgbaOf(pal.accent, pal.isLight ? 0.36 : 0.42)
   ctx.beginPath()
   ctx.moveTo(padL, padT + askH)
   ctx.lineTo(padL + pw, padT + askH)
@@ -354,9 +603,9 @@ function drawThroughput(canvas, series) {
   ctx.restore()
 
   ctx.font = '9px "JetBrains Mono", monospace'
-  ctx.fillStyle = 'rgba(251,113,133,0.75)'
+  ctx.fillStyle = rgbaOf(pal.red, pal.isLight ? 0.85 : 0.78)
   ctx.fillText('ASK ZONE · RISKY 先问你', padL + 4, padT + 10)
-  ctx.fillStyle = 'rgba(214,195,176,0.55)'
+  ctx.fillStyle = rgbaOf(pal.textDim, 0.8)
   ctx.fillText('AUTO ZONE · SAFE 直接做', padL + 4, padT + ph - 4)
 
   const vals = series.map(b => b.tasks || 0)
@@ -368,15 +617,16 @@ function drawThroughput(canvas, series) {
     if (i === 0) ctx.moveTo(x, y)
     else ctx.lineTo(x, y)
   })
-  ctx.strokeStyle = '#f2e7dc'
-  ctx.lineWidth = 1.7
+  ctx.strokeStyle = rgbaOf(pal.isHud ? pal.textPrimary : pal.accent, 0.92)
+  ctx.lineWidth = 1.75
   ctx.stroke()
 }
 
-function drawHeatmap(canvas, heatmap) {
+function drawHeatmap(canvas, heatmap, themeMode) {
   const p = prepCanvas(canvas)
   if (!p || !heatmap || !heatmap.rows || !heatmap.rows.length) return
   const { ctx, w, h } = p
+  const pal = readCanvasTheme(canvas, themeMode)
   const rows = heatmap.rows
   const cols = heatmap.cols || 18
   const labelW = 48, gap = 3
@@ -388,21 +638,38 @@ function drawHeatmap(canvas, heatmap) {
   ctx.textBaseline = 'middle'
   rows.forEach((row, rIdx) => {
     const y = 2 + rIdx * (ch + gap)
-    ctx.fillStyle = row.calls > 0 ? '#c8b9ab' : '#5a5049'
+    ctx.fillStyle = row.calls > 0 ? rgbaOf(pal.textSecondary, 0.95) : rgbaOf(pal.textMuted, 0.85)
     ctx.fillText(String(row.name || '').slice(0, 7), 0, y + ch / 2)
     row.cells.forEach((val, cIdx) => {
       const x = labelW + cIdx * (cw + gap)
       const t = val === 0 ? 0 : Math.min(1, 0.22 + (val / maxCell) * 0.78)
-      ctx.fillStyle = t <= 0 ? '#161210' : t < 0.35 ? '#4a1f10' : t < 0.6 ? '#9a3412' : t < 0.85 ? '#f97316' : '#fed7aa'
-      ctx.fillRect(x, y, cw, ch)
+      if (pal.isHud) {
+        ctx.fillStyle = t <= 0 ? '#161210' : t < 0.35 ? '#4a1f10' : t < 0.6 ? '#9a3412' : t < 0.85 ? '#f97316' : '#fed7aa'
+        ctx.fillRect(x, y, cw, ch)
+      } else {
+        ctx.fillStyle = t <= 0
+          ? pal.heatEmpty
+          : t < 0.35
+            ? rgbaOf(pal.accent, pal.isLight ? 0.22 : 0.26)
+            : t < 0.6
+              ? rgbaOf(pal.accent, pal.isLight ? 0.44 : 0.48)
+              : t < 0.85
+                ? rgbaOf(pal.accent, pal.isLight ? 0.7 : 0.74)
+                : rgbaOf(pal.accent, 0.95)
+        ctx.beginPath()
+        if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, cw, ch, 2)
+        else ctx.rect(x, y, cw, ch)
+        ctx.fill()
+      }
     })
   })
 }
 
-function drawCostTrend(canvas, series, mult, sym) {
+function drawCostTrend(canvas, series, mult, sym, themeMode) {
   const p = prepCanvas(canvas)
   if (!p || !series || !series.length) return
   const { ctx, w, h } = p
+  const pal = readCanvasTheme(canvas, themeMode)
   const padL = 46, padR = 10, padT = 12, padB = 18
   const pw = w - padL - padR, ph = h - padT - padB
   const vals = series.map(b => (b.costUsd || 0) * mult)
@@ -413,12 +680,12 @@ function drawCostTrend(canvas, series, mult, sym) {
   for (let i = 0; i <= 3; i++) {
     const y = padT + (i / 3) * ph
     const v = maxBar * (1 - i / 3)
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)'
+    ctx.strokeStyle = pal.gridLine
     ctx.beginPath()
     ctx.moveTo(padL, y)
     ctx.lineTo(padL + pw, y)
     ctx.stroke()
-    ctx.fillStyle = '#7c7067'
+    ctx.fillStyle = rgbaOf(pal.textDim, 0.9)
     ctx.fillText(v >= 100 ? `${sym}${Math.round(v)}` : `${sym}${v.toFixed(1)}`, 2, y)
   }
 
@@ -433,8 +700,8 @@ function drawCostTrend(canvas, series, mult, sym) {
     const bh = (v / maxBar) * ph
     const y = padT + ph - bh
     const g = ctx.createLinearGradient(0, y, 0, padT + ph)
-    g.addColorStop(0, 'rgba(255,122,51,0.9)')
-    g.addColorStop(1, 'rgba(255,107,43,0.16)')
+    g.addColorStop(0, rgbaOf(pal.accent, pal.isLight ? 0.8 : 0.88))
+    g.addColorStop(1, rgbaOf(pal.accent, pal.isLight ? 0.22 : 0.18))
     ctx.fillStyle = g
     ctx.fillRect(x, y, bw, Math.max(1, bh))
   })
@@ -446,7 +713,7 @@ function drawCostTrend(canvas, series, mult, sym) {
     if (i === 0) ctx.moveTo(x, y)
     else ctx.lineTo(x, y)
   })
-  ctx.strokeStyle = '#f2e7dc'
+  ctx.strokeStyle = rgbaOf(pal.textPrimary, 0.88)
   ctx.lineWidth = 1.5
   ctx.stroke()
 }
@@ -454,10 +721,12 @@ function drawCostTrend(canvas, series, mult, sym) {
 // ---------------------------------------------------------------------------
 // 3D Fiber Work Funnel Component
 // ---------------------------------------------------------------------------
-function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinText }) {
+function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinText, themeMode }) {
   const canvasRef = useRef(null)
   const pendingRef = useRef(Boolean(pendingApproval))
+  const themeModeRef = useRef(themeMode)
   pendingRef.current = Boolean(pendingApproval)
+  themeModeRef.current = themeMode
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -507,32 +776,55 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
     const rimR = hRad(1)
 
     let frameIdx = 0
+    let pal = readCanvasTheme(canvas, themeModeRef.current)
+    let lastMode = themeModeRef.current
     const tick = () => {
       const prep = prepCanvas(canvas)
       if (prep) {
         const { w, h } = prep
+        if (frameIdx % 20 === 0 || lastMode !== themeModeRef.current) {
+          pal = readCanvasTheme(canvas, themeModeRef.current)
+          lastMode = themeModeRef.current
+        }
         if (!dragging) spin += 0.0042
         const cx = w * 0.44, cy = h * 0.51, sc = Math.min(w * 0.42, h * 0.48)
+        const baseColor = pal.isHud ? { r: 255, g: 175, b: 115 } : pal.accent
+        const midColor = pal.isHud
+          ? { r: 255, g: 232, b: 204 }
+          : pal.isLight
+            ? mixRgb(pal.accent, { r: 15, g: 23, b: 42 }, 0.35)
+            : mixRgb(pal.accent, { r: 245, g: 249, b: 255 }, 0.65)
+        const coreCenter = pal.isHud
+          ? { r: 255, g: 255, b: 245 }
+          : pal.isLight
+            ? pal.accent
+            : { r: 240, g: 248, b: 255 }
 
         const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, sc * 0.54)
-        halo.addColorStop(0, pendingRef.current ? 'rgba(255,190,140,0.42)' : 'rgba(255,220,175,0.34)')
-        halo.addColorStop(0.35, pendingRef.current ? 'rgba(244,63,94,0.18)' : 'rgba(255,115,45,0.15)')
-        halo.addColorStop(1, 'rgba(0,0,0,0)')
+        if (pal.isLight) {
+          halo.addColorStop(0, rgbaOf(pendingRef.current ? pal.red : pal.accent, 0.16))
+          halo.addColorStop(0.45, rgbaOf(pendingRef.current ? pal.red : pal.accent, 0.05))
+          halo.addColorStop(1, 'rgba(0,0,0,0)')
+        } else {
+          halo.addColorStop(0, pendingRef.current ? rgbaOf(pal.red, 0.32) : rgbaOf(midColor, 0.28))
+          halo.addColorStop(0.38, pendingRef.current ? rgbaOf(pal.red, 0.14) : rgbaOf(pal.accent, 0.14))
+          halo.addColorStop(1, 'rgba(0,0,0,0)')
+        }
         ctx.fillStyle = halo
         ctx.fillRect(0, 0, w, h)
 
         ctx.save()
-        ctx.globalCompositeOperation = 'lighter'
-        ctx.lineWidth = 0.72
+        ctx.globalCompositeOperation = pal.isLight ? 'source-over' : 'lighter'
+        ctx.lineWidth = pal.isLight ? 0.68 : 0.72
         for (const s of strands) {
           const tA = s.a - s.twist * 0.5, bA = s.a + s.twist * 0.5
           const p1 = proj(Math.cos(tA) * rimR * s.rs, -0.95, Math.sin(tA) * rimR * s.rs, cx, cy, sc)
           const p2 = proj(Math.cos(bA) * rimR * s.rs, 0.95, Math.sin(bA) * rimR * s.rs, cx, cy, sc)
-          const a = Math.max(0.05, Math.min(0.4, s.br * (1.15 - (p1.depth + p2.depth) * 0.2)))
+          const a = Math.max(0.05, Math.min(pal.isLight ? 0.28 : 0.4, s.br * (1.15 - (p1.depth + p2.depth) * 0.2)))
           const g = ctx.createLinearGradient(p1.sx, p1.sy, p2.sx, p2.sy)
-          g.addColorStop(0, `rgba(255,175,115,${(a * 0.45).toFixed(3)})`)
-          g.addColorStop(0.5, `rgba(255,232,204,${Math.min(0.65, a * 1.6).toFixed(3)})`)
-          g.addColorStop(1, `rgba(255,175,115,${(a * 0.45).toFixed(3)})`)
+          g.addColorStop(0, rgbaOf(baseColor, a * (pal.isLight ? 0.55 : 0.45)))
+          g.addColorStop(0.5, rgbaOf(midColor, Math.min(pal.isLight ? 0.48 : 0.65, a * (pal.isLight ? 1.25 : 1.6))))
+          g.addColorStop(1, rgbaOf(baseColor, a * (pal.isLight ? 0.55 : 0.45)))
           ctx.beginPath()
           ctx.moveTo(p1.sx, p1.sy)
           ctx.lineTo(p2.sx, p2.sy)
@@ -548,14 +840,14 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
           const nw = 1 - Math.min(1, Math.abs(pt.y))
           ctx.beginPath()
           ctx.arc(q.sx, q.sy, pt.sz * q.p, 0, Math.PI * 2)
-          ctx.fillStyle = `rgba(255,215,165,${(0.25 + nw * 0.72).toFixed(2)})`
+          ctx.fillStyle = rgbaOf(pal.isLight ? midColor : (pal.isHud ? { r: 255, g: 215, b: 165 } : midColor), (pal.isLight ? 0.28 : 0.25) + nw * (pal.isLight ? 0.58 : 0.72))
           ctx.fill()
         }
         const core = proj(0, 0, 0, cx, cy, sc)
         const cr = (16 + Math.sin(spin * 6) * 2.5) * core.p
         const cg = ctx.createRadialGradient(core.sx, core.sy, 1, core.sx, core.sy, cr * 2.5)
-        cg.addColorStop(0, 'rgba(255,255,245,0.98)')
-        cg.addColorStop(0.3, 'rgba(255,205,140,0.72)')
+        cg.addColorStop(0, rgbaOf(coreCenter, pal.isLight ? 0.9 : 0.96))
+        cg.addColorStop(0.32, rgbaOf(pendingRef.current ? pal.red : pal.accent, pal.isLight ? 0.42 : 0.62))
         cg.addColorStop(1, 'rgba(0,0,0,0)')
         ctx.beginPath()
         ctx.arc(core.sx, core.sy, cr * 2.5, 0, Math.PI * 2)
@@ -604,10 +896,7 @@ function Funnel3D({ pendingApproval, onDecision, lastDone, currency, fx, onSpinT
         ]
       }) : null,
       lastDone ? jsxs('div', {
-        style: {
-          position: 'absolute', right: 12, bottom: 10, background: 'rgba(15,12,11,0.9)',
-          border: '1px solid var(--border-hi)', borderRadius: 3, padding: '6px 9px', maxWidth: 240, pointerEvents: 'none'
-        },
+        className: 'am-deliverable',
         children: [
           jsx('div', { className: 'am-mono am-orange', style: { fontWeight: 700 }, children: `${lastDone.workspace} · ${lastDone.canonicalModel || lastDone.model}` }),
           jsx('div', { className: 'am-mono', children: `${fmtMoney(lastDone.costUsd, currency, fx)} · ${fmtNum(lastDone.tokens)} tok` })
@@ -624,6 +913,15 @@ function AgentMonitorPage({ ctx }) {
   const [view, setView] = useState('hud') // hud | cost
   const [costTab, setCostTab] = useState('projects') // projects | kanban | sessions | pricing
   const [currency, setCurrency] = useState(() => localStorage.getItem('am_desktop_currency') || 'USD')
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY)
+      return saved === 'hud' ? 'hud' : 'hermes'
+    } catch {
+      return 'hermes'
+    }
+  })
+  const [hostThemeTick, setHostThemeTick] = useState(0)
   const [fx, setFx] = useState(7.25)
 
   const [filters, setFilters] = useState({ range: '7d', workspace: '', provider: '', model: '', agent: '', q: '' })
@@ -633,7 +931,10 @@ function AgentMonitorPage({ ctx }) {
   const [offlineMsg, setOfflineMsg] = useState('')
   const [syncText, setSyncText] = useState('↻ 同步 Hermes')
   const [spinText, setSpinText] = useState('2,200 FIBERS · SPIN 0.0°')
-  const [clock, setClock] = useState('00:00:00.000')
+  const [clock, setClock] = useState(() => {
+    const d = new Date()
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
+  })
 
   const [costSummary, setCostSummary] = useState(null)
   const [costProjects, setCostProjects] = useState(null)
@@ -649,31 +950,40 @@ function AgentMonitorPage({ ctx }) {
   const heatCanvasRef = useRef(null)
   const costTrendRef = useRef(null)
 
-  // Inject scoped stylesheet
+  // Inject/update scoped stylesheet
   useEffect(() => {
     let el = document.getElementById(STYLE_ID)
     if (!el) {
       el = document.createElement('style')
       el.id = STYLE_ID
-      el.textContent = SCOPED_CSS
       document.head.appendChild(el)
     }
+    el.textContent = SCOPED_CSS
     return () => {
       const existing = document.getElementById(STYLE_ID)
       if (existing) existing.remove()
     }
   }, [])
 
-  // Live clock
+  // Watch host theme class/style changes so Canvas charts follow Dark/Light & accent swaps immediately
   useEffect(() => {
-    const id = setInterval(() => {
-      const d = new Date()
-      setClock(
-        `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(d.getMilliseconds()).padStart(3, '0')}`
-      )
-    }, 80)
-    return () => clearInterval(id)
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+    const obs = new MutationObserver(() => setHostThemeTick(t => t + 1))
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+    return () => obs.disconnect()
   }, [])
+
+  // Live clock: calm 1s cadence in Hermes Native mode, high-frequency ms cadence in Classic HUD mode
+  useEffect(() => {
+    const updateClock = () => {
+      const d = new Date()
+      const base = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
+      setClock(themeMode === 'hud' ? `${base}.${String(d.getMilliseconds()).padStart(3, '0')}` : base)
+    }
+    updateClock()
+    const id = setInterval(updateClock, themeMode === 'hud' ? 80 : 1000)
+    return () => clearInterval(id)
+  }, [themeMode])
 
   const qs = useMemo(() => {
     const sp = new URLSearchParams()
@@ -753,25 +1063,25 @@ function AgentMonitorPage({ ctx }) {
     if (view === 'cost') loadCost()
   }, [view, loadCost])
 
-  // Redraw HUD charts whenever snap changes
+  // Redraw HUD charts whenever snap or theme changes
   useEffect(() => {
     if (view !== 'hud' || !snap) return
     const raf = requestAnimationFrame(() => {
-      drawWorkerSpark(workerCanvasRef.current, snap.series)
-      drawThroughput(tpCanvasRef.current, snap.series)
-      drawHeatmap(heatCanvasRef.current, snap.heatmap)
+      drawWorkerSpark(workerCanvasRef.current, snap.series, themeMode)
+      drawThroughput(tpCanvasRef.current, snap.series, themeMode)
+      drawHeatmap(heatCanvasRef.current, snap.heatmap, themeMode)
     })
     return () => cancelAnimationFrame(raf)
-  }, [view, snap])
+  }, [view, snap, themeMode, hostThemeTick])
 
   // Redraw Cost Trend chart
   useEffect(() => {
     if (view !== 'cost' || !costSummary) return
     const raf = requestAnimationFrame(() => {
-      drawCostTrend(costTrendRef.current, costSummary.series, currency === 'CNY' ? fx : 1, currency === 'CNY' ? '¥' : '$')
+      drawCostTrend(costTrendRef.current, costSummary.series, currency === 'CNY' ? fx : 1, currency === 'CNY' ? '¥' : '$', themeMode)
     })
     return () => cancelAnimationFrame(raf)
-  }, [view, costSummary, currency, fx])
+  }, [view, costSummary, currency, fx, themeMode, hostThemeTick])
 
   const handleApproval = useCallback(async (taskId, decision) => {
     try {
@@ -847,6 +1157,14 @@ function AgentMonitorPage({ ctx }) {
     try { localStorage.setItem('am_desktop_currency', next) } catch {}
   }
 
+  const toggleThemeMode = () => {
+    const next = themeMode === 'hermes' ? 'hud' : 'hermes'
+    setThemeMode(next)
+    try { localStorage.setItem(THEME_STORAGE_KEY, next) } catch {}
+  }
+
+  const providerColors = themeMode === 'hud' ? CLASSIC_PROVIDER_COLORS : NATIVE_PROVIDER_COLORS
+
   const k = snap?.kpis || {
     totalTasks: 0, completedTasks: 0, totalTokens: 0, totalCacheTokens: 0,
     totalCostUsd: 0, totalCacheSavingsUsd: 0, activeApps: 0, totalConnectors: 7,
@@ -861,6 +1179,7 @@ function AgentMonitorPage({ ctx }) {
 
   return jsxs('div', {
     className: 'am-root',
+    'data-theme': themeMode,
     children: [
       // TOP HEADER BAR
       jsxs('div', {
@@ -869,7 +1188,15 @@ function AgentMonitorPage({ ctx }) {
           jsxs('div', {
             className: 'am-brand',
             children: [
-              jsx('div', { className: 'am-badge', children: 'OW' }),
+              jsx('div', {
+                className: 'am-badge',
+                children: themeMode === 'hud'
+                  ? 'OW'
+                  : jsx('svg', {
+                      viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2.1, strokeLinecap: 'round', strokeLinejoin: 'round',
+                      children: jsx('polyline', { points: '22 12 18 12 15 21 9 3 6 12 2 12' })
+                    })
+              }),
               jsxs('div', {
                 children: [
                   jsxs('div', {
@@ -884,7 +1211,7 @@ function AgentMonitorPage({ ctx }) {
                     className: 'am-title',
                     children: [
                       jsx('span', { className: 'am-orange', children: snap?.host?.hostname || 'hermes' }),
-                      jsx('span', { style: { color: '#5a5049', margin: '0 5px' }, children: '//' }),
+                      jsx('span', { style: { color: 'var(--am-text-muted)', margin: '0 5px' }, children: '//' }),
                       '监控看板'
                     ]
                   })
@@ -917,10 +1244,16 @@ function AgentMonitorPage({ ctx }) {
               jsxs('div', {
                 style: { borderLeft: '1px solid var(--border)', paddingLeft: 10, textAlign: 'right' },
                 children: [
-                  jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: clock }),
+                  jsx('div', { style: { fontSize: 12, fontWeight: 600, color: 'var(--am-text-2)' }, children: clock }),
                   jsxs('div', {
-                    style: { display: 'flex', gap: 5, marginTop: 2, justifyContent: 'flex-end' },
+                    style: { display: 'flex', gap: 5, marginTop: 3, justifyContent: 'flex-end' },
                     children: [
+                      jsx('button', {
+                        className: 'am-btn',
+                        onClick: toggleThemeMode,
+                        title: themeMode === 'hermes' ? '当前跟随 Hermes 主题，点击切换为经典暗橙 HUD' : '当前为经典暗橙 HUD，点击切回跟随 Hermes 主题',
+                        children: themeMode === 'hermes' ? '◐ 跟随主题' : '◈ 经典 HUD'
+                      }),
                       jsx('button', { className: 'am-btn', onClick: toggleCurrency, children: currency === 'CNY' ? 'CNY ¥' : 'USD $' }),
                       jsx('button', { className: 'am-btn', onClick: handleSyncHermes, children: syncText })
                     ]
@@ -1022,8 +1355,7 @@ function AgentMonitorPage({ ctx }) {
 
       // OFFLINE NOTICE IF 8787 STOPPED
       offlineMsg ? jsxs('div', {
-        className: 'am-bar',
-        style: { borderColor: 'rgba(244,63,94,0.6)', background: 'rgba(244,63,94,0.08)' },
+        className: 'am-bar am-offline',
         children: [
           jsx('span', { className: 'am-mono am-red', children: `监控后端未连接 (${offlineMsg}) · 请运行 systemctl --user start agent-telemetry-monitor.service` }),
           jsx('button', { className: 'am-btn', onClick: () => { loadFacets(); loadHud(); if (view === 'cost') loadCost() }, children: '重试连接' })
@@ -1118,6 +1450,7 @@ function AgentMonitorPage({ ctx }) {
                 currency,
                 fx,
                 onSpinText: setSpinText,
+                themeMode,
               })
             ]
           }),
@@ -1197,8 +1530,8 @@ function AgentMonitorPage({ ctx }) {
                         children: [
                           jsx('span', { children: p.name }),
                           jsx('div', {
-                            style: { height: 7, background: '#1a1512', borderRadius: 2, overflow: 'hidden' },
-                            children: jsx('div', { style: { height: '100%', width: `${Math.max(p.pct, p.tokens > 0 ? 4 : 0)}%`, background: PROVIDER_COLORS[p.name] || '#ff7a33' } })
+                            className: 'am-bar-track',
+                            children: jsx('div', { style: { height: '100%', borderRadius: 3, width: `${Math.max(p.pct, p.tokens > 0 ? 4 : 0)}%`, background: providerColors[p.name] || 'var(--am-accent)' } })
                           }),
                           jsx('span', { className: 'am-num', children: `${p.pct}%` }),
                           jsx('span', { className: 'am-num am-orange', children: fmtMoney(p.costUsd || 0, currency, fx) })
@@ -1361,7 +1694,7 @@ function AgentMonitorPage({ ctx }) {
                           style: { display: 'grid', gridTemplateColumns: '136px 1fr 72px 48px', alignItems: 'center', gap: 7 },
                           children: [
                             jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: m.model }),
-                            jsx('div', { style: { height: 7, background: '#1a1512', borderRadius: 2, overflow: 'hidden' }, children: jsx('div', { style: { height: '100%', width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%`, background: 'linear-gradient(90deg,#ea580c,#ff8c42)' } }) }),
+                            jsx('div', { className: 'am-bar-track', children: jsx('div', { className: 'am-bar-fill', style: { width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%` } }) }),
                             jsx('span', { className: 'am-num am-orange', children: fmtMoney(m.costUsd, currency, fx) }),
                             jsx('span', { className: 'am-num am-mono', children: totC > 0 ? ((m.costUsd / totC) * 100).toFixed(1) + '%' : '0%' })
                           ]
@@ -1496,13 +1829,13 @@ function AgentMonitorPage({ ctx }) {
                         const detailRow = jsx('tr', {
                           children: jsx('td', {
                             colSpan: 6,
-                            style: { background: '#0a0807', padding: '8px 14px 12px' },
+                            className: 'am-chain-detail',
                             children: jsxs('div', {
                               style: { display: 'flex', flexDirection: 'column', gap: 5, borderLeft: '2px solid var(--border-hi)', paddingLeft: 10 },
                               children: [
                                 ...(c.children || []).map(ch =>
                                   jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', gap: 8, padding: '4px 7px', background: '#120f0d', border: '1px solid var(--border)', borderRadius: 3, fontSize: 10 },
+                                    className: 'am-chain-card',
                                     children: [
                                       jsxs('div', { children: [jsx('span', { className: 'am-chip', children: ch.taskId }), ' ', jsx('strong', { children: ch.title }), jsx('span', { className: 'am-mono', children: ` (${ch.status})` })] }),
                                       jsx('div', { className: 'am-orange', children: `${fmtMoney(ch.costUsd, currency, fx)} · ${fmtNum(ch.tokens)} tok` })
@@ -1511,7 +1844,7 @@ function AgentMonitorPage({ ctx }) {
                                 ),
                                 ...(c.sessions || []).map(s =>
                                   jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '4px 7px', background: '#0f0c0b', border: '1px solid var(--border)', borderRadius: 3, fontSize: 10 },
+                                    className: 'am-chain-card',
                                     children: [
                                       jsxs('div', { children: [jsx('span', { className: 'am-chip', children: s.profile }), ' ', s.title || s.sessionId, s.sharedBy ? jsx('span', { className: 'am-mono', children: ` (共享均摊 1/${s.sharedBy})` }) : null] }),
                                       jsxs('div', {
@@ -1723,7 +2056,7 @@ function AgentMonitorPage({ ctx }) {
                                 style: { fontFamily: 'var(--mono)', fontSize: 10 },
                                 children: (sessionModal.data?.tasks || []).map(t =>
                                   jsxs('div', {
-                                    style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' },
+                                    style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 0', borderBottom: '1px solid var(--am-row-divider)' },
                                     children: [
                                       jsxs('div', {
                                         style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
@@ -1755,7 +2088,7 @@ function AgentMonitorPage({ ctx }) {
                                 style: { fontFamily: 'var(--mono)', fontSize: 10 },
                                 children: (sessionModal.data?.connectorCalls || []).slice(0, 60).map(c =>
                                   jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6, padding: '3px 0', borderBottom: '1px solid rgba(255,255,255,0.04)' },
+                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--am-row-divider)' },
                                     children: [
                                       jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: `${fmtTime(c.ts, true)} · ${c.connector} · ${c.action}` }),
                                       jsx('span', { className: 'am-mono', style: { flexShrink: 0 }, children: `×${c.call_count || 1}` })

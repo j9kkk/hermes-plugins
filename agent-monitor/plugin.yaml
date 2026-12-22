@@ -1,7 +1,7 @@
 name: agent-monitor
 label: "监控看板"
 kind: standalone
-version: 1.1.0
+version: 1.2.0
 author: j9kkk
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
 description: >
