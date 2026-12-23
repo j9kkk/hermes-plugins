@@ -1,7 +1,7 @@
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: 1.4.0
+version: 1.4.1
 author: j9kkk
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
 description: >

@@ -2847,11 +2847,16 @@ function AgentMonitorPage({ ctx }) {
         ]
       }),
 
-      // OFFLINE NOTICE IF 8787 STOPPED
+      // OFFLINE / ROUTE-UNMOUNTED NOTICE
       offlineMsg ? jsxs('div', {
         className: 'am-bar am-offline',
         children: [
-          jsx('span', { className: 'am-mono am-red', children: `监控后端未连接 (${offlineMsg}) · 请运行 systemctl --user start agent-telemetry-monitor.service` }),
+          jsx('span', {
+            className: 'am-mono am-red',
+            children: /404|Not Found/i.test(String(offlineMsg))
+              ? `Hermes 插件 API 未挂载 (${offlineMsg}) · 请确认已安装并启用 agent-monitor 插件，然后重启 hermes-dashboard.service`
+              : `监控后端未连接 (${offlineMsg}) · 请确认 agent-monitor 服务已在 :8787 启动`
+          }),
           jsx('button', { className: 'am-btn', onClick: () => { loadFacets(); loadHud(); if (view === 'cost') loadCost() }, children: '重试连接' })
         ]
       }) : null,
