@@ -43,6 +43,13 @@ def test_manifests_are_consistent():
     assert (PLUGIN_DIR / "dashboard" / dash_manifest["api"]).is_file()
     assert (PLUGIN_DIR / "dashboard" / dash_manifest["entry"]).is_file()
     assert (PLUGIN_DIR / "desktop" / "plugin.js").is_file()
+    assert plugin_manifest.get("manifest_version") == 2
+    assert plugin_manifest.get("requires_hermes")
+    assert (PLUGIN_DIR / "assets" / "banner.webp").is_file()
+    shots = list((PLUGIN_DIR / "assets" / "screenshots").glob("*.png"))
+    assert 1 <= len(shots) <= 6
+    assert (PLUGIN_DIR / "catalog.yaml").is_file()
+    assert (PLUGIN_DIR / "CHANGELOG.md").is_file()
 
 
 def test_register_hooks_match_declared_manifest():

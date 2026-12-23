@@ -61,6 +61,9 @@ jobs:
             echo "Checking $f"
             node --check "$f"
           done
+      - name: Validate plugin spec (assets, README, Manifest v2, catalog.yaml)
+        shell: bash
+        run: python plugins-repo/scripts/check-plugin-spec.py "${{ matrix.plugin }}"
       - name: Validate manifest against Hermes core
         shell: bash
         run: python -m hermes_cli.main plugins validate "plugins-repo/${{ matrix.plugin }}"

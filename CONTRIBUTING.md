@@ -1,38 +1,60 @@
 # Contributing & Plugin Conventions
 
-本仓库遵循 [NousResearch/hermes-official-plugins](https://github.com/NousResearch/hermes-official-plugins) 的多插件单仓规范：
+本仓库遵循 [NousResearch/hermes-official-plugins](https://github.com/NousResearch/hermes-official-plugins) 的多插件单仓结构，并全面执行 [Hermes Plugin Development & Market Specification](docs/PLUGIN_SPEC.md) 标准，确保每个插件开箱即符合 **Hermes Desktop / Hermes Market** 上架展示要求（含 2:1 封面、UI 截图画廊、完整文档与合规披露）。
 
-## 目录与隔离约定
+## 核心规范速览
 
-1. **一插件一顶层目录**：每个插件位于仓库根目录下 `<plugin-name>/`，目录名必须与 `<plugin-name>/plugin.yaml` 中的 `name` 字段保持一致（全小写 `kebab-case`）。
-2. **完全自包含**：禁止跨插件目录互相 import；每个插件独立维护自己的 `plugin.yaml`、`pyproject.toml`、`README.md`、`LICENSE`、`tests/`。
-3. **禁止提交敏感数据或运行产物**：禁止提交真实 token、内网/个人硬编码路径、SQLite 数据文件、`.env`、`__pycache__/`。
-4. **多端界面约定**：
-   - Agent 侧钩子/工具：`__init__.py`（提供 `register(ctx)`）
-   - Hermes Web Dashboard：`dashboard/manifest.json` + `dashboard/plugin_api.py` + `dashboard/dist/index.js`（使用 `window.__HERMES_PLUGIN_SDK__` 与 `window.__HERMES_PLUGINS__.register(...)`）
-   - Hermes Desktop：`desktop/plugin.js`（使用 `@hermes/plugin-sdk` ESM，单文件可直接加载）
+完整细则请务必阅读 [docs/PLUGIN_SPEC.md](docs/PLUGIN_SPEC.md)：
 
-## 新增插件清单
+1. **一插件一顶层目录**：目录名 `<plugin-name>/` 必须与 `plugin.yaml` 的 `name` 一致（全小写 `kebab-case`）。
+2. **完全自包含**：禁止跨插件目录互相 import；每个插件独立维护 `plugin.yaml`、`catalog.yaml`、`pyproject.toml`、`README.md`、`CHANGELOG.md`、`LICENSE`、`assets/`、`tests/`。
+3. **Manifest v2 必填**：`plugin.yaml` 必须声明 `manifest_version: 2`、`version`、`kind`、`description`、`author`、`license`、`homepage`、`requires_hermes`、`tags`、`provides_*` 与 `config_schema`。
+4. **视觉素材标准（`assets/`）**：
+   - 封面图：`assets/banner.webp`（优先）或 `assets/banner.png`，**严格 2:1 比例**（推荐 `1600×800` 或 `1200×600`）。
+   - 截图画廊：带 Desktop / Dashboard 界面的插件必须提供 `assets/screenshots/*.png`（1–6 张，使用脱敏示例数据）。
+5. **Marketplace 兼容文档（`README.md`）**：
+   - 纯标准 Markdown（禁止 raw HTML 标签）；
+   - 相对路径引用 `assets/banner.*` 与 `assets/screenshots/*`；
+   - 必须包含 **Data & Permissions / Disclosure（数据与权限披露）** 章节（Admission Rule #13）。
+6. **Hermes Market 上架清单（`catalog.yaml`）**：
+   - 与官方 `NousResearch/hermes-agent/plugin-catalog/README.md` Schema 100% 对齐；
+   - `description` 必须包含 `Disclosure — ...`；
+   - `image`、`screenshots`、`docs_url` 使用 GitHub 原始地址，提交官方 PR 前运行 `scripts/gen-catalog-entry.py` 自动绑定精确 40 位 commit SHA。
+7. **禁止提交敏感数据或运行产物**：禁止提交真实 token、私密路径、SQLite 数据文件、`.env`、`__pycache__/`、二进制可执行文件。
 
-1. 在仓库根目录创建 `<plugin-name>/`，至少包含：
-   - `plugin.yaml`（`name`、`label`、`kind`、`version`、`author`、`homepage`、`description`、`tags`、`provides_tools`、`provides_hooks`）
+## 新增插件检查清单
+
+1. 在仓库根目录创建 `<plugin-name>/`，包含以下必需文件：
+   - `plugin.yaml`（Manifest v2）
+   - `catalog.yaml`（Hermes Market 上架模板）
    - `pyproject.toml`
-   - `README.md`
+   - `README.md`（含封面、截图、安装、配置表、Disclosure 披露）
+   - `CHANGELOG.md`
    - `LICENSE`
-   - `tests/`
+   - `assets/banner.webp`（2:1 封面）与 `assets/screenshots/*.png`（UI 插件 1–6 张）
+   - `tests/test_*.py`
 2. 在根目录 [README.md](README.md) 的「插件列表」表格中补充一行记录。
-3. 运行本地校验与单元测试：
+3. 运行完整本地校验：
 
 ```bash
-# 1. 官方插件校验（manifest、capability probe、desktop surface、security scan）
+# 1. 仓库规范校验（目录、Manifest v2、2:1 封面、截图、README 披露、catalog.yaml）
+python3 scripts/check-plugin-spec.py <plugin-name>
+
+# 2. 官方插件校验（manifest、capability probe、desktop surface、security scan）
 hermes plugins validate ./<plugin-name>
 
-# 2. 运行插件单元测试
+# 3. 单元测试
 pytest <plugin-name>/tests -q
 
-# 3. 如有 JS 前端文件，做语法校验
+# 4. JS 前端语法校验（如有）
 node --check <plugin-name>/desktop/plugin.js
 node --check <plugin-name>/dashboard/dist/index.js
 ```
 
-4. 提交后 GitHub Actions（`.github/workflows/validate.yml`）会自动发现所有含 `plugin.yaml` 的顶层目录并在 CI 中执行上述校验。
+4. 推送至 `main` 后，生成精确 SHA 绑定的官方目录 YAML 以提交到 `NousResearch/hermes-agent/plugin-catalog/<plugin-name>.yaml`：
+
+```bash
+python3 scripts/gen-catalog-entry.py <plugin-name> --out /tmp/<plugin-name>.yaml
+```
+
+5. GitHub Actions（`.github/workflows/validate.yml`）会在每次 Push / PR 时自动发现所有顶层插件并运行上述全部校验。

@@ -1,57 +1,145 @@
-# Agent Monitor (`agent-monitor`)
+# Agent Monitor
 
-Hermes Agent 实时遥测监控看板与多维成本账本插件，同时提供 **Agent 生命周期 Hooks**、**Hermes Web Dashboard 扩展页** 与 **Hermes Desktop 原生页面**。
+Real-time AI Agent telemetry HUD and multi-dimensional cost ledger for **Hermes Agent**, **Hermes Web Dashboard**, and **Hermes Desktop**. Observe live LLM calls, five-bucket token accounting, 3D work/token funnels, sandbox command audits, and project/Kanban cost attribution from a single native Hermes pane.
 
-## 核心特性
+![Agent Monitor cover banner](assets/banner.webp)
 
-- **Agent 生命周期遥测（11 项 Hooks）**：采集会话启停、LLM 调用（5 桶精确 Token：input / output / cache_read / cache_write / reasoning）、辅助调用、错误、工具调用及高危命令审批状态。
-- **实时 HUD 遥测与原生主题**：支持 Hermes 深色 / 浅色原生主题与经典 HUD 切换；双视角 3D 光纤工作漏斗（工作流 / Token 漏斗）、双区吞吐率（AUTO / ASK ZONE）、实时任务队列与在线审批、模型占比、决策日志、连接器热力图、沙箱审计。
-- **多维成本账本（USD / CNY）**：总成本趋势、按项目累计（跨 Profile 合并纯项目维度）、按 Profile 成本分布、Kanban 任务链穿透（支持共享会话 1/N 分摊）、单会话明细与原生对话跳转、官方定价表在线编辑与实时重算。
-- **三端一致 & 零外部构建依赖**：
-  - `desktop/plugin.js`：Hermes Desktop 原生 ESM 页面（`@hermes/plugin-sdk`）
-  - `dashboard/dist/index.js`：Hermes Web Dashboard 页面（`window.__HERMES_PLUGIN_SDK__`）
-  - `dashboard/plugin_api.py`：FastAPI `APIRouter` 代理桥，自动复用 Hermes 认证并穿透远程 SSH 后端
+[Changelog](CHANGELOG.md) · [MIT License](LICENSE)
 
-## 安装
+---
 
-### Hermes CLI
+## Screenshots
+
+Screenshots use sample data across four demo workspaces (`hermes-core`, `web-portal`, `data-pipeline`, `docs-engine`).
+
+### Live Telemetry HUD (Hermes Dark Theme)
+
+Real-time host health, dual-zone throughput (`AUTO ZONE` vs `ASK ZONE`), interactive 3D hyperboloid Work Funnel, live approval callout, task stream, and multi-provider Model Mix:
+
+![Live Telemetry HUD in Hermes Dark theme](assets/screenshots/01-live-hud-dark.png)
+
+### Classic Cyber-HUD & Token Funnel Perspective
+
+Switch between **Work Flow** and **Token Funnel** perspectives in the 3D funnel to inspect prompt cache hit ratio, five-bucket token composition (`Cache Read`, `Uncached Input`, `Output`, `Reasoning`), unit cost per 1M tokens, and top models:
+
+![Classic HUD theme showing 3D Token Funnel view](assets/screenshots/02-classic-hud-token-funnel.png)
+
+### Multi-Dimensional Cost Ledger (Projects & Model Breakdown)
+
+Track 30-day spend trends, prompt cache savings, Kanban chain totals, daily burn rate, official list-price breakdown across providers, and cross-profile project totals with USD / CNY switching:
+
+![Multi-dimensional Cost Ledger in Hermes Dark theme](assets/screenshots/03-cost-ledger-projects.png)
+
+### Kanban Task Chains & Hermes Native Light Theme
+
+Full native **Hermes Light** theme support with expandable Kanban task chains showing parent/child cards, linked sessions, shared-session deduplication, and per-profile role cost split:
+
+![Kanban Task Chain cost attribution in Hermes Light theme](assets/screenshots/04-cost-kanban-light.png)
+
+---
+
+## Core Features
+
+- **11-Hook Lifecycle Telemetry (`__init__.py`)**: Captures session start/end, LLM requests/responses, five-bucket token metrics (`input`, `output`, `cache_read`, `cache_write`, `reasoning`), auxiliary calls, API errors, tool invocations, and native approval events.
+- **Interactive 3D Work & Token Funnel**: Pure Canvas 3D doubly-ruled fiber hyperboloid with drag-to-rotate, live particle pulses, Work Flow vs Token Funnel toggle, and central Approval Gate callout.
+- **Three-State High-Risk Command Policy**: Run in non-blocking `observe` mode by default, or switch to `gate` (live operator approve/deny with safe fallback to Hermes native approval) or `block` (immediate deny with sandbox audit log).
+- **Multi-Dimensional Cost Ledger (USD / CNY)**:
+  - **Projects**: Pure project-level aggregation across all Hermes profiles.
+  - **Profiles**: Spend distribution by Hermes agent profile (`default`, `research`, `devops`, etc.).
+  - **Kanban Chains**: Recursive parent-child Kanban card cost rollup with automatic session deduplication.
+  - **Sessions**: Per-session call timeline drill-down with one-click jump back to the native Hermes conversation.
+  - **Official Pricing Editor**: Inspect and customize provider rates and channel discounts with instant historical recalculation.
+- **Three Surfaces, Zero Build Tooling**:
+  - **Hermes Desktop (`desktop/plugin.js`)**: Native ESM plugin built exclusively on `@hermes/plugin-sdk` and React.
+  - **Hermes Web Dashboard (`dashboard/dist/index.js`)**: Auto-synced IIFE bundle using `window.__HERMES_PLUGIN_SDK__`.
+  - **Dashboard API Bridge (`dashboard/plugin_api.py`)**: FastAPI `APIRouter` reusing Hermes authentication so remote SSH backends work seamlessly from local Desktop.
+
+---
+
+## Get Started
+
+### 1. Start the Local Telemetry Backend
+
+The plugin connects to a local **Agent Monitor** HTTP/SQLite service (default `http://127.0.0.1:8787`):
+
+```bash
+# In the agent-monitor backend directory (Node.js 18+, zero npm dependencies)
+node server.mjs
+```
+
+### 2. Install the Plugin
+
+#### Hermes CLI
 
 ```bash
 hermes plugins install j9kkk/hermes-plugins#agent-monitor
 ```
 
-或使用完整 GitHub 目录 URL：
+Or with the full GitHub directory URL:
 
 ```bash
 hermes plugins install https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
 ```
 
-### Hermes Desktop（含远程连接服务器）
+Enable the plugin if not automatically enabled:
 
-在 Hermes Desktop 打开 **能力 → 插件 → 从 Git 安装**：
+```bash
+hermes plugins enable agent-monitor
+```
 
-- 输入仓库地址：`https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor`
-- 勾选「智能体」与/或「桌面」目标即可完成安装。
+#### Hermes Desktop (Local & Remote SSH)
 
-## 配置说明
+1. Open **Settings -> Plugins -> Install from Git** (or install directly from **Hermes Market** once listed).
+2. Enter `https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor` (or `j9kkk/hermes-plugins#agent-monitor`).
+3. Select **Agent** and/or **Desktop** targets. When connected to a remote Hermes server over SSH, enabling the Desktop target loads the native UI locally and proxies API requests securely through Hermes's authenticated `dashboard/plugin_api.py`.
 
-默认通过 `config.json` 连接本机 Agent Monitor 遥测服务（`http://127.0.0.1:8787`），也可通过环境变量覆盖：
+---
 
-| 配置项 / 环境变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `endpoint` / `AGENT_MONITOR_URL` | `http://127.0.0.1:8787` | Agent Monitor 后端服务地址 |
-| `approval_mode` / `AGENT_MONITOR_APPROVAL_MODE` | `observe` | 高危命令拦截模式：`observe`（仅记录）/ `gate`（等待看板审批）/ `block`（直接拦截） |
-| `approval_timeout_ms` | `25000` | `gate` 模式下等待看板审批超时时间（毫秒，需小于 Hermes 30s Hook 超时） |
-| `on_timeout` | `escalate` | 超时策略：`escalate`（交给 Hermes 原生审批）/ `allow` / `block` |
+## Reading the Interface
 
-## 开发与校验
+- **LIVE HUD vs COST Ledger**: Switch between live operational telemetry (`LIVE HUD`) and historical cost analytics (`COST 成本账本`) from the top bar, or click the `EST. COST` KPI pill.
+- **Time Range & Facets**: Filter by `LIVE` (rolling 15m stream), `15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `ALL`, or custom timestamps, combined with Workspace, Provider (`CLAUDE` / `GPT` / `GEMINI` / `LOCAL`), Model, Agent profile, and full-text search.
+- **Theme & Currency**: Cycle between **Hermes Dark**, **Hermes Light**, and **Classic HUD** themes, and toggle currency display between **USD ($)** and **CNY (¥)**.
+- **Approval Callout (`ASK` status)**: In `gate` mode, commands matching configured high-risk patterns appear at the top of Live Tasks and beside the 3D funnel core with **Approve** and **Deny** actions.
 
-修改 `desktop/plugin.js` 后，运行同步脚本保持 Web Dashboard 端一致：
+---
+
+## Configuration
+
+Configure defaults in `config.json` (or via Hermes plugin settings), with optional environment variable overrides:
+
+| Setting | Env Override | Default | Description |
+| --- | --- | --- | --- |
+| `endpoint` | `AGENT_MONITOR_URL` | `http://127.0.0.1:8787` | Base URL of the local Agent Monitor telemetry backend |
+| `approval_mode` | `AGENT_MONITOR_APPROVAL_MODE` | `observe` | High-risk command policy: `observe` (read-only), `gate` (interactive approval), or `block` (deny) |
+| `approval_timeout_ms` | — | `25000` | Wait timeout in `gate` mode (ms); kept strictly below Hermes's 30s hook limit |
+| `on_timeout` | — | `escalate` | Action on `gate` timeout: `escalate` (defer to Hermes native approval), `allow`, or `block` |
+| `high_risk_patterns` | — | See `config.json` | Regular expressions matching destructive shell commands (recursive force deletes, force pushes, unsafe permission changes, piped remote shell scripts, etc.) |
+
+---
+
+## Data, Network & Permissions (Disclosure)
+
+Before installing, please review what this plugin reads, stores, and communicates with:
+
+- **Local Telemetry Endpoint Only**: Both the Python hooks (`__init__.py`) and the Dashboard API bridge (`dashboard/plugin_api.py`) communicate solely with the configured Agent Monitor HTTP endpoint (default `http://127.0.0.1:8787`, configurable via `config.json` or `AGENT_MONITOR_URL`). The plugin makes **no calls to external third-party servers** and collects **no remote analytics or telemetry**.
+- **Hook Observation**: Registers 11 Hermes Agent lifecycle hooks (`on_session_start`, `on_session_end`, `pre_llm_call`, `post_llm_call`, `post_api_request`, `post_auxiliary_call`, `api_request_error`, `pre_tool_call`, `post_tool_call`, `pre_approval_request`, `post_approval_response`) to emit session metadata, token usage counts, latency, tool names, and shell command audit summaries to the local backend asynchronously on a background queue.
+- **Approval Respect**: Defaults to read-only `observe` mode and never auto-approves or bypasses Hermes's native approval system. In optional `gate` mode, timeouts default to `escalate`, handing control back to Hermes native approval.
+- **Credentials**: Never reads `.env`, `auth.json`, API keys, OAuth tokens, or external credential stores.
+- **Desktop Storage**: The Desktop UI (`desktop/plugin.js`) uses only `@hermes/plugin-sdk` (`ctx.rest`, `ROUTES_AREA`, `SIDEBAR_NAV_AREA`, `host`) and saves only UI display preferences (selected theme) in local storage.
+- **Screenshots**: All screenshots in this README and catalog listing were captured using synthetic sample data.
+
+---
+
+## Development & Validation
+
+When editing `desktop/plugin.js`, regenerate the Web Dashboard bundle and run the full validation suite:
 
 ```bash
 node scripts/sync-web-plugin.mjs
 node --check desktop/plugin.js
 node --check dashboard/dist/index.js
+python3 ../scripts/check-plugin-spec.py agent-monitor
 hermes plugins validate .
 pytest tests -q
 ```
