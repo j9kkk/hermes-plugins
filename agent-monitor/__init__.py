@@ -4,6 +4,7 @@ import json
 import os
 import queue
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -14,8 +15,11 @@ from typing import Any, Optional
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(PLUGIN_DIR, "config.json")
 
+if PLUGIN_DIR not in sys.path:
+    sys.path.insert(0, PLUGIN_DIR)
+
 DEFAULT_CONFIG: dict[str, Any] = {
-    "endpoint": "http://127.0.0.1:8787",
+    "endpoint": "",  # empty = built-in embedded SQLite store; or set http://127.0.0.1:8787 for external server
     "approval_mode": "observe",  # observe | gate | block
     "approval_timeout_ms": 25000,  # strictly under Hermes 30s pre_tool_call timeout
     "on_timeout": "escalate",  # escalate (Hermes native approval) | allow | block
@@ -41,6 +45,10 @@ _worker_started = False
 _worker_lock = threading.Lock()
 _config_cache: tuple[float, dict[str, Any]] = (0.0, dict(DEFAULT_CONFIG))
 
+_embedded_store_lock = threading.Lock()
+_embedded_store: Any = None
+_embedded_store_dir: Optional[str] = None
+
 
 def _load_config() -> dict[str, Any]:
     global _config_cache
@@ -61,18 +69,70 @@ def _load_config() -> dict[str, Any]:
 
     env_url = os.getenv("AGENT_MONITOR_URL", "").strip()
     if env_url:
-        cfg["endpoint"] = env_url
+        cfg["endpoint"] = "" if env_url.lower() == "embedded" else env_url
     env_mode = os.getenv("AGENT_MONITOR_APPROVAL_MODE", "").strip().lower()
     if env_mode in {"observe", "gate", "block"}:
         cfg["approval_mode"] = env_mode
 
-    cfg["endpoint"] = str(cfg.get("endpoint") or "http://127.0.0.1:8787").rstrip("/")
+    ep = str(cfg.get("endpoint") or "").strip().rstrip("/")
+    cfg["endpoint"] = "" if ep.lower() == "embedded" else ep
     _config_cache = (now, cfg)
     return cfg
 
 
+def _is_external_endpoint(cfg: dict[str, Any]) -> bool:
+    ep = str(cfg.get("endpoint") or "")
+    return ep.startswith(("http://", "https://"))
+
+
+def _get_embedded_store(cfg: Optional[dict[str, Any]] = None) -> Any:
+    global _embedded_store, _embedded_store_dir
+    from agent_monitor_core import TelemetryStore, resolve_data_dir
+
+    data_dir = str(resolve_data_dir((cfg or {}).get("data_dir")))
+    with _embedded_store_lock:
+        if _embedded_store is not None and _embedded_store_dir == data_dir:
+            return _embedded_store
+        if _embedded_store is not None:
+            try:
+                _embedded_store.close()
+            except Exception:
+                pass
+        _embedded_store = TelemetryStore(data_dir)
+        _embedded_store_dir = data_dir
+        return _embedded_store
+
+
+def _write_embedded(pathname: str, payload: dict[str, Any], cfg: dict[str, Any]) -> Optional[dict[str, Any]]:
+    try:
+        store = _get_embedded_store(cfg)
+        if pathname == "/api/events/task":
+            return {"ok": True, "record": store.ingest_task(payload)}
+        if pathname == "/api/events/trace":
+            return {"ok": True, "record": store.ingest_trace(payload)}
+        if pathname == "/api/events/sandbox":
+            return {"ok": True, "record": store.ingest_sandbox(payload)}
+        if pathname == "/api/events/connector":
+            return {"ok": True, "record": store.ingest_connector(payload)}
+        m = re.match(r"^/api/approvals/([^/]+)/decision$", pathname)
+        if m:
+            tid = urllib.parse.unquote(m.group(1))
+            updated = store.decide_approval(
+                tid,
+                str(payload.get("decision") or "approve"),
+                str(payload.get("note") or ""),
+            )
+            return {"ok": updated is not None, "task": updated}
+    except Exception:
+        return None
+    return None
+
+
 def _http_post_sync(pathname: str, payload: dict[str, Any], timeout: float = 1.5) -> Optional[dict[str, Any]]:
     cfg = _load_config()
+    if not _is_external_endpoint(cfg):
+        return _write_embedded(pathname, payload, cfg)
+
     url = f"{cfg['endpoint']}{pathname}"
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     req = urllib.request.Request(
@@ -91,6 +151,20 @@ def _http_post_sync(pathname: str, payload: dict[str, Any], timeout: float = 1.5
 
 def _http_get_sync(pathname: str, timeout: float = 26.0) -> Optional[dict[str, Any]]:
     cfg = _load_config()
+    if not _is_external_endpoint(cfg):
+        m = re.match(r"^/api/approvals/([^/?]+)/wait(?:\?.*)?$", pathname)
+        if m:
+            tid = urllib.parse.unquote(m.group(1))
+            parsed = urllib.parse.urlsplit(pathname)
+            qs = urllib.parse.parse_qs(parsed.query)
+            timeout_ms = int((qs.get("timeoutMs") or [int(timeout * 1000)])[0])
+            try:
+                store = _get_embedded_store(cfg)
+                return store.wait_for_approval(tid, timeout_ms=timeout_ms)
+            except Exception:
+                return None
+        return None
+
     url = f"{cfg['endpoint']}{pathname}"
     req = urllib.request.Request(url, method="GET")
     try:
@@ -206,10 +280,6 @@ def _extract_tokens(usage: Any) -> dict[str, int]:
     cache_r = max(0, int(usage.get("cache_read_tokens") or 0))
     cache_w = max(0, int(usage.get("cache_write_tokens") or 0))
     reasoning = max(0, int(usage.get("reasoning_tokens") or 0))
-    # Hermes CanonicalUsage provides `input_tokens` as UNCACHED input and
-    # `prompt_tokens = input_tokens + cache_read_tokens + cache_write_tokens`.
-    # Always prefer explicit `input_tokens` (including 0 on 100% cache hit);
-    # only fall back to `prompt_tokens - cache` for raw OpenAI-style payloads.
     if "input_tokens" in usage and usage.get("input_tokens") is not None:
         uncached_input = max(0, int(usage.get("input_tokens") or 0))
     elif "prompt_tokens" in usage and usage.get("prompt_tokens") is not None:
@@ -503,7 +573,6 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         )
         return None
 
-    # High-risk shell command detected
     if mode == "observe":
         _emit(
             "/api/events/sandbox",
@@ -549,7 +618,7 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "message": f"Blocked by Agent Monitor sandbox guard: {_short(command, 80)}",
         }
 
-    # mode == "gate": push ASK task to dashboard & long-poll operator decision
+    # mode == "gate": push ASK task to telemetry store & wait for operator decision
     task_resp = _http_post_sync(
         "/api/events/task",
         {
@@ -573,7 +642,6 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         timeout=2.0,
     )
     if not task_resp or not isinstance(task_resp.get("record"), dict):
-        # Monitor unreachable: fail-safe escalate to Hermes native approval
         return {
             "action": "approve",
             "message": f"Agent Monitor offline; confirm high-risk command: {_short(command, 80)}",
@@ -615,7 +683,6 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "message": f"Denied by operator on Agent Monitor dashboard ({task_id}).",
         }
 
-    # Timeout fallback
     on_timeout = str(cfg.get("on_timeout") or "escalate").lower()
     if on_timeout == "allow":
         return None
@@ -690,7 +757,6 @@ def _pre_approval_request(**kwargs: Any) -> None:
     surface = str(kwargs.get("surface") or "cli")
     pattern_key = str(kwargs.get("pattern_key") or command[:40])
 
-    # Mirror native Hermes approval request into the dashboard live tasks & 3D funnel
     resp = _http_post_sync(
         "/api/events/task",
         {

@@ -2855,7 +2855,7 @@ function AgentMonitorPage({ ctx }) {
             className: 'am-mono am-red',
             children: /404|Not Found/i.test(String(offlineMsg))
               ? `Hermes 插件 API 未挂载 (${offlineMsg}) · 请确认已安装并启用 agent-monitor 插件，然后重启 hermes-dashboard.service`
-              : `监控后端未连接 (${offlineMsg}) · 请确认 agent-monitor 服务已在 :8787 启动`
+              : `监控后端请求失败 (${offlineMsg}) · 请确认已启用 agent-monitor 插件（如配置了外部 AGENT_MONITOR_URL 请检查目标服务）`
           }),
           jsx('button', { className: 'am-btn', onClick: () => { loadFacets(); loadHud(); if (view === 'cost') loadCost() }, children: '重试连接' })
         ]

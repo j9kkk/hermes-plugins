@@ -49,27 +49,19 @@ Full native **Hermes Light** theme support with expandable Kanban task chains sh
   - **Kanban Chains**: Recursive parent-child Kanban card cost rollup with automatic session deduplication.
   - **Sessions**: Per-session call timeline drill-down with one-click jump back to the native Hermes conversation.
   - **Official Pricing Editor**: Inspect and customize provider rates and channel discounts with instant historical recalculation.
-- **Three Surfaces, Zero Build Tooling**:
+- **Three Surfaces, Zero External Services**:
+  - **Built-in Embedded Backend (`agent_monitor_core/`)**: Zero-dependency Python stdlib SQLite (WAL) store, official pricing engine, and automatic read-only Hermes history / Kanban importer — works immediately after Git install with no separate daemon or Node.js process required.
   - **Hermes Desktop (`desktop/plugin.js`)**: Native ESM plugin built exclusively on `@hermes/plugin-sdk` and React.
   - **Hermes Web Dashboard (`dashboard/dist/index.js`)**: Auto-synced IIFE bundle using `window.__HERMES_PLUGIN_SDK__`.
-  - **Dashboard API Bridge (`dashboard/plugin_api.py`)**: FastAPI `APIRouter` reusing Hermes authentication so remote SSH backends work seamlessly from local Desktop.
+  - **Dashboard API (`dashboard/plugin_api.py`)**: FastAPI `APIRouter` serving the embedded store directly (reusing Hermes authentication so remote SSH hosts work out-of-the-box from local Desktop), with optional external URL forwarding via `AGENT_MONITOR_URL`.
 
 ---
 
 ## Get Started
 
-### 1. Start the Local Telemetry Backend
+No external server or extra packages are required — Agent Monitor ships with a built-in SQLite (WAL) backend and automatically imports your existing Hermes session history and Kanban boards on first open.
 
-The plugin connects to a local **Agent Monitor** HTTP/SQLite service (default `http://127.0.0.1:8787`):
-
-```bash
-# In the agent-monitor backend directory (Node.js 18+, zero npm dependencies)
-node server.mjs
-```
-
-### 2. Install the Plugin
-
-#### Hermes CLI
+### Install via Hermes CLI
 
 ```bash
 hermes plugins install j9kkk/hermes-plugins#agent-monitor
@@ -87,11 +79,11 @@ Enable the plugin if not automatically enabled:
 hermes plugins enable agent-monitor
 ```
 
-#### Hermes Desktop (Local & Remote SSH)
+### Install via Hermes Desktop (Local & Remote SSH)
 
 1. Open **Settings -> Plugins -> Install from Git** (or install directly from **Hermes Market** once listed).
 2. Enter `https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor` (or `j9kkk/hermes-plugins#agent-monitor`).
-3. Select **Agent** and/or **Desktop** targets. When connected to a remote Hermes server over SSH, enabling the Desktop target loads the native UI locally and proxies API requests securely through Hermes's authenticated `dashboard/plugin_api.py`.
+3. Select **Agent** and/or **Desktop** targets, then open **Agent Monitor** from the sidebar — live telemetry and your historical cost ledger appear immediately. When connected to a remote Hermes server over SSH, the Desktop UI queries the remote host's embedded `dashboard/plugin_api.py` over Hermes's authenticated connection.
 
 ---
 
@@ -110,7 +102,8 @@ Configure defaults in `config.json` (or via Hermes plugin settings), with option
 
 | Setting | Env Override | Default | Description |
 | --- | --- | --- | --- |
-| `endpoint` | `AGENT_MONITOR_URL` | `http://127.0.0.1:8787` | Base URL of the local Agent Monitor telemetry backend |
+| `endpoint` | `AGENT_MONITOR_URL` | `""` (embedded) | Optional external Agent Monitor HTTP URL; leave empty to use the built-in embedded SQLite backend |
+| `data_dir` | `AGENT_MONITOR_DATA_DIR` | `~/.hermes/agent-monitor` | Storage directory for embedded `telemetry.db` and `pricing.json` |
 | `approval_mode` | `AGENT_MONITOR_APPROVAL_MODE` | `observe` | High-risk command policy: `observe` (read-only), `gate` (interactive approval), or `block` (deny) |
 | `approval_timeout_ms` | — | `25000` | Wait timeout in `gate` mode (ms); kept strictly below Hermes's 30s hook limit |
 | `on_timeout` | — | `escalate` | Action on `gate` timeout: `escalate` (defer to Hermes native approval), `allow`, or `block` |
@@ -122,8 +115,8 @@ Configure defaults in `config.json` (or via Hermes plugin settings), with option
 
 Before installing, please review what this plugin reads, stores, and communicates with:
 
-- **Local Telemetry Endpoint Only**: Both the Python hooks (`__init__.py`) and the Dashboard API bridge (`dashboard/plugin_api.py`) communicate solely with the configured Agent Monitor HTTP endpoint (default `http://127.0.0.1:8787`, configurable via `config.json` or `AGENT_MONITOR_URL`). The plugin makes **no calls to external third-party servers** and collects **no remote analytics or telemetry**.
-- **Hook Observation**: Registers 11 Hermes Agent lifecycle hooks (`on_session_start`, `on_session_end`, `pre_llm_call`, `post_llm_call`, `post_api_request`, `post_auxiliary_call`, `api_request_error`, `pre_tool_call`, `post_tool_call`, `pre_approval_request`, `post_approval_response`) to emit session metadata, token usage counts, latency, tool names, and shell command audit summaries to the local backend asynchronously on a background queue.
+- **Local Embedded Storage Only**: By default, both the Python hooks (`__init__.py`) and the Dashboard API (`dashboard/plugin_api.py`) store telemetry locally in `~/.hermes/agent-monitor/telemetry.db` (SQLite WAL) and `pricing.json`, and read Hermes's own `state.db`, `projects.db`, and `kanban/boards/*/kanban.db` strictly in read-only mode. The plugin makes **no calls to external third-party servers** and collects **no remote analytics or telemetry** (optional local loopback probe to `http://127.0.0.1:11434` detects local Ollama status; optional external forwarding only happens if the user explicitly configures `endpoint` or `AGENT_MONITOR_URL`).
+- **Hook Observation**: Registers 11 Hermes Agent lifecycle hooks (`on_session_start`, `on_session_end`, `pre_llm_call`, `post_llm_call`, `post_api_request`, `post_auxiliary_call`, `api_request_error`, `pre_tool_call`, `post_tool_call`, `pre_approval_request`, `post_approval_response`) to emit session metadata, token usage counts, latency, tool names, and shell command audit summaries asynchronously on a background queue.
 - **Approval Respect**: Defaults to read-only `observe` mode and never auto-approves or bypasses Hermes's native approval system. In optional `gate` mode, timeouts default to `escalate`, handing control back to Hermes native approval.
 - **Credentials**: Never reads `.env`, `auth.json`, API keys, OAuth tokens, or external credential stores.
 - **Desktop Storage**: The Desktop UI (`desktop/plugin.js`) uses only `@hermes/plugin-sdk` (`ctx.rest`, `ROUTES_AREA`, `SIDEBAR_NAV_AREA`, `host`) and saves only UI display preferences (selected theme) in local storage.

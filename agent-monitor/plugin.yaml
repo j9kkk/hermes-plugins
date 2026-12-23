@@ -2,7 +2,7 @@ manifest_version: 2
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: "1.4.1"
+version: "1.5.0"
 author: j9kkk
 license: MIT
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
@@ -35,8 +35,8 @@ requires_env: []
 config_schema:
   endpoint:
     type: string
-    default: "http://127.0.0.1:8787"
-    description: "Base URL of the local Agent Monitor telemetry backend service (overridden by AGENT_MONITOR_URL)."
+    default: ""
+    description: "Optional external Agent Monitor HTTP URL (leave empty to use the built-in embedded SQLite backend; overridden by AGENT_MONITOR_URL)."
   approval_mode:
     type: string
     default: "observe"

@@ -3,7 +3,7 @@
   "label": "Agent Monitor",
   "description": "Real-time AI Agent telemetry HUD & multi-dimensional cost ledger (Projects, Profiles, Kanban Chains, Sessions, Official Pricing).",
   "icon": "Activity",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "tab": { "path": "/agent-monitor", "position": "end" },
   "entry": "dist/index.js",
   "api": "plugin_api.py"

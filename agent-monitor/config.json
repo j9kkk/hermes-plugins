@@ -1,5 +1,5 @@
 {
-  "endpoint": "http://127.0.0.1:8787",
+  "endpoint": "",
   "approval_mode": "observe",
   "approval_timeout_ms": 25000,
   "on_timeout": "escalate",

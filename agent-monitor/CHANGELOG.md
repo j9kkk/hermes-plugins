@@ -2,6 +2,13 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.5.0] - 2026-12-23
+
+### Added
+- Built-in zero-dependency embedded Python backend (`agent_monitor_core/`) using SQLite WAL mode, official pricing engine, cross-profile project registry, and automatic read-only Hermes history & Kanban board importers.
+- Out-of-the-box experience after Git install: no separate Node.js server or background daemon is required (`endpoint` now defaults to `""` for embedded mode, while retaining optional external HTTP forwarding via `AGENT_MONITOR_URL`).
+- Cross-process SQLite WAL approval gating in `gate` mode and route-level exception protection in `dashboard/plugin_api.py`.
+
 ## [1.4.1] - 2026-12-23
 
 ### Added
