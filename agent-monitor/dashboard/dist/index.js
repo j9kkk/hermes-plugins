@@ -312,6 +312,117 @@ const SCOPED_CSS = `
 .am-p-sb { grid-column: 9 / 13; grid-row: 3; }
 .am-cwrap { position: relative; flex: 1; width: 100%; min-height: 0; }
 .am-cwrap canvas { display: block; width: 100%; height: 100%; }
+.am-cwrap svg { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
+.am-chart-empty {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  font-family: var(--am-mono); font-size: 10.5px; color: var(--am-text-muted);
+}
+.am-chart-axis {
+  font-family: var(--am-mono); font-size: 10.5px; fill: var(--am-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.am-chart-axis-r {
+  font-family: var(--am-mono); font-size: 10.5px; fill: var(--am-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.am-chart-rowlbl {
+  font-family: var(--am-mono); font-size: 10.5px; fill: var(--am-text-2);
+  font-variant-numeric: tabular-nums; transition: fill .12s ease;
+}
+.am-chart-rowlbl.dim { fill: var(--am-text-muted); }
+.am-chart-rowlbl.active { fill: var(--am-accent); font-weight: 700; }
+.am-chart-grid { stroke: var(--am-row-divider); stroke-width: 1; shape-rendering: crispEdges; }
+.am-chart-crosshair { stroke: var(--am-text-dim); stroke-width: 1; stroke-dasharray: 3 3; opacity: .72; pointer-events: none; }
+.am-zone-badge {
+  position: absolute; pointer-events: none; z-index: 2;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-family: var(--am-sans); font-size: 10.5px; font-weight: 600; line-height: 1.2;
+  padding: 2px 7px; border-radius: 999px; letter-spacing: .01em;
+  backdrop-filter: blur(4px); white-space: nowrap;
+}
+.am-zone-badge.ask {
+  color: var(--am-red);
+  background: color-mix(in srgb, var(--am-surface) 82%, var(--am-red-soft));
+  border: 1px solid var(--am-red-border);
+}
+.am-zone-badge.safe {
+  color: var(--am-text-2);
+  background: color-mix(in srgb, var(--am-surface) 84%, transparent);
+  border: 1px solid var(--am-border);
+}
+.am-root[data-theme="hud"] .am-zone-badge.ask {
+  background: rgba(24, 12, 14, 0.84); border-color: rgba(244, 63, 94, 0.48); color: #fb7185;
+}
+.am-root[data-theme="hud"] .am-zone-badge.safe {
+  background: rgba(15, 12, 10, 0.84); border-color: var(--am-border-hi); color: var(--am-text-2);
+}
+.am-chart-bar { transition: opacity .12s ease; }
+.am-chart-cell { transition: opacity .1s ease, stroke .1s ease; }
+.am-chart-tip {
+  position: fixed; z-index: 9500; min-width: 204px; max-width: 296px;
+  padding: 9px 11px; border-radius: var(--am-radius-ctrl);
+  background: color-mix(in srgb, var(--am-surface) 95%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--am-border-hi);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+  color: var(--am-text); font-family: var(--am-sans); font-size: 11px; line-height: 1.4;
+  pointer-events: none;
+}
+.am-chart-tip.compact { min-width: 164px; max-width: 230px; padding: 7px 9px; }
+.am-chart-tip.pinned {
+  pointer-events: auto;
+  border-color: var(--am-accent-border);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--am-accent-soft);
+}
+.am-root[data-theme="hud"] .am-chart-tip {
+  background: rgba(14, 11, 10, 0.96);
+  border-color: var(--am-border-hi);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+}
+.am-tip-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 5px; margin-bottom: 6px; border-bottom: 1px solid var(--am-row-divider);
+}
+.am-tip-title {
+  font-family: var(--am-mono); font-size: 10.5px; font-weight: 700;
+  color: var(--am-text); font-variant-numeric: tabular-nums;
+}
+.am-tip-badge {
+  font-family: var(--am-mono); font-size: 9.5px; font-weight: 700;
+  padding: 1px 5px; border-radius: 3px; white-space: nowrap; flex-shrink: 0;
+}
+.am-tip-badge.ok { color: var(--am-green); background: var(--am-green-soft); border: 1px solid var(--am-green-border); }
+.am-tip-badge.warn { color: var(--am-red); background: var(--am-red-soft); border: 1px solid var(--am-red-border); }
+.am-tip-badge.pin { color: var(--am-accent); background: var(--am-accent-soft); border: 1px solid var(--am-accent-border); cursor: pointer; }
+.am-tip-rows { display: flex; flex-direction: column; gap: 4px; }
+.am-tip-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 11px;
+}
+.am-tip-k {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--am-text-dim); white-space: nowrap;
+}
+.am-tip-swatch { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; display: inline-block; }
+.am-tip-swatch.round { border-radius: 50%; }
+.am-tip-v {
+  font-family: var(--am-mono); font-size: 11px; font-weight: 600;
+  color: var(--am-text); font-variant-numeric: tabular-nums; text-align: right;
+}
+.am-tip-div { height: 1px; background: var(--am-row-divider); margin: 5px 0; }
+.am-tip-prov-bar {
+  display: flex; height: 5px; border-radius: 3px; overflow: hidden;
+  background: var(--am-bar-track); gap: 1px; margin-top: 3px;
+}
+.am-tip-prov-list {
+  display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px;
+  font-family: var(--am-mono); font-size: 10px; color: var(--am-text-2);
+}
+.am-tip-foot {
+  margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--am-row-divider);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-family: var(--am-mono); font-size: 9.5px; color: var(--am-text-muted);
+}
 .am-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; min-height: 0; }
 .am-task {
   background: var(--am-surface-2); border: 1px solid var(--am-border); border-left: 2px solid var(--am-accent);
@@ -648,186 +759,877 @@ function readCanvasTheme(canvas, themeMode) {
 }
 
 // ---------------------------------------------------------------------------
-// Canvas 2D Renderers
+// Canvas 2D Prep (for 3D Funnel) & Interactive Crisp SVG Chart Components
 // ---------------------------------------------------------------------------
 function prepCanvas(canvas) {
   if (!canvas) return null
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const dpr = Math.min(window.devicePixelRatio || 1, 4)
   const rect = canvas.getBoundingClientRect()
-  const w = Math.max(40, Math.floor(rect.width))
-  const h = Math.max(20, Math.floor(rect.height))
-  if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-    canvas.width = Math.floor(w * dpr)
-    canvas.height = Math.floor(h * dpr)
+  const w = Math.max(40, rect.width)
+  const h = Math.max(20, rect.height)
+  const bw = Math.max(40, Math.round(w * dpr))
+  const bh = Math.max(20, Math.round(h * dpr))
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw
+    canvas.height = bh
   }
   const ctx = canvas.getContext('2d')
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.setTransform(bw / w, 0, 0, bh / h, 0, 0)
   ctx.clearRect(0, 0, w, h)
   return { ctx, w, h }
 }
 
-function drawWorkerSpark(canvas, series, themeMode) {
-  const p = prepCanvas(canvas)
-  if (!p || !series || series.length < 2) return
-  const { ctx, w, h } = p
-  const pal = readCanvasTheme(canvas, themeMode)
-  const vals = series.map(b => b.tasks || 0)
-  const max = Math.max(4, ...vals)
-  const pts = vals.map((v, i) => ({ x: 2 + (i / (vals.length - 1)) * (w - 4), y: h - 4 - (v / max) * (h - 12) }))
-  const grad = ctx.createLinearGradient(0, 6, 0, h)
-  grad.addColorStop(0, rgbaOf(pal.accent, pal.isLight ? 0.24 : 0.32))
-  grad.addColorStop(1, rgbaOf(pal.accent, 0.01))
-  ctx.beginPath()
-  ctx.moveTo(pts[0].x, h - 3)
-  pts.forEach(pt => ctx.lineTo(pt.x, pt.y))
-  ctx.lineTo(pts[pts.length - 1].x, h - 3)
-  ctx.closePath()
-  ctx.fillStyle = grad
-  ctx.fill()
-  ctx.beginPath()
-  pts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)))
-  ctx.strokeStyle = rgbaOf(pal.accent, 0.95)
-  ctx.lineWidth = 1.65
-  ctx.stroke()
+function niceAxisTicks(rawMax, targetCount = 4, integerOnly = false) {
+  const safeMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : (integerOnly ? 4 : 1)
+  const steps = Math.max(1, targetCount - 1)
+  const rawStep = safeMax / steps
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)))
+  const norm = rawStep / mag
+  let niceMult = 1
+  if (norm <= 1) niceMult = 1
+  else if (norm <= 2) niceMult = 2
+  else if (norm <= 2.5) niceMult = 2.5
+  else if (norm <= 5) niceMult = 5
+  else niceMult = 10
+  let step = niceMult * mag
+  if (integerOnly && step < 1) step = 1
+  else if (integerOnly) step = Math.ceil(step)
+  const max = Math.max(step, Math.ceil(safeMax / step) * step)
+  const ticks = []
+  const count = Math.round(max / step)
+  for (let i = 0; i <= count; i++) {
+    const val = +(i * step).toFixed(6)
+    ticks.push(val)
+  }
+  return { max, step, ticks }
 }
 
-function drawThroughput(canvas, series, themeMode) {
-  const p = prepCanvas(canvas)
-  if (!p || !series || series.length < 2) return
-  const { ctx, w, h } = p
-  const pal = readCanvasTheme(canvas, themeMode)
-  const padL = 6, padR = 8, padT = 8, padB = 14
-  const pw = w - padL - padR, ph = h - padT - padB
-  const askH = ph * 0.34
-  const askGrad = ctx.createLinearGradient(0, padT, 0, padT + askH)
-  askGrad.addColorStop(0, rgbaOf(pal.red, pal.isLight ? 0.1 : 0.14))
-  askGrad.addColorStop(1, rgbaOf(pal.red, 0.01))
-  ctx.fillStyle = askGrad
-  ctx.fillRect(padL, padT, pw, askH)
+function fmtCompactMoney(val, sym) {
+  const v = Number(val || 0)
+  if (v === 0) return `${sym}0`
+  if (v >= 10000) return `${sym}${(v / 1000).toFixed(0)}k`
+  if (v >= 1000) return `${sym}${(v / 1000).toFixed(1)}k`
+  if (v >= 10) return `${sym}${Math.round(v)}`
+  if (v >= 1) return `${sym}${v.toFixed(1)}`
+  return `${sym}${v.toFixed(2)}`
+}
 
-  ctx.save()
-  ctx.setLineDash([4, 4])
-  ctx.strokeStyle = rgbaOf(pal.accent, pal.isLight ? 0.36 : 0.42)
-  ctx.beginPath()
-  ctx.moveTo(padL, padT + askH)
-  ctx.lineTo(padL + pw, padT + askH)
-  ctx.stroke()
-  ctx.restore()
+function fmtExactMoney(val, sym) {
+  const v = Number(val || 0)
+  if (v === 0) return `${sym}0.00`
+  if (v > 0 && v < 0.01) return `${sym}${v.toFixed(4)}`
+  if (v >= 1000) return `${sym}${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return `${sym}${v.toFixed(2)}`
+}
 
-  ctx.font = '9px "JetBrains Mono", monospace'
-  ctx.fillStyle = rgbaOf(pal.red, pal.isLight ? 0.85 : 0.78)
-  ctx.fillText('ASK ZONE · RISKY 先问你', padL + 4, padT + 10)
-  ctx.fillStyle = rgbaOf(pal.textDim, 0.8)
-  ctx.fillText('AUTO ZONE · SAFE 直接做', padL + 4, padT + ph - 4)
+function fmtCompactCount(val) {
+  const v = Number(val || 0)
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`
+  if (v >= 1e3) return `${(v / 1e3).toFixed(v >= 1e4 ? 0 : 1)}k`
+  return String(Math.round(v))
+}
 
-  const vals = series.map(b => b.tasks || 0)
-  const maxY = Math.max(8, ...vals)
-  ctx.beginPath()
-  vals.forEach((v, i) => {
-    const x = padL + (i / (vals.length - 1)) * pw
-    const y = padT + ph - (v / maxY) * ph * 0.9 - 2
-    if (i === 0) ctx.moveTo(x, y)
-    else ctx.lineTo(x, y)
+function resolveBucketMs(series, explicitBucketMs) {
+  if (Number(explicitBucketMs) > 0) return Number(explicitBucketMs)
+  if (series && series.length >= 2) {
+    const diff = Number(series[1].ts) - Number(series[0].ts)
+    if (diff > 0) return diff
+  }
+  return 60_000
+}
+
+function pad2(n) { return String(n).padStart(2, '0') }
+
+function fmtAxisTime(ts, bucketMs, range) {
+  if (!ts) return ''
+  const d = new Date(ts)
+  if (range === 'live' || bucketMs < 120_000) {
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  }
+  if (range === '24h' || bucketMs < 6 * 3600_000) {
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  }
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+function fmtBucketRange(ts, bucketMs, range) {
+  if (!ts) return '—'
+  const start = new Date(ts)
+  const end = new Date(ts + Math.max(1000, bucketMs || 60_000))
+  const sDate = `${pad2(start.getMonth() + 1)}-${pad2(start.getDate())}`
+  const eDate = `${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`
+  if (bucketMs >= 20 * 3600_000) {
+    const endInc = new Date(ts + bucketMs - 1000)
+    const eIncDate = `${pad2(endInc.getMonth() + 1)}-${pad2(endInc.getDate())}`
+    return sDate === eIncDate ? `${start.getFullYear()}-${sDate}` : `${sDate} ~ ${eIncDate}`
+  }
+  if (range === 'live' || bucketMs < 120_000) {
+    return `${pad2(start.getHours())}:${pad2(start.getMinutes())}:${pad2(start.getSeconds())} – ${pad2(end.getHours())}:${pad2(end.getMinutes())}:${pad2(end.getSeconds())}`
+  }
+  const sHm = `${pad2(start.getHours())}:${pad2(start.getMinutes())}`
+  const eHm = `${pad2(end.getHours())}:${pad2(end.getMinutes())}`
+  return sDate === eDate ? `${sDate} ${sHm} – ${eHm}` : `${sDate} ${sHm} – ${eDate} ${eHm}`
+}
+
+function pickTickIndices(n, maxTicks) {
+  if (n <= 0) return []
+  if (n === 1) return [0]
+  const count = Math.max(2, Math.min(n, maxTicks))
+  const set = new Set([0, n - 1])
+  for (let i = 1; i < count - 1; i++) {
+    set.add(Math.round((i / (count - 1)) * (n - 1)))
+  }
+  return Array.from(set).sort((a, b) => a - b)
+}
+
+function useChartSize(ref) {
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let rafId = 0
+    const measure = () => {
+      const rect = el.getBoundingClientRect()
+      const w = Math.max(0, Math.round(rect.width))
+      const h = Math.max(0, Math.round(rect.height))
+      setSize(prev => (prev.w === w && prev.h === h ? prev : { w, h }))
+    }
+    const schedule = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(measure)
+    }
+    measure()
+    rafId = requestAnimationFrame(measure)
+    let ro = null
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(schedule)
+      ro.observe(el)
+    }
+    window.addEventListener('resize', schedule)
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(schedule).catch(() => {})
+    }
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      if (ro) ro.disconnect()
+      window.removeEventListener('resize', schedule)
+    }
+  }, [ref])
+  return size
+}
+
+function ChartTooltipOverlay({ tip, onUnpin }) {
+  const tipRef = useRef(null)
+  const [pos, setPos] = useState({ left: -9999, top: -9999 })
+
+  useEffect(() => {
+    if (!tip) return
+    const el = tipRef.current
+    const vw = window.innerWidth || 1280
+    const vh = window.innerHeight || 800
+    const tw = el ? el.offsetWidth : (tip.compact ? 190 : 256)
+    const th = el ? el.offsetHeight : (tip.compact ? 72 : 165)
+    const margin = 12
+    const offset = 14
+    let left = (tip.clientX || 0) + offset
+    if (left + tw > vw - margin) {
+      left = (tip.clientX || 0) - tw - offset
+    }
+    left = Math.max(margin, Math.min(vw - tw - margin, left))
+    let top = (tip.clientY || 0) - th - 10
+    if (top < margin) {
+      top = (tip.clientY || 0) + offset
+    }
+    top = Math.max(margin, Math.min(vh - th - margin, top))
+    setPos({ left: Math.round(left), top: Math.round(top) })
+  }, [tip])
+
+  if (!tip) return null
+
+  return jsxs('div', {
+    ref: tipRef,
+    className: `am-chart-tip${tip.compact ? ' compact' : ''}${tip.pinned ? ' pinned' : ''}`,
+    style: { left: pos.left, top: pos.top },
+    onClick: e => e.stopPropagation(),
+    children: [
+      jsxs('div', {
+        className: 'am-tip-head',
+        children: [
+          jsx('span', { className: 'am-tip-title', children: tip.title }),
+          tip.badge
+            ? jsx('span', { className: `am-tip-badge ${tip.badge.tone || 'ok'}`, children: tip.badge.text })
+            : (tip.pinned ? jsx('span', { className: 'am-tip-badge pin', onClick: onUnpin, title: '点击解除锁定', children: '已锁定 ×' }) : null)
+        ]
+      }),
+      jsx('div', {
+        className: 'am-tip-rows',
+        children: (tip.rows || []).map((r, i) =>
+          r.divider
+            ? jsx('div', { className: 'am-tip-div' }, 'div-' + i)
+            : jsxs('div', {
+                className: 'am-tip-row',
+                children: [
+                  jsxs('span', {
+                    className: 'am-tip-k',
+                    children: [
+                      r.color ? jsx('span', { className: `am-tip-swatch${r.round ? ' round' : ''}`, style: { background: r.color } }) : null,
+                      r.label
+                    ]
+                  }),
+                  jsx('span', { className: `am-tip-v${r.tone ? ' ' + r.tone : ''}`, children: r.value })
+                ]
+              }, 'row-' + i)
+        )
+      }),
+      tip.providers && tip.providers.length > 0 ? jsxs('div', {
+        children: [
+          jsx('div', { className: 'am-tip-div' }),
+          jsx('div', {
+            className: 'am-tip-prov-bar',
+            children: tip.providers.map(p =>
+              jsx('div', { style: { width: `${Math.max(4, p.pct)}%`, background: p.color } }, p.name)
+            )
+          }),
+          jsx('div', {
+            className: 'am-tip-prov-list',
+            children: tip.providers.map(p =>
+              jsxs('span', {
+                style: { display: 'inline-flex', alignItems: 'center', gap: 4 },
+                children: [
+                  jsx('span', { className: 'am-tip-swatch round', style: { background: p.color } }),
+                  `${p.name} ${fmtNum(p.tokens)} (${p.pct}%)`
+                ]
+              }, p.name)
+            )
+          })
+        ]
+      }) : null,
+      jsxs('div', {
+        className: 'am-tip-foot',
+        children: [
+          jsx('span', { children: tip.pinned ? '已锁定 · 点击图表或按 ESC 取消' : '点击可锁定明细' }),
+          tip.pinned ? jsx('span', { className: 'am-tip-badge pin', onClick: onUnpin, children: '关闭' }) : null
+        ]
+      })
+    ]
   })
-  ctx.strokeStyle = rgbaOf(pal.isHud ? pal.textPrimary : pal.accent, 0.92)
-  ctx.lineWidth = 1.75
-  ctx.stroke()
 }
 
-function drawHeatmap(canvas, heatmap, themeMode) {
-  const p = prepCanvas(canvas)
-  if (!p || !heatmap || !heatmap.rows || !heatmap.rows.length) return
-  const { ctx, w, h } = p
-  const pal = readCanvasTheme(canvas, themeMode)
-  const rows = heatmap.rows
-  const cols = heatmap.cols || 18
-  const labelW = 48, gap = 3
-  const cw = Math.max(5, (w - labelW - 4 - gap * (cols - 1)) / cols)
-  const ch = Math.max(8, (h - gap * (rows.length - 1) - 4) / rows.length)
-  let maxCell = 1
-  for (const r of rows) for (const v of r.cells) if (v > maxCell) maxCell = v
-  ctx.font = '9px "JetBrains Mono", monospace'
-  ctx.textBaseline = 'middle'
-  rows.forEach((row, rIdx) => {
-    const y = 2 + rIdx * (ch + gap)
-    ctx.fillStyle = row.calls > 0 ? rgbaOf(pal.textSecondary, 0.95) : rgbaOf(pal.textMuted, 0.85)
-    ctx.fillText(String(row.name || '').slice(0, 7), 0, y + ch / 2)
-    row.cells.forEach((val, cIdx) => {
-      const x = labelW + cIdx * (cw + gap)
-      const t = val === 0 ? 0 : Math.min(1, 0.22 + (val / maxCell) * 0.78)
-      if (pal.isHud) {
-        ctx.fillStyle = t <= 0 ? '#161210' : t < 0.35 ? '#4a1f10' : t < 0.6 ? '#9a3412' : t < 0.85 ? '#f97316' : '#fed7aa'
-        ctx.fillRect(x, y, cw, ch)
-      } else {
-        ctx.fillStyle = t <= 0
-          ? pal.heatEmpty
-          : t < 0.35
-            ? rgbaOf(pal.accent, pal.isLight ? 0.22 : 0.26)
-            : t < 0.6
-              ? rgbaOf(pal.accent, pal.isLight ? 0.44 : 0.48)
-              : t < 0.85
-                ? rgbaOf(pal.accent, pal.isLight ? 0.7 : 0.74)
-                : rgbaOf(pal.accent, 0.95)
-        ctx.beginPath()
-        if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, cw, ch, 2)
-        else ctx.rect(x, y, cw, ch)
-        ctx.fill()
-      }
-    })
-  })
-}
+function WorkerSparkChart({ series, bucketMs, range, currency, fx, onTip, pinnedTip }) {
+  const wrapRef = useRef(null)
+  const { w, h } = useChartSize(wrapRef)
+  const [hoverIdx, setHoverIdx] = useState(null)
+  const mult = currency === 'CNY' ? fx : 1
+  const sym = currency === 'CNY' ? '¥' : '$'
+  const bMs = resolveBucketMs(series, bucketMs)
+  const pinnedIdx = pinnedTip && pinnedTip.chartId === 'worker' ? pinnedTip.idx : null
+  const activeIdx = pinnedIdx !== null ? pinnedIdx : hoverIdx
 
-function drawCostTrend(canvas, series, mult, sym, themeMode) {
-  const p = prepCanvas(canvas)
-  if (!p || !series || !series.length) return
-  const { ctx, w, h } = p
-  const pal = readCanvasTheme(canvas, themeMode)
-  const padL = 46, padR = 10, padT = 12, padB = 18
-  const pw = w - padL - padR, ph = h - padT - padB
-  const vals = series.map(b => (b.costUsd || 0) * mult)
-  const maxBar = Math.max(0.01, ...vals)
-
-  ctx.font = '9px "JetBrains Mono", monospace'
-  ctx.textBaseline = 'middle'
-  for (let i = 0; i <= 3; i++) {
-    const y = padT + (i / 3) * ph
-    const v = maxBar * (1 - i / 3)
-    ctx.strokeStyle = pal.gridLine
-    ctx.beginPath()
-    ctx.moveTo(padL, y)
-    ctx.lineTo(padL + pw, y)
-    ctx.stroke()
-    ctx.fillStyle = rgbaOf(pal.textDim, 0.9)
-    ctx.fillText(v >= 100 ? `${sym}${Math.round(v)}` : `${sym}${v.toFixed(1)}`, 2, y)
+  if (!series || series.length < 2) {
+    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: '等待吞吐数据...' }) })
   }
 
+  const padL = 3, padR = 4, padT = 6, padB = 4
+  const pw = Math.max(10, w - padL - padR)
+  const ph = Math.max(10, h - padT - padB)
+  const vals = series.map(b => Number(b.tasks || 0))
+  const maxVal = Math.max(4, ...vals)
+  const pts = vals.map((v, i) => ({
+    x: padL + (i / (vals.length - 1)) * pw,
+    y: padT + ph - (v / maxVal) * ph,
+  }))
+  const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
+  const areaD = `${lineD} L${pts[pts.length - 1].x.toFixed(2)},${(padT + ph).toFixed(2)} L${pts[0].x.toFixed(2)},${(padT + ph).toFixed(2)} Z`
+
+  const buildPayload = (idx, clientX, clientY, pinned) => {
+    const b = series[idx]
+    return {
+      chartId: 'worker',
+      idx,
+      pinned,
+      compact: true,
+      clientX,
+      clientY,
+      title: fmtBucketRange(b.ts, bMs, range),
+      rows: [
+        { label: '调用次数', value: `${fmtNum(b.tasks || 0)} calls`, color: 'var(--am-accent)', round: true },
+        { label: '时段成本', value: fmtExactMoney((b.costUsd || 0) * mult, sym), tone: 'am-orange' },
+      ]
+    }
+  }
+
+  const resolveIdx = (e) => {
+    const rect = wrapRef.current?.getBoundingClientRect()
+    if (!rect) return 0
+    const rx = e.clientX - rect.left
+    return Math.max(0, Math.min(series.length - 1, Math.round(((rx - padL) / Math.max(1, pw)) * (series.length - 1))))
+  }
+
+  const onMove = (e) => {
+    if (pinnedTip) return
+    const idx = resolveIdx(e)
+    setHoverIdx(idx)
+    onTip(buildPayload(idx, e.clientX, e.clientY, false))
+  }
+  const onLeave = () => {
+    setHoverIdx(null)
+    if (!pinnedTip) onTip(null)
+  }
+  const onClick = (e) => {
+    e.stopPropagation()
+    const idx = resolveIdx(e)
+    if (pinnedIdx === idx) {
+      onTip(null)
+    } else {
+      onTip(buildPayload(idx, e.clientX, e.clientY, true))
+    }
+  }
+
+  const activePt = activeIdx !== null && pts[activeIdx] ? pts[activeIdx] : null
+  const lastPt = pts[pts.length - 1]
+
+  return jsx('div', {
+    ref: wrapRef,
+    className: 'am-cwrap',
+    children: w > 20 && h > 12 ? jsxs('svg', {
+      width: w,
+      height: h,
+      viewBox: `0 0 ${w} ${h}`,
+      children: [
+        jsx('defs', {
+          children: jsxs('linearGradient', {
+            id: 'am-worker-grad', x1: '0', y1: '0', x2: '0', y2: '1',
+            children: [
+              jsx('stop', { offset: '0%', stopColor: 'var(--am-accent)', stopOpacity: '0.32' }),
+              jsx('stop', { offset: '100%', stopColor: 'var(--am-accent)', stopOpacity: '0.02' }),
+            ]
+          })
+        }),
+        jsx('path', { d: areaD, fill: 'url(#am-worker-grad)' }),
+        jsx('path', { d: lineD, fill: 'none', stroke: 'var(--am-accent)', strokeWidth: '1.7', strokeLinejoin: 'round', strokeLinecap: 'round' }),
+        activePt ? jsxs(React.Fragment, {
+          children: [
+            jsx('line', { className: 'am-chart-crosshair', x1: Math.round(activePt.x) + 0.5, y1: padT, x2: Math.round(activePt.x) + 0.5, y2: padT + ph }),
+            jsx('circle', { cx: activePt.x, cy: activePt.y, r: 5.5, fill: 'var(--am-accent)', fillOpacity: '0.24' }),
+            jsx('circle', { cx: activePt.x, cy: activePt.y, r: 2.8, fill: 'var(--am-accent)', stroke: 'var(--am-surface)', strokeWidth: '1.3' }),
+          ]
+        }) : jsx('circle', { cx: lastPt.x, cy: lastPt.y, r: 2.6, fill: 'var(--am-accent)' }),
+        jsx('rect', {
+          x: 0, y: 0, width: w, height: h, fill: 'transparent', style: { cursor: 'crosshair' },
+          onPointerMove: onMove, onPointerLeave: onLeave, onClick
+        })
+      ]
+    }) : null
+  })
+}
+
+function ThroughputChart({ series, bucketMs, range, currency, fx, providerColors, themeMode, onTip, pinnedTip }) {
+  const wrapRef = useRef(null)
+  const { w, h } = useChartSize(wrapRef)
+  const [hoverIdx, setHoverIdx] = useState(null)
+  const mult = currency === 'CNY' ? fx : 1
+  const sym = currency === 'CNY' ? '¥' : '$'
+  const bMs = resolveBucketMs(series, bucketMs)
+  const pinnedIdx = pinnedTip && pinnedTip.chartId === 'throughput' ? pinnedTip.idx : null
+  const activeIdx = pinnedIdx !== null ? pinnedIdx : hoverIdx
+
+  if (!series || series.length < 2) {
+    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: '等待吞吐序列数据...' }) })
+  }
+
+  const vals = series.map(b => Number(b.tasks || 0))
+  const riskVals = series.map(b => Number((b.asked || 0) * 2 + (b.blocked || 0) * 3))
+  const hasRisk = riskVals.some(v => v > 0)
+  const yScale = niceAxisTicks(Math.max(4, ...vals, ...(hasRisk ? riskVals : [0])), 3, true)
+
+  const padL = 34, padR = 10, padT = 8, padB = 20
+  const pw = Math.max(20, w - padL - padR)
+  const ph = Math.max(20, h - padT - padB)
+  const askH = ph * 0.34
+  const threshY = Math.round(padT + askH) + 0.5
+
+  const toX = (i) => padL + (i / (series.length - 1)) * pw
+  const toY = (v) => padT + ph - (Math.min(yScale.max, v) / Math.max(1, yScale.max)) * ph
+
+  const mainPts = vals.map((v, i) => ({ x: toX(i), y: toY(v) }))
+  const mainD = mainPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
+  const areaD = `${mainD} L${mainPts[mainPts.length - 1].x.toFixed(2)},${(padT + ph).toFixed(2)} L${mainPts[0].x.toFixed(2)},${(padT + ph).toFixed(2)} Z`
+  const riskPts = riskVals.map((v, i) => ({ x: toX(i), y: toY(v) }))
+  const riskD = riskPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
+  const xTickIdxs = pickTickIndices(series.length, Math.max(3, Math.floor(pw / 86)))
+
+  const buildPayload = (idx, clientX, clientY, pinned) => {
+    const b = series[idx]
+    const risky = (b.asked || 0) > 0 || (b.blocked || 0) > 0 || mainPts[idx].y < threshY
+    const tokMap = b.tokens || {}
+    const totalTok = Object.values(tokMap).reduce((s, n) => s + Number(n || 0), 0)
+    const providers = ['CLAUDE', 'GPT', 'GEMINI', 'LOCAL']
+      .map(name => ({
+        name,
+        tokens: Number(tokMap[name] || 0),
+        pct: totalTok > 0 ? Math.round((Number(tokMap[name] || 0) / totalTok) * 100) : 0,
+        color: providerColors?.[name] || 'var(--am-accent)',
+      }))
+      .filter(p => p.tokens > 0)
+      .sort((a, b2) => b2.tokens - a.tokens)
+
+    return {
+      chartId: 'throughput',
+      idx,
+      pinned,
+      clientX,
+      clientY,
+      title: fmtBucketRange(b.ts, bMs, range),
+      badge: risky ? { text: 'ASK ZONE', tone: 'warn' } : { text: 'AUTO SAFE', tone: 'ok' },
+      rows: [
+        { label: '吞吐调用', value: `${fmtNum(b.tasks || 0)} calls`, color: themeMode === 'hud' ? 'var(--am-text)' : 'var(--am-accent)', round: true },
+        { label: '需确认 / 拦截', value: `${b.asked || 0} 问询 · ${b.blocked || 0} 拦截`, color: 'var(--am-red)', round: true, tone: ((b.asked || 0) + (b.blocked || 0)) > 0 ? 'am-red' : '' },
+        { divider: true },
+        { label: '时段成本', value: fmtExactMoney((b.costUsd || 0) * mult, sym), tone: 'am-orange' },
+        { label: '时段 Token', value: fmtNum(totalTok) },
+      ],
+      providers,
+    }
+  }
+
+  const resolveIdx = (e) => {
+    const rect = wrapRef.current?.getBoundingClientRect()
+    if (!rect) return 0
+    const rx = e.clientX - rect.left
+    return Math.max(0, Math.min(series.length - 1, Math.round(((rx - padL) / Math.max(1, pw)) * (series.length - 1))))
+  }
+
+  const onMove = (e) => {
+    if (pinnedTip) return
+    const idx = resolveIdx(e)
+    setHoverIdx(idx)
+    onTip(buildPayload(idx, e.clientX, e.clientY, false))
+  }
+  const onLeave = () => {
+    setHoverIdx(null)
+    if (!pinnedTip) onTip(null)
+  }
+  const onClick = (e) => {
+    e.stopPropagation()
+    const idx = resolveIdx(e)
+    if (pinnedIdx === idx) onTip(null)
+    else onTip(buildPayload(idx, e.clientX, e.clientY, true))
+  }
+
+  const activeMain = activeIdx !== null ? mainPts[activeIdx] : null
+  const activeRisk = activeIdx !== null && hasRisk ? riskPts[activeIdx] : null
+  const lineStroke = themeMode === 'hud' ? 'var(--am-text)' : 'var(--am-accent)'
+
+  return jsxs('div', {
+    ref: wrapRef,
+    className: 'am-cwrap',
+    children: [
+      w > 60 && h > 40 ? jsxs(React.Fragment, {
+        children: [
+          jsx('div', { className: 'am-zone-badge ask', style: { left: padL + 6, top: padT + 4 }, children: 'ASK ZONE · RISKY 先问你' }),
+          jsx('div', { className: 'am-zone-badge safe', style: { left: padL + 6, bottom: padB + 4 }, children: 'AUTO ZONE · SAFE 直接做' }),
+          jsxs('svg', {
+            width: w,
+            height: h,
+            viewBox: `0 0 ${w} ${h}`,
+            children: [
+              jsxs('defs', {
+                children: [
+                  jsxs('linearGradient', {
+                    id: 'am-tp-ask', x1: '0', y1: '0', x2: '0', y2: '1',
+                    children: [
+                      jsx('stop', { offset: '0%', stopColor: 'var(--am-red)', stopOpacity: '0.16' }),
+                      jsx('stop', { offset: '100%', stopColor: 'var(--am-red)', stopOpacity: '0.01' }),
+                    ]
+                  }),
+                  jsxs('linearGradient', {
+                    id: 'am-tp-area', x1: '0', y1: '0', x2: '0', y2: '1',
+                    children: [
+                      jsx('stop', { offset: '0%', stopColor: lineStroke, stopOpacity: '0.16' }),
+                      jsx('stop', { offset: '100%', stopColor: lineStroke, stopOpacity: '0.0' }),
+                    ]
+                  }),
+                ]
+              }),
+              // Ask zone danger band
+              jsx('rect', { x: padL, y: padT, width: pw, height: askH, fill: 'url(#am-tp-ask)' }),
+              // Y-axis grid & labels
+              yScale.ticks.map(tv => {
+                const gy = Math.round(toY(tv)) + 0.5
+                return jsxs('g', {
+                  children: [
+                    jsx('line', { className: 'am-chart-grid', x1: padL, y1: gy, x2: padL + pw, y2: gy }),
+                    jsx('text', { className: 'am-chart-axis', x: padL - 6, y: gy + 3.5, textAnchor: 'end', children: fmtCompactCount(tv) })
+                  ]
+                }, 'yt-' + tv)
+              }),
+              // Threshold dashed line
+              jsx('line', {
+                x1: padL, y1: threshY, x2: padL + pw, y2: threshY,
+                stroke: 'var(--am-accent)', strokeOpacity: '0.42', strokeWidth: '1', strokeDasharray: '4 4', shapeRendering: 'crispEdges'
+              }),
+              // Area + secondary risk line + main line
+              jsx('path', { d: areaD, fill: 'url(#am-tp-area)' }),
+              hasRisk ? jsx('path', {
+                d: riskD, fill: 'none', stroke: 'var(--am-red)', strokeOpacity: '0.72',
+                strokeWidth: '1.35', strokeLinejoin: 'round', strokeLinecap: 'round'
+              }) : null,
+              jsx('path', {
+                d: mainD, fill: 'none', stroke: lineStroke, strokeWidth: '1.9',
+                strokeLinejoin: 'round', strokeLinecap: 'round'
+              }),
+              // X-axis ticks
+              xTickIdxs.map((idx, posIdx) => {
+                const tx = toX(idx)
+                const anchor = posIdx === 0 ? 'start' : posIdx === xTickIdxs.length - 1 ? 'end' : 'middle'
+                return jsx('text', {
+                  className: 'am-chart-axis',
+                  x: tx,
+                  y: h - 4,
+                  textAnchor: anchor,
+                  children: fmtAxisTime(series[idx].ts, bMs, range)
+                }, 'xt-' + idx)
+              }),
+              // Active crosshair & points
+              activeMain ? jsxs(React.Fragment, {
+                children: [
+                  jsx('line', { className: 'am-chart-crosshair', x1: Math.round(activeMain.x) + 0.5, y1: padT, x2: Math.round(activeMain.x) + 0.5, y2: padT + ph }),
+                  activeRisk && riskVals[activeIdx] > 0 ? jsx('circle', { cx: activeRisk.x, cy: activeRisk.y, r: 3, fill: 'var(--am-red)', stroke: 'var(--am-surface)', strokeWidth: '1.3' }) : null,
+                  jsx('circle', { cx: activeMain.x, cy: activeMain.y, r: 6.5, fill: lineStroke, fillOpacity: '0.22' }),
+                  jsx('circle', { cx: activeMain.x, cy: activeMain.y, r: 3.3, fill: lineStroke, stroke: 'var(--am-surface)', strokeWidth: '1.5' }),
+                ]
+              }) : jsxs(React.Fragment, {
+                children: [
+                  jsx('circle', { cx: mainPts[mainPts.length - 1].x, cy: mainPts[mainPts.length - 1].y, r: 5, fill: lineStroke, fillOpacity: '0.22' }),
+                  jsx('circle', { cx: mainPts[mainPts.length - 1].x, cy: mainPts[mainPts.length - 1].y, r: 2.6, fill: lineStroke }),
+                ]
+              }),
+              jsx('rect', {
+                x: padL, y: padT, width: pw, height: ph, fill: 'transparent', style: { cursor: 'crosshair' },
+                onPointerMove: onMove, onPointerLeave: onLeave, onClick
+              })
+            ]
+          })
+        ]
+      }) : null
+    ]
+  })
+}
+
+function ConnectorHeatmapChart({ heatmap, range, themeMode, onTip, pinnedTip }) {
+  const wrapRef = useRef(null)
+  const { w, h } = useChartSize(wrapRef)
+  const [hoverCell, setHoverCell] = useState(null)
+
+  const rows = heatmap?.rows || []
+  const cols = heatmap?.cols || 18
+  const fromTs = heatmap?.from || 0
+  const bMs = heatmap?.bucketMs || 0
+  const pinnedCell = pinnedTip && pinnedTip.chartId === 'heatmap' ? pinnedTip.cell : null
+  const activeCell = pinnedCell || hoverCell
+
+  if (!rows.length) {
+    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: '暂无连接器调用矩阵' }) })
+  }
+
+  let maxCell = 1
+  for (const r of rows) {
+    for (const v of (r.cells || [])) {
+      if (v > maxCell) maxCell = v
+    }
+  }
+
+  const labelW = 58
+  const padT = 2
+  const padB = fromTs > 0 && bMs > 0 ? 16 : 4
+  const padR = 4
+  const gap = 3
+  const gridW = Math.max(20, w - labelW - padR)
+  const gridH = Math.max(20, h - padT - padB)
+  const cw = Math.max(4, (gridW - gap * (cols - 1)) / cols)
+  const ch = Math.max(7, (gridH - gap * (rows.length - 1)) / rows.length)
+
+  const cellFill = (val) => {
+    const t = val <= 0 ? 0 : Math.min(1, 0.22 + (val / maxCell) * 0.78)
+    if (themeMode === 'hud') {
+      if (t <= 0) return '#161210'
+      if (t < 0.35) return '#4a1f10'
+      if (t < 0.6) return '#9a3412'
+      if (t < 0.85) return '#f97316'
+      return '#fed7aa'
+    }
+    if (t <= 0) return 'var(--am-bar-track)'
+    return 'var(--am-accent)'
+  }
+
+  const cellOpacity = (val) => {
+    if (themeMode === 'hud') return 1
+    const t = val <= 0 ? 0 : Math.min(1, 0.22 + (val / maxCell) * 0.78)
+    if (t <= 0) return 0.72
+    if (t < 0.35) return 0.28
+    if (t < 0.6) return 0.5
+    if (t < 0.85) return 0.75
+    return 0.96
+  }
+
+  const buildPayload = (rIdx, cIdx, clientX, clientY, pinned) => {
+    const row = rows[rIdx]
+    const val = Number(row?.cells?.[cIdx] || 0)
+    const share = row?.calls > 0 ? ((val / row.calls) * 100).toFixed(1) + '%' : '0%'
+    const slotTs = fromTs > 0 && bMs > 0 ? fromTs + cIdx * bMs : 0
+    const slotTitle = slotTs > 0 ? fmtBucketRange(slotTs, bMs, range) : `时段 #${cIdx + 1} / ${cols}`
+    return {
+      chartId: 'heatmap',
+      cell: { rIdx, cIdx },
+      pinned,
+      clientX,
+      clientY,
+      title: `${row.name} · ${slotTitle}`,
+      rows: [
+        { label: '该时段调用', value: `${fmtNum(val)} calls`, color: val > 0 ? 'var(--am-accent)' : 'var(--am-text-muted)' },
+        { label: '连接器总调用', value: `${fmtNum(row.calls || 0)} calls (${share})` },
+        ...(row.avgLatencyMs ? [{ label: '平均响应延迟', value: `${row.avgLatencyMs} ms` }] : []),
+      ]
+    }
+  }
+
+  return jsx('div', {
+    ref: wrapRef,
+    className: 'am-cwrap',
+    children: w > 60 && h > 30 ? jsxs('svg', {
+      width: w,
+      height: h,
+      viewBox: `0 0 ${w} ${h}`,
+      children: [
+        rows.map((row, rIdx) => {
+          const y = padT + rIdx * (ch + gap)
+          const isRowActive = activeCell && activeCell.rIdx === rIdx
+          const lbl = String(row.name || '')
+          const shortLbl = lbl.length > 8 ? lbl.slice(0, 7) + '…' : lbl
+          return jsxs('g', {
+            children: [
+              jsx('text', {
+                className: `am-chart-rowlbl${isRowActive ? ' active' : (row.calls > 0 ? '' : ' dim')}`,
+                x: 0,
+                y: y + ch / 2 + 3.5,
+                children: shortLbl
+              }),
+              (row.cells || []).map((val, cIdx) => {
+                const x = labelW + cIdx * (cw + gap)
+                const isActive = activeCell && activeCell.rIdx === rIdx && activeCell.cIdx === cIdx
+                return jsx('rect', {
+                  className: 'am-chart-cell',
+                  x: x.toFixed(2),
+                  y: y.toFixed(2),
+                  width: cw.toFixed(2),
+                  height: ch.toFixed(2),
+                  rx: themeMode === 'hud' ? 1 : 2.5,
+                  fill: cellFill(val),
+                  fillOpacity: cellOpacity(val),
+                  stroke: isActive ? 'var(--am-text)' : 'transparent',
+                  strokeWidth: isActive ? 1.5 : 0,
+                  style: { cursor: 'pointer' },
+                  onPointerMove: e => {
+                    if (pinnedTip) return
+                    setHoverCell({ rIdx, cIdx })
+                    onTip(buildPayload(rIdx, cIdx, e.clientX, e.clientY, false))
+                  },
+                  onPointerLeave: () => {
+                    setHoverCell(null)
+                    if (!pinnedTip) onTip(null)
+                  },
+                  onClick: e => {
+                    e.stopPropagation()
+                    if (pinnedCell && pinnedCell.rIdx === rIdx && pinnedCell.cIdx === cIdx) onTip(null)
+                    else onTip(buildPayload(rIdx, cIdx, e.clientX, e.clientY, true))
+                  }
+                }, `c-${rIdx}-${cIdx}`)
+              })
+            ]
+          }, `r-${row.name}-${rIdx}`)
+        }),
+        fromTs > 0 && bMs > 0 ? jsxs(React.Fragment, {
+          children: [
+            jsx('text', { className: 'am-chart-axis', x: labelW, y: h - 2, textAnchor: 'start', children: fmtAxisTime(fromTs, bMs, range) }),
+            jsx('text', { className: 'am-chart-axis', x: labelW + gridW / 2, y: h - 2, textAnchor: 'middle', children: fmtAxisTime(fromTs + Math.floor(cols / 2) * bMs, bMs, range) }),
+            jsx('text', { className: 'am-chart-axis', x: labelW + gridW, y: h - 2, textAnchor: 'end', children: fmtAxisTime(fromTs + cols * bMs, bMs, range) }),
+          ]
+        }) : null
+      ]
+    }) : null
+  })
+}
+
+function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd, onTip, pinnedTip }) {
+  const wrapRef = useRef(null)
+  const { w, h } = useChartSize(wrapRef)
+  const [hoverIdx, setHoverIdx] = useState(null)
+  const mult = currency === 'CNY' ? fx : 1
+  const sym = currency === 'CNY' ? '¥' : '$'
+  const bMs = resolveBucketMs(series, bucketMs)
+  const pinnedIdx = pinnedTip && pinnedTip.chartId === 'costTrend' ? pinnedTip.idx : null
+  const activeIdx = pinnedIdx !== null ? pinnedIdx : hoverIdx
+
+  if (!series || series.length === 0) {
+    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: '暂无成本时间序列数据' }) })
+  }
+
+  const vals = series.map(b => Number(b.costUsd || 0) * mult)
+  let running = 0
+  const cums = vals.map(v => (running += v))
+  const totalDisplayed = Math.max(running, Number(totalCostUsd || 0) * mult)
+
+  const barScale = niceAxisTicks(Math.max(0.01, ...vals), 4, false)
+  const cumScale = niceAxisTicks(Math.max(0.01, running), 4, false)
+
+  const padL = 48, padR = 50, padT = 12, padB = 22
+  const pw = Math.max(20, w - padL - padR)
+  const ph = Math.max(20, h - padT - padB)
   const step = pw / series.length
-  const bw = Math.max(3, step * 0.62)
-  let cum = 0
-  const cums = vals.map(v => (cum += v))
-  const maxCum = Math.max(0.01, cum)
+  const bw = Math.max(3, Math.min(28, step * 0.64))
 
-  vals.forEach((v, i) => {
-    const x = padL + i * step + (step - bw) / 2
-    const bh = (v / maxBar) * ph
-    const y = padT + ph - bh
-    const g = ctx.createLinearGradient(0, y, 0, padT + ph)
-    g.addColorStop(0, rgbaOf(pal.accent, pal.isLight ? 0.8 : 0.88))
-    g.addColorStop(1, rgbaOf(pal.accent, pal.isLight ? 0.22 : 0.18))
-    ctx.fillStyle = g
-    ctx.fillRect(x, y, bw, Math.max(1, bh))
-  })
+  const toBarY = (v) => padT + ph - (v / Math.max(0.0001, barScale.max)) * ph
+  const toCumY = (cv) => padT + ph - (cv / Math.max(0.0001, cumScale.max)) * ph
+  const toCenterX = (i) => padL + (i + 0.5) * step
 
-  ctx.beginPath()
-  cums.forEach((cv, i) => {
-    const x = padL + (i + 0.5) * step
-    const y = padT + ph - (cv / maxCum) * ph * 0.92
-    if (i === 0) ctx.moveTo(x, y)
-    else ctx.lineTo(x, y)
+  const linePts = cums.map((cv, i) => ({ x: toCenterX(i), y: toCumY(cv) }))
+  const lineD = linePts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
+  const xTickIdxs = pickTickIndices(series.length, Math.max(3, Math.floor(pw / 82)))
+
+  const buildPayload = (idx, clientX, clientY, pinned) => {
+    const b = series[idx]
+    const segCost = vals[idx]
+    const cumCost = cums[idx]
+    const saveCost = Number(b.cacheSavingsUsd || 0) * mult
+    const share = totalDisplayed > 0 ? ((segCost / totalDisplayed) * 100).toFixed(1) + '%' : '0%'
+    const calls = Number(b.apiCalls || 0)
+    const avgPerCall = calls > 0 ? fmtExactMoney(segCost / calls, sym) : '—'
+    return {
+      chartId: 'costTrend',
+      idx,
+      pinned,
+      clientX,
+      clientY,
+      title: fmtBucketRange(b.ts, bMs, range),
+      rows: [
+        { label: '分段成本 (Bar)', value: `${fmtExactMoney(segCost, sym)} (${share})`, color: 'var(--am-accent)', tone: 'am-orange' },
+        { label: '累计成本 (Line)', value: fmtExactMoney(cumCost, sym), color: 'var(--am-text)', round: true },
+        { divider: true },
+        { label: '缓存节省', value: fmtExactMoney(saveCost, sym), color: 'var(--am-green)', round: true, tone: saveCost > 0 ? 'am-green' : '' },
+        { label: 'API 调用', value: `${fmtNum(calls)} calls (均 ${avgPerCall})` },
+        { label: 'Token 总量', value: fmtNum(b.tokens || 0) },
+      ]
+    }
+  }
+
+  const resolveIdx = (e) => {
+    const rect = wrapRef.current?.getBoundingClientRect()
+    if (!rect) return 0
+    const rx = e.clientX - rect.left
+    return Math.max(0, Math.min(series.length - 1, Math.floor((rx - padL) / Math.max(1, step))))
+  }
+
+  const onMove = (e) => {
+    if (pinnedTip) return
+    const idx = resolveIdx(e)
+    setHoverIdx(idx)
+    onTip(buildPayload(idx, e.clientX, e.clientY, false))
+  }
+  const onLeave = () => {
+    setHoverIdx(null)
+    if (!pinnedTip) onTip(null)
+  }
+  const onClick = (e) => {
+    e.stopPropagation()
+    const idx = resolveIdx(e)
+    if (pinnedIdx === idx) onTip(null)
+    else onTip(buildPayload(idx, e.clientX, e.clientY, true))
+  }
+
+  const activePt = activeIdx !== null ? linePts[activeIdx] : null
+
+  return jsx('div', {
+    ref: wrapRef,
+    className: 'am-cwrap',
+    children: w > 80 && h > 40 ? jsxs('svg', {
+      width: w,
+      height: h,
+      viewBox: `0 0 ${w} ${h}`,
+      children: [
+        jsx('defs', {
+          children: jsxs('linearGradient', {
+            id: 'am-cost-bar-grad', x1: '0', y1: '0', x2: '0', y2: '1',
+            children: [
+              jsx('stop', { offset: '0%', stopColor: 'var(--am-accent)', stopOpacity: '0.88' }),
+              jsx('stop', { offset: '100%', stopColor: 'var(--am-accent)', stopOpacity: '0.2' }),
+            ]
+          })
+        }),
+        // Horizontal gridlines + Left Y (Bar) + Right Y (Cumulative)
+        barScale.ticks.map((tv, i) => {
+          const ratio = i / Math.max(1, barScale.ticks.length - 1)
+          const gy = Math.round(padT + ph - ratio * ph) + 0.5
+          const rVal = cumScale.max * ratio
+          return jsxs('g', {
+            children: [
+              jsx('line', { className: 'am-chart-grid', x1: padL, y1: gy, x2: padL + pw, y2: gy }),
+              jsx('text', { className: 'am-chart-axis', x: padL - 6, y: gy + 3.5, textAnchor: 'end', children: fmtCompactMoney(tv, sym) }),
+              jsx('text', { className: 'am-chart-axis-r', x: padL + pw + 6, y: gy + 3.5, textAnchor: 'start', children: fmtCompactMoney(rVal, sym) }),
+            ]
+          }, 'cg-' + i)
+        }),
+        // Cost bars
+        vals.map((v, i) => {
+          const x = padL + i * step + (step - bw) / 2
+          const bh = Math.max(v > 0 ? 2 : 0, (v / Math.max(0.0001, barScale.max)) * ph)
+          const y = padT + ph - bh
+          const isActive = activeIdx === i
+          const isDimmed = activeIdx !== null && activeIdx !== i
+          return jsx('rect', {
+            className: 'am-chart-bar',
+            x: x.toFixed(2),
+            y: y.toFixed(2),
+            width: bw.toFixed(2),
+            height: bh.toFixed(2),
+            rx: 2,
+            fill: 'url(#am-cost-bar-grad)',
+            opacity: isDimmed ? 0.42 : 1,
+            stroke: isActive ? 'var(--am-accent)' : 'none',
+            strokeWidth: isActive ? 1.2 : 0,
+          }, 'cb-' + i)
+        }),
+        // Cumulative line
+        series.length > 1 ? jsx('path', {
+          d: lineD, fill: 'none', stroke: 'var(--am-text)', strokeOpacity: '0.88',
+          strokeWidth: '1.75', strokeLinejoin: 'round', strokeLinecap: 'round'
+        }) : null,
+        // X-axis labels
+        xTickIdxs.map((idx, posIdx) => {
+          const tx = toCenterX(idx)
+          const anchor = posIdx === 0 ? 'start' : posIdx === xTickIdxs.length - 1 ? 'end' : 'middle'
+          return jsx('text', {
+            className: 'am-chart-axis',
+            x: posIdx === 0 ? padL : (posIdx === xTickIdxs.length - 1 ? padL + pw : tx),
+            y: h - 4,
+            textAnchor: anchor,
+            children: fmtAxisTime(series[idx].ts, bMs, range)
+          }, 'cxt-' + idx)
+        }),
+        // Active hover crosshair + cumulative dot
+        activePt ? jsxs(React.Fragment, {
+          children: [
+            jsx('line', { className: 'am-chart-crosshair', x1: Math.round(activePt.x) + 0.5, y1: padT, x2: Math.round(activePt.x) + 0.5, y2: padT + ph }),
+            jsx('circle', { cx: activePt.x, cy: activePt.y, r: 6, fill: 'var(--am-text)', fillOpacity: '0.18' }),
+            jsx('circle', { cx: activePt.x, cy: activePt.y, r: 3.2, fill: 'var(--am-text)', stroke: 'var(--am-surface)', strokeWidth: '1.5' }),
+          ]
+        }) : null,
+        jsx('rect', {
+          x: padL, y: padT, width: pw, height: ph, fill: 'transparent', style: { cursor: 'crosshair' },
+          onPointerMove: onMove, onPointerLeave: onLeave, onClick
+        })
+      ]
+    }) : null
   })
-  ctx.strokeStyle = rgbaOf(pal.textPrimary, 0.88)
-  ctx.lineWidth = 1.5
-  ctx.stroke()
 }
 
 // ---------------------------------------------------------------------------
@@ -1612,12 +2414,12 @@ function AgentMonitorPage({ ctx }) {
   const [expandedChains, setExpandedChains] = useState(() => new Set())
   const [sessionModal, setSessionModal] = useState(null)
   const [winTopInset, setWinTopInset] = useState(0)
+  const [chartTip, setChartTip] = useState(null)
 
   const rootRef = useRef(null)
-  const workerCanvasRef = useRef(null)
-  const tpCanvasRef = useRef(null)
-  const heatCanvasRef = useRef(null)
-  const costTrendRef = useRef(null)
+  const pinnedTip = chartTip && chartTip.pinned ? chartTip : null
+  const handleChartTip = useCallback((next) => setChartTip(next), [])
+  const clearChartTip = useCallback(() => setChartTip(null), [])
 
   // Inject/update scoped stylesheet
   useEffect(() => {
@@ -1787,25 +2589,25 @@ function AgentMonitorPage({ ctx }) {
     if (view === 'cost') loadCost()
   }, [view, loadCost])
 
-  // Redraw HUD charts whenever snap or theme changes
+  // Dismiss chart tooltips on ESC, outside click, scroll, or view/filter change
   useEffect(() => {
-    if (view !== 'hud' || !snap) return
-    const raf = requestAnimationFrame(() => {
-      drawWorkerSpark(workerCanvasRef.current, snap.series, themeMode)
-      drawThroughput(tpCanvasRef.current, snap.series, themeMode)
-      drawHeatmap(heatCanvasRef.current, snap.heatmap, themeMode)
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [view, snap, themeMode, hostThemeTick])
+    setChartTip(null)
+  }, [view, filters, currency])
 
-  // Redraw Cost Trend chart
   useEffect(() => {
-    if (view !== 'cost' || !costSummary) return
-    const raf = requestAnimationFrame(() => {
-      drawCostTrend(costTrendRef.current, costSummary.series, currency === 'CNY' ? fx : 1, currency === 'CNY' ? '¥' : '$', themeMode)
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [view, costSummary, currency, fx, themeMode, hostThemeTick])
+    if (!chartTip) return
+    const onKey = (e) => { if (e.key === 'Escape') setChartTip(null) }
+    const onOutside = () => { if (chartTip.pinned) setChartTip(null) }
+    const onScroll = () => { setChartTip(null) }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('click', onOutside)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('click', onOutside)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [chartTip])
 
   const handleApproval = useCallback(async (taskId, decision) => {
     try {
@@ -2130,7 +2932,15 @@ function AgentMonitorPage({ ctx }) {
                   jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: 'ASKED' }), jsx('div', { style: { fontWeight: 700 }, children: String(k.askedCount) })] })
                 ]
               }),
-              jsx('div', { className: 'am-cwrap', children: jsx('canvas', { ref: workerCanvasRef }) })
+              jsx(WorkerSparkChart, {
+                series: snap?.series,
+                bucketMs: snap?.filters?.bucketMs,
+                range: filters.range,
+                currency,
+                fx,
+                onTip: handleChartTip,
+                pinnedTip,
+              })
             ]
           }),
 
@@ -2148,7 +2958,17 @@ function AgentMonitorPage({ ctx }) {
               jsxs('div', {
                 style: { flex: 1, display: 'flex', gap: 10, minHeight: 0 },
                 children: [
-                  jsx('div', { className: 'am-cwrap', children: jsx('canvas', { ref: tpCanvasRef }) }),
+                  jsx(ThroughputChart, {
+                    series: snap?.series,
+                    bucketMs: snap?.filters?.bucketMs,
+                    range: filters.range,
+                    currency,
+                    fx,
+                    providerColors,
+                    themeMode,
+                    onTip: handleChartTip,
+                    pinnedTip,
+                  }),
                   jsxs('div', {
                     style: { width: 94, borderLeft: '1px solid var(--border)', paddingLeft: 10, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontFamily: 'var(--mono)' },
                     children: [
@@ -2334,7 +3154,13 @@ function AgentMonitorPage({ ctx }) {
                   jsx('span', { className: 'am-mono', children: `${k.activeApps}/${k.totalConnectors} APPS` })
                 ]
               }),
-              jsx('div', { className: 'am-cwrap', children: jsx('canvas', { ref: heatCanvasRef }) }),
+              jsx(ConnectorHeatmapChart, {
+                heatmap: snap?.heatmap,
+                range: filters.range,
+                themeMode,
+                onTip: handleChartTip,
+                pinnedTip,
+              }),
               jsxs('div', {
                 className: 'am-mono',
                 style: { display: 'flex', justifyContent: 'space-between', marginTop: 6, paddingTop: 5, borderTop: '1px solid var(--border)' },
@@ -2426,7 +3252,16 @@ function AgentMonitorPage({ ctx }) {
                 className: 'am-panel',
                 children: [
                   jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: 'COST TREND · 成本时间分布' }), jsx('span', { className: 'am-mono', children: 'BAR=分段 · LINE=累计' })] }),
-                  jsx('div', { className: 'am-cwrap', children: jsx('canvas', { ref: costTrendRef }) })
+                  jsx(CostTrendChart, {
+                    series: costSummary?.series,
+                    bucketMs: costSummary?.filters?.bucketMs,
+                    range: filters.range,
+                    currency,
+                    fx,
+                    totalCostUsd: costSummary?.totals?.totalCostUsd,
+                    onTip: handleChartTip,
+                    pinnedTip,
+                  })
                 ]
               }),
               jsxs('div', {
@@ -2939,7 +3774,10 @@ function AgentMonitorPage({ ctx }) {
                   })
           ]
         })
-      }) : null
+      }) : null,
+
+      // GLOBAL CHART HOVER / PINNED TOOLTIP OVERLAY
+      jsx(ChartTooltipOverlay, { tip: chartTip, onUnpin: clearChartTip })
     ]
   })
 }
