@@ -380,3 +380,35 @@ def test_embedded_dashboard_api_works_without_external_server(tmp_path: Path, mo
         assert updated["config"]["usdToCny"] == 7.3
 
     asyncio.run(_run_all())
+
+
+def test_facets_and_top_workspaces_only_include_projects(tmp_path: Path):
+    if str(PLUGIN_DIR) not in sys.path:
+        sys.path.insert(0, str(PLUGIN_DIR))
+    from agent_monitor_core import TelemetryStore, sync_all_hermes_data
+
+    hermes_home = tmp_path / "hermes_home"
+    data_dir = tmp_path / "monitor_data"
+    _create_synthetic_hermes_home(hermes_home)
+
+    store = TelemetryStore(data_dir)
+    try:
+        sync_all_hermes_data(store, hermes_home=hermes_home)
+        # Ingest non-project tasks (home dir, profile dir, desktop/local chats)
+        store.ingest_task({"workspacePath": "/home/tester", "channel": "cli", "model": "claude-sonnet-4", "tokens": 5000})
+        store.ingest_task({"workspacePath": "/home/tester/.hermes/profiles/pm", "channel": "desktop", "model": "claude-sonnet-4", "tokens": 4000})
+        store.ingest_task({"workspace": "desktop", "project": "desktop", "channel": "desktop", "model": "claude-sonnet-4", "tokens": 3000})
+        store.ingest_task({"workspace": "~home", "project": "~home", "channel": "local", "model": "claude-sonnet-4", "tokens": 2000})
+
+        facets = store.get_facets({"range": "all"})
+        ws_values = [w["value"] for w in facets["workspaces"]]
+        assert ws_values == ["demo-app"]
+        assert facets["workspaces"][0]["displayName"] == "Demo App"
+        assert [p["value"] for p in facets["projects"]] == ["demo-app"]
+
+        q = store.query({"range": "all"})
+        top_names = [w["name"] for w in q["funnel"]["topWorkspaces"]]
+        assert top_names == ["demo-app"]
+        assert q["funnel"]["topWorkspaces"][0]["displayName"] == "Demo App"
+    finally:
+        store.close()

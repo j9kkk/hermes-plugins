@@ -2,6 +2,12 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.5.1] - 2026-12-24
+
+### Fixed
+- Filtered top workspace selector facets (`/api/facets`) and HUD funnel top-workspace cards strictly to canonical projects (`project != ''`), excluding non-project workspaces such as `~home`, `~profile:*`, `.hermes`, `desktop`, and `local`.
+- Enriched project selector options and funnel cards with registered Hermes project display names while preserving canonical project key filtering.
+
 ## [1.5.0] - 2026-12-23
 
 ### Added

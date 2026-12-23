@@ -1998,7 +1998,7 @@ function Funnel3D({
                   jsxs('div', {
                     className: 'am-fcard-h',
                     children: [
-                      jsx('span', { children: 'TOP 工作区' }),
+                      jsx('span', { children: 'TOP 项目' }),
                       jsx('span', { children: filters?.workspace ? '已筛选' : '点击筛选' })
                     ]
                   }),
@@ -2009,15 +2009,16 @@ function Funnel3D({
                         const w = useCost
                           ? Math.max(6, Math.round((ws.costUsd / maxWsCost) * 100))
                           : Math.max(6, Math.round(((ws.calls || 0) / maxWsCalls) * 100))
+                        const wsLabel = ws.displayName || ws.name
                         return jsxs('div', {
                           className: `am-frow am-fclick ${active ? 'am-factive' : ''}`,
                           onClick: () => onToggleWorkspace && onToggleWorkspace(ws.name),
-                          title: `${ws.name} · ${ws.sessions} sessions · ${fmtNum(ws.calls)} calls`,
+                          title: `${wsLabel} · ${ws.sessions} sessions · ${fmtNum(ws.calls)} calls`,
                           children: [
                             jsxs('div', {
                               className: 'am-frow-top',
                               children: [
-                                jsx('span', { className: 'am-fname', children: ws.name }),
+                                jsx('span', { className: 'am-fname', children: wsLabel }),
                                 jsx('span', { className: 'am-fval am-orange', children: useCost ? fmtMoney(ws.costUsd, currency, fx) : `${fmtNum(ws.calls)} calls` })
                               ]
                             }),
@@ -2028,7 +2029,7 @@ function Funnel3D({
                           ]
                         }, ws.name)
                       })
-                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: '暂无工作区记录' })])
+                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: '暂无项目记录' })])
                 ]
               })
             ]
@@ -2148,7 +2149,7 @@ function Funnel3D({
                               jsxs('div', {
                                 className: 'am-frow-top',
                                 children: [
-                                  jsx('span', { className: 'am-fname', children: ws.name }),
+                                  jsx('span', { className: 'am-fname', children: ws.displayName || ws.name }),
                                   jsx('span', { className: 'am-fval am-orange', children: `${fmtMoney(ws.costUsd, currency, fx)} · ${ws.pct}%` })
                                 ]
                               })
@@ -2827,9 +2828,9 @@ function AgentMonitorPage({ ctx }) {
                 value: filters.workspace,
                 onChange: e => setFilters(prev => ({ ...prev, workspace: e.target.value })),
                 children: [
-                  jsx('option', { value: '', children: '工作区: 全部' }),
-                  ...(facets?.workspaces || []).map(w =>
-                    jsx('option', { value: w.value, children: `${w.value} (${fmtMoney(w.costUsd || 0, currency, fx)})` }, w.value)
+                  jsx('option', { value: '', children: '项目: 全部' }),
+                  ...(facets?.projects || facets?.workspaces || []).map(w =>
+                    jsx('option', { value: w.value, children: `${w.displayName || w.value} (${fmtMoney(w.costUsd || 0, currency, fx)})` }, w.value)
                   )
                 ]
               }),

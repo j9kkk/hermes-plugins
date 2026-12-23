@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .pricing import PricingEngine
-from .projects import canonicalize_project_key, extract_project_from_path
+from .projects import NON_PROJECT_NAMES, canonicalize_project_key, extract_project_from_path
 
 PROVIDERS: tuple[str, ...] = ("CLAUDE", "GPT", "GEMINI", "LOCAL")
 DEFAULT_CONNECTORS: tuple[str, ...] = ("SHELL", "FILES", "GITHUB", "WEB", "MEMORY", "SLACK", "NOTION")
@@ -766,6 +766,8 @@ class TelemetryStore:
             project = canonicalize_project_key(p.get("project"))
         else:
             project = extract_project_from_path(workspace_path)
+        if project in NON_PROJECT_NAMES or project.startswith(("~", ".", "orca-")):
+            project = ""
         workspace = project or normalize_workspace(
             p.get("workspace") or workspace_path,
             p.get("channel") or agent,
@@ -1946,21 +1948,34 @@ class TelemetryStore:
                 "sessions": sessions[offset : offset + limit],
             }
 
+    def _project_display_map(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        try:
+            for m in self.conn.execute("SELECT project_key, display_name FROM hermes_projects").fetchall():
+                out[m["project_key"]] = m["display_name"] or m["project_key"]
+        except sqlite3.Error:
+            pass
+        return out
+
     def get_facets(self, params: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         p = params or {}
         with self._lock:
             bounds_row = self.conn.execute("SELECT MIN(ts) AS minTs, MAX(ts) AS maxTs FROM tasks").fetchone()
             bounds = dict(bounds_row) if bounds_row else None
             tr = parse_time_range(p.get("range") or "all", p.get("from"), p.get("to"), bounds)
+            display_map = self._project_display_map()
 
             workspaces = [
-                dict(r)
+                {
+                    **dict(r),
+                    "displayName": display_map.get(r["value"]) or r["value"],
+                }
                 for r in self.conn.execute(
                     """
-                    SELECT workspace AS value, COALESCE(SUM(api_calls), COUNT(*)) AS count,
+                    SELECT project AS value, COALESCE(SUM(api_calls), COUNT(*)) AS count,
                            SUM(tokens) AS tokens, SUM(cost_usd) AS costUsd
-                    FROM tasks WHERE ts >= ? AND ts <= ?
-                    GROUP BY workspace ORDER BY costUsd DESC, tokens DESC LIMIT 80
+                    FROM tasks WHERE ts >= ? AND ts <= ? AND project != ''
+                    GROUP BY project ORDER BY costUsd DESC, tokens DESC LIMIT 80
                     """,
                     (tr["from"], tr["to"]),
                 ).fetchall()
@@ -2012,6 +2027,7 @@ class TelemetryStore:
                 "dbMinTs": bounds.get("minTs") if bounds else None,
                 "dbMaxTs": bounds.get("maxTs") if bounds else None,
                 "workspaces": workspaces,
+                "projects": workspaces,
                 "models": models,
                 "providers": providers,
                 "agents": agents,
@@ -2314,15 +2330,16 @@ class TelemetryStore:
                 task_params,
             ).fetchall()
 
+            display_map = self._project_display_map()
             ws_rows = self.conn.execute(
                 f"""
-                SELECT workspace AS name,
+                SELECT project AS name,
                        COUNT(DISTINCT NULLIF(session_id, '')) AS sessions,
                        COALESCE(SUM(api_calls), 0) AS calls,
                        COALESCE(SUM(tokens), 0) AS tokens,
                        COALESCE(SUM(cost_usd), 0) AS costUsd
-                FROM tasks WHERE {task_sql}
-                GROUP BY workspace ORDER BY costUsd DESC, calls DESC LIMIT 5
+                FROM tasks WHERE {task_sql} AND project != ''
+                GROUP BY project ORDER BY costUsd DESC, calls DESC LIMIT 5
                 """,
                 task_params,
             ).fetchall()
@@ -2401,6 +2418,7 @@ class TelemetryStore:
             "topWorkspaces": [
                 {
                     "name": r["name"],
+                    "displayName": display_map.get(r["name"]) or r["name"],
                     "sessions": int(r["sessions"] or 0),
                     "calls": int(r["calls"] or 0),
                     "pct": round((float(r["costUsd"] or 0.0) / total_cost_usd) * 100)
