@@ -2,6 +2,21 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.7.0] - 2026-12-24
+
+### Architecture & Raw Source-of-Truth Fidelity
+- **Zero-Duplication Direct Read-Only Engine (`raw_reader.py`)**: Removed the duplicate historical `telemetry.db` ledger. All sessions, token metrics, costs, projects, and Kanban chains are now read directly from Hermes's native `state.db`, `projects.db`, and `kanban.db` strictly in `?mode=ro` with per-file `(mtime, size)` stat caching, indexed `<=14d` `messages` lookups, and in-memory `last_msg_id` incremental watermarks for long ranges.
+- **Tiny Decoupled Runtime Control Plane (`runtime_state.py`)**: Moved ephemeral cross-process `gate` approvals, live Command Guard sandbox logs, live Decision Traces, and real observed latencies into a compact `runtime.db` (~100 KB vs 48 MB), completely isolated from historical cost ledgers.
+- **Strict Raw Data Semantics**: Preserved the full 6-column `session_model_usage` primary key (including `billing_base_url` and `billing_mode`) to eliminate silent row overwrites; stopped inflating `0`-call sessions to `1`, duplicating session `tool_call_count` across model rows, fabricating `140ms` historical connector latencies or synthetic LLM latencies, and equally splitting multi-model Kanban costs.
+
+### Added
+- **Standalone Plugin Settings View (`SETTINGS`)**: Consolidated **Guard & Approvals** (`observe` / `gate` / `block` policy, timeout, fallback action, live regex editor with validation, log retention), **Model Pricing & FX** (live dynamic recalculation + add custom model), and **Surfaces & Data Source Diagnostics** into a dedicated top-level Settings page backed by `GET/PUT /settings` (`<data_dir>/settings.json`).
+- **Dynamic Original Vendor Attribution (`resolve_vendor`)**: Replaced fixed 5-bucket heuristics with dynamic vendor resolution from raw `model`, `billing_base_url` (accurate `LOCAL` detection), and `pricing.json` (`DEEPSEEK`, `GOOGLE`, `OPENAI`, `ANTHROPIC`, `MINIMAX`, `ZHIPU`, `XIAOMI`, `QWEN`, `MOONSHOT`, `XAI`, `LOCAL`, etc.), with clickable vendor filtering, deterministic theme-aware colors, and dynamic `facets.providers` dropdowns.
+
+### Fixed
+- Fixed live hook `queue.Full` overflow leaking `unfinished_tasks` without `task_done()`.
+- Fixed custom model `provider` and `note` fields being dropped on `PUT /pricing`, unobserved `connAvgLatencyMs` rendering as `nullms`, hardcoded `ASK BEFORE RISKY` / `LIVE` badges across modes and historical ranges, and stale pre-1.7.0 Sync/Pricing UI copy.
+
 ## [1.6.1] - 2026-12-24
 
 ### Architecture & Performance

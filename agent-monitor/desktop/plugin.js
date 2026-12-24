@@ -48,16 +48,17 @@ function toggleSharedLang() {
 
 const I18N = {
   en: {
-    subtitle: 'HERMES NATIVE · REAL-TIME TELEMETRY & COST LEDGER',
+    subtitle: 'HERMES NATIVE · DIRECT RAW-DB TELEMETRY & COST LEDGER',
     viewHud: 'LIVE HUD',
     viewCost: 'COST LEDGER',
+    viewSettings: 'SETTINGS',
     themeNative: '◐ Theme',
     themeHud: '◈ Classic HUD',
-    syncBtn: '↻ Sync Hermes',
-    syncing: '↻ Syncing...',
-    syncFailed: 'Sync failed',
+    syncBtn: '↻ Refresh',
+    syncing: '↻ Refreshing...',
+    syncFailed: 'Refresh failed',
     projectAll: 'Project: All',
-    providerAll: 'Provider: All',
+    providerAll: 'Vendor: All',
     modelAll: 'Model: All',
     agentAll: 'Agent: All',
     searchPlaceholder: 'Search tasks, prompts, commands...',
@@ -65,7 +66,7 @@ const I18N = {
     retryConnect: 'Retry',
     err404: 'Agent Monitor backend API is not mounted (404). Checklist: 1) Enable Agent Monitor in Capabilities → Plugins, 2) Restart Hermes Gateway / Desktop, 3) Click Retry.',
     errGeneric: 'Monitor backend request failed. Please verify the Agent Monitor plugin is enabled and restart Hermes Gateway / Desktop.',
-    emptyGuide: 'Agent Monitor is ready (embedded SQLite WAL · read-only observe mode). Start any Hermes conversation or click "Sync Hermes" to load history and cost attribution.',
+    emptyGuide: 'Agent Monitor is ready (direct read-only raw Hermes DBs · zero duplication). Start any Hermes conversation or adjust the time range to inspect telemetry and costs.',
     gotIt: 'Dismiss',
     savedLabel: 'saved',
     funnelTitle: 'WORK FUNNEL',
@@ -82,10 +83,17 @@ const I18N = {
     tabProfiles: 'Profiles',
     tabKanban: 'Kanban Chains',
     tabSessions: 'Sessions',
-    tabPricing: 'Official Pricing',
-    savePricingBtn: 'Save & Recalculate All Costs',
-    recalculating: 'Recalculating...',
+    settingsTabGuard: 'Guard & Approvals',
+    settingsTabPricing: 'Model Pricing & FX',
+    settingsTabSurfaces: 'Surfaces & Data Sources',
+    savePricingBtn: 'Save Pricing',
+    saveSettingsBtn: 'Save Settings',
+    saving: 'Saving...',
+    savedOk: '✓ Saved',
+    recalculating: 'Applying...',
     saveFailed: 'Save failed',
+    resetPatternsBtn: 'Reset Defaults',
+    addModelBtn: '+ Add Model',
     sessionDetailTitle: 'Session Detail',
     openInHermes: 'Open in Hermes ↗',
     closeBtn: '✕ Close',
@@ -99,18 +107,34 @@ const I18N = {
     statusReady: 'Today',
     statusSession: 'Sess',
     openHudLink: 'LIVE HUD ↗',
-    openCostLink: 'Cost Ledger ↗',
+    openCostLink: 'Cost ↗',
+    openSettingsLink: 'Settings',
     notifTitle: 'Agent Monitor · Approval Required',
+    modeObserveTitle: 'Observe (Read-only Audit)',
+    modeObserveDesc: 'Record high-risk shell commands in Sandbox logs without interrupting execution.',
+    modeGateTitle: 'Gate (Interactive Approval)',
+    modeGateDesc: 'Pause high-risk shell commands and wait for operator Approve/Deny in Dashboard or Statusbar.',
+    modeBlockTitle: 'Block (Strict Deny)',
+    modeBlockDesc: 'Immediately block shell commands matching high-risk regex patterns.',
+    envLockedHint: 'Overridden by environment variable',
+    noProviderData: 'No vendor usage in selected range',
+    noTasksData: 'No tasks or approvals in selected range',
+    noTracesData: 'No decision traces in selected range',
+    noSandboxData: 'Waiting for live shell commands (Command Guard hook)',
+    guardBadgeObserve: 'OBSERVE · AUDIT ONLY',
+    guardBadgeGate: 'GATE · ASK BEFORE RISKY',
+    guardBadgeBlock: 'BLOCK · STRICT DENY',
   },
   zh: {
-    subtitle: 'HERMES 原生 · 实时遥测与多维成本账本',
+    subtitle: 'HERMES 原生 · 原始库直读遥测与多维成本账本',
     viewHud: 'LIVE HUD',
     viewCost: 'COST 成本账本',
+    viewSettings: 'SETTINGS 插件配置',
     themeNative: '◐ 跟随主题',
     themeHud: '◈ 经典 HUD',
-    syncBtn: '↻ 同步 Hermes',
-    syncing: '↻ 同步中...',
-    syncFailed: '同步失败',
+    syncBtn: '↻ 刷新缓存',
+    syncing: '↻ 刷新中...',
+    syncFailed: '刷新失败',
     projectAll: '项目: 全部',
     providerAll: '厂商: 全部',
     modelAll: '模型: 全部',
@@ -120,7 +144,7 @@ const I18N = {
     retryConnect: '重试连接',
     err404: 'Agent Monitor 后端 API 未挂载 (404)。排查步骤：① 在 Capabilities → Plugins 启用 Agent Monitor，② 重启 Hermes Gateway / Desktop，③ 点击重试。',
     errGeneric: '监控后端请求失败，请确认已启用 agent-monitor 插件并重启 Hermes Gateway / Desktop。',
-    emptyGuide: 'Agent Monitor 已就绪（本地嵌入式 SQLite WAL · 默认只读 observe 模式）。发起任意 Hermes 对话或点击「↻ 同步 Hermes」导入历史会话，即可查看实时遥测与成本账本。',
+    emptyGuide: 'Agent Monitor 已就绪（直读 Hermes 原始 SQLite · 零历史数据副本）。发起任意对话或切换时间范围即可实时查看遥测与成本账本。',
     gotIt: '知道了',
     savedLabel: '省',
     funnelTitle: 'WORK FUNNEL · 工作漏斗',
@@ -137,10 +161,17 @@ const I18N = {
     tabProfiles: '按 Profile',
     tabKanban: '看板任务链',
     tabSessions: '会话明细',
-    tabPricing: '官方价目表',
-    savePricingBtn: '保存并全量重算历史成本',
-    recalculating: '重算中...',
+    settingsTabGuard: '审批与安全守护',
+    settingsTabPricing: '模型价目与汇率',
+    settingsTabSurfaces: '表面展示与数据源',
+    savePricingBtn: '保存价目表（实时生效）',
+    saveSettingsBtn: '保存插件配置',
+    saving: '保存中...',
+    savedOk: '✓ 已保存生效',
+    recalculating: '实时生效中...',
     saveFailed: '保存失败',
+    resetPatternsBtn: '恢复默认规则',
+    addModelBtn: '+ 添加自定义模型',
     sessionDetailTitle: 'Session 明细',
     openInHermes: '在 Hermes 打开对话 ↗',
     closeBtn: '✕ 关闭',
@@ -153,9 +184,24 @@ const I18N = {
     statusOffline: '后端未挂载 · 请启用插件并重启 Gateway',
     statusReady: '今日',
     statusSession: '会话',
-    openHudLink: 'LIVE HUD ↗',
-    openCostLink: '成本账本 ↗',
+    openHudLink: 'HUD ↗',
+    openCostLink: '账本 ↗',
+    openSettingsLink: '配置',
     notifTitle: 'Agent Monitor · 待审批高危命令',
+    modeObserveTitle: 'Observe · 仅观测审计',
+    modeObserveDesc: '命中高危正则时仅写入 Sandbox 审计日志，不阻断命令执行。',
+    modeGateTitle: 'Gate · 交互式拦截审批',
+    modeGateDesc: '命中高危命令时暂停执行，在看板/状态栏弹窗等待人工批准或拒绝。',
+    modeBlockTitle: 'Block · 严格拦截',
+    modeBlockDesc: '命中高危命令时立即拒绝执行并写入安全拦截记录。',
+    envLockedHint: '当前被环境变量覆盖',
+    noProviderData: '当前筛选范围内暂无厂商用量',
+    noTasksData: '当前范围内暂无任务或审批记录',
+    noTracesData: '当前范围内暂无决策日志',
+    noSandboxData: '等待实时 Shell 命令审计（由 Command Guard Hook 记录）',
+    guardBadgeObserve: 'OBSERVE · 仅审计',
+    guardBadgeGate: 'GATE · 高危需审批',
+    guardBadgeBlock: 'BLOCK · 高危直拦',
   },
 }
 
@@ -166,19 +212,56 @@ function tr(key, lang) {
 
 // === module: ui-src/02-styles.js ===
 const CLASSIC_PROVIDER_COLORS = {
+  ANTHROPIC: '#ff7a33',
   CLAUDE: '#ff7a33',
+  OPENAI: '#f2d6b3',
   GPT: '#f2d6b3',
+  GOOGLE: '#38bdf8',
   GEMINI: '#38bdf8',
+  DEEPSEEK: '#6366f1',
+  MINIMAX: '#f472b6',
+  ZHIPU: '#22d3ee',
+  XIAOMI: '#fb923c',
+  QWEN: '#a855f7',
+  MOONSHOT: '#34d399',
+  XAI: '#facc15',
+  META: '#60a5fa',
+  MISTRAL: '#f97316',
   OTHER: '#14b8a6',
   LOCAL: '#a78bfa',
 }
 
 const NATIVE_PROVIDER_COLORS = {
-  CLAUDE: 'var(--am-chart-1)',
+  ANTHROPIC: 'var(--am-chart-3)',
+  CLAUDE: 'var(--am-chart-3)',
+  OPENAI: 'var(--am-chart-2)',
   GPT: 'var(--am-chart-2)',
-  GEMINI: 'var(--am-chart-3)',
+  GOOGLE: 'var(--am-chart-1)',
+  GEMINI: 'var(--am-chart-1)',
+  DEEPSEEK: '#5b6cf9',
+  MINIMAX: '#e0569c',
+  ZHIPU: '#0ea5e9',
+  XIAOMI: '#f97316',
+  QWEN: '#8b5cf6',
+  MOONSHOT: '#10b981',
+  XAI: '#eab308',
+  META: '#3b82f6',
+  MISTRAL: '#ea580c',
   OTHER: 'var(--am-chart-5)',
   LOCAL: 'var(--am-chart-4)',
+}
+
+const FALLBACK_VENDOR_PALETTE = [
+  '#4c9aff', '#1f8a65', '#db704b', '#8b5cf6', '#14b8a6', '#e0569c', '#eab308', '#0ea5e9',
+]
+
+function getProviderColor(name, themeMode) {
+  const key = String(name || 'OTHER').trim().toUpperCase()
+  const map = themeMode === 'hud' ? CLASSIC_PROVIDER_COLORS : NATIVE_PROVIDER_COLORS
+  if (map[key]) return map[key]
+  let h = 0
+  for (let i = 0; i < key.length; i++) h = ((h << 5) - h + key.charCodeAt(i)) | 0
+  return FALLBACK_VENDOR_PALETTE[Math.abs(h) % FALLBACK_VENDOR_PALETTE.length]
 }
 
 const SCOPED_CSS = `
@@ -675,6 +758,44 @@ const SCOPED_CSS = `
   background: var(--am-surface); border: 1px solid var(--am-border-hi); border-radius: 10px; padding: 14px 16px;
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.36);
 }
+.am-set-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.am-set-card {
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+}
+.am-radio-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.am-radio-card {
+  text-align: left; padding: 9px 10px; border-radius: var(--am-radius-ctrl); cursor: pointer;
+  border: 1px solid var(--am-border-hi); background: var(--am-surface); color: var(--am-text);
+  display: flex; flex-direction: column; gap: 4px; transition: border-color .12s ease, background .12s ease;
+}
+.am-radio-card:hover { background: var(--am-surface-hover); }
+.am-radio-card.active { border-color: var(--am-accent-border); background: var(--am-accent-soft); }
+.am-radio-card strong { font-size: 11px; color: var(--am-text); }
+.am-radio-card span { font-size: 10px; color: var(--am-text-dim); line-height: 1.35; }
+.am-field { display: flex; flex-direction: column; gap: 4px; }
+.am-field-label { font-family: var(--am-mono); font-size: 10px; color: var(--am-text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.am-textarea {
+  width: 100%; box-sizing: border-box; min-height: 140px; resize: vertical;
+  background: var(--am-surface); border: 1px solid var(--am-border-hi); border-radius: var(--am-radius-ctrl);
+  color: var(--am-text); font-family: var(--am-mono); font-size: 11px; line-height: 1.5; padding: 8px 10px;
+}
+.am-textarea:focus { outline: none; border-color: var(--am-accent); }
+.am-toggle-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-border); background: var(--am-surface);
+}
+.am-diag-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.am-diag-box {
+  padding: 8px 10px; border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-border);
+  background: var(--am-surface); font-family: var(--am-mono);
+}
+.am-prov-row {
+  display: grid; grid-template-columns: 74px 1fr 34px 66px; align-items: center; gap: 7px;
+  padding: 2px 4px; border-radius: 4px; cursor: pointer; transition: background .12s ease;
+}
+.am-prov-row:hover { background: var(--am-surface-hover); }
+.am-prov-row.active { background: var(--am-accent-soft); outline: 1px solid var(--am-accent-border); }
 @media (max-width: 1280px) {
   .am-frail { width: 162px; }
   .am-frail-r { width: 172px; }
@@ -686,6 +807,9 @@ const SCOPED_CSS = `
   .am-p-funnel { min-height: 410px; }
   .am-cost-kpis { grid-template-columns: repeat(2, 1fr); }
   .am-cost-charts { grid-template-columns: 1fr; height: auto; }
+  .am-set-grid { grid-template-columns: 1fr; }
+  .am-radio-group { grid-template-columns: 1fr; }
+  .am-diag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 780px) {
   .am-fstage { min-height: 240px; display: flex; flex-direction: column; gap: 6px; }
@@ -1422,12 +1546,12 @@ function ThroughputChart({ series, bucketMs, range, currency, fx, providerColors
     const risky = (b.asked || 0) > 0 || (b.blocked || 0) > 0 || mainPts[idx].y < threshY
     const tokMap = b.tokens || {}
     const totalTok = Object.values(tokMap).reduce((s, n) => s + Number(n || 0), 0)
-    const providers = ['CLAUDE', 'GPT', 'GEMINI', 'OTHER', 'LOCAL']
-      .map(name => ({
+    const providers = Object.entries(tokMap)
+      .map(([name, rawVal]) => ({
         name,
-        tokens: Number(tokMap[name] || 0),
-        pct: totalTok > 0 ? Math.round((Number(tokMap[name] || 0) / totalTok) * 100) : 0,
-        color: providerColors?.[name] || 'var(--am-accent)',
+        tokens: Number(rawVal || 0),
+        pct: totalTok > 0 ? Math.round((Number(rawVal || 0) / totalTok) * 100) : 0,
+        color: getProviderColor(name, themeMode),
       }))
       .filter(p => p.tokens > 0)
       .sort((a, b2) => b2.tokens - a.tokens)
@@ -2230,7 +2354,7 @@ function Funnel3D({
                             }),
                             jsx('div', {
                               className: 'am-fbar',
-                              children: jsx('div', { className: 'am-fbar-fill', style: { width: `${w}%`, background: providerColors?.[m.provider] || 'var(--am-accent)' } })
+                              children: jsx('div', { className: 'am-fbar-fill', style: { width: `${w}%`, background: getProviderColor(m.provider, themeMode) } })
                             })
                           ]
                         }, m.name)
@@ -2595,8 +2719,9 @@ function LiveClock({ themeMode }) {
 // Main Native Hermes Desktop Page
 // ---------------------------------------------------------------------------
 function AgentMonitorPage({ ctx }) {
-  const [view, setView] = useState(() => $requestedView.get() || 'hud') // hud | cost
-  const [costTab, setCostTab] = useState('projects') // projects | kanban | sessions | pricing
+  const [view, setView] = useState(() => $requestedView.get() || 'hud') // hud | cost | settings
+  const [costTab, setCostTab] = useState('projects') // projects | profiles | kanban | sessions
+  const [settingsTab, setSettingsTab] = useState('guard') // guard | pricing | surfaces
   const currency = useValue($currency)
   const lang = useValue($lang)
   const liveEventTick = useValue($liveEventTick)
@@ -2630,6 +2755,11 @@ function AgentMonitorPage({ ctx }) {
   const [costSessions, setCostSessions] = useState(null)
   const [pricingCfg, setPricingCfg] = useState(null)
   const [pricingSaveMsg, setPricingSaveMsg] = useState('')
+  const [newModelDraft, setNewModelDraft] = useState({ key: '', provider: '', input: '0.5', output: '2.0', cacheRead: '0.05', cacheWrite: '0.5', note: '' })
+  const [settingsMeta, setSettingsMeta] = useState(null)
+  const [settingsDraft, setSettingsDraft] = useState(null)
+  const [settingsSaveMsg, setSettingsSaveMsg] = useState('')
+  const [settingsErr, setSettingsErr] = useState('')
   const [expandedChains, setExpandedChains] = useState(() => new Set())
   const [sessionModal, setSessionModal] = useState(null)
   const [winTopInset, setWinTopInset] = useState(0)
@@ -2766,16 +2896,47 @@ function AgentMonitorPage({ ctx }) {
         }
       } else if (costTab === 'sessions') {
         setCostSessions(await ctx.rest('/costs/sessions?' + qs + '&limit=60'))
-      } else if (costTab === 'pricing') {
-        setPricingCfg(await ctx.rest('/pricing'))
       }
     } catch (err) {
       setOfflineMsg(String(err?.message || err))
     }
   }, [ctx, qs, costTab])
 
+  const loadSettings = useCallback(async () => {
+    try {
+      const [sRes, pRes] = await Promise.all([
+        ctx.rest('/settings'),
+        ctx.rest('/pricing'),
+      ])
+      setOfflineMsg('')
+      setSettingsErr('')
+      if (sRes?.config) {
+        const cfg = sRes.config
+        setSettingsMeta(sRes)
+        setSettingsDraft({
+          approval_mode: cfg.approval_mode || 'observe',
+          approval_timeout_ms: Number(cfg.approval_timeout_ms || 25000),
+          on_timeout: cfg.on_timeout || 'escalate',
+          retention_days: Number(cfg.retention_days ?? 90),
+          patternsText: Array.isArray(cfg.high_risk_patterns) ? cfg.high_risk_patterns.join('\n') : '',
+          show_statusbar_chip: cfg.show_statusbar_chip !== false,
+          show_kanban_badges: cfg.show_kanban_badges !== false,
+          show_session_badges: cfg.show_session_badges !== false,
+          aliasesText: Object.entries(cfg.project_aliases || {}).map(([k, v]) => `${k}=${v}`).join('\n'),
+          ignoredText: Array.isArray(cfg.ignored_workspaces) ? cfg.ignored_workspaces.join(', ') : '',
+        })
+      }
+      if (pRes) {
+        setPricingCfg(pRes)
+        if (pRes.usdToCny) setFx(pRes.usdToCny)
+      }
+    } catch (err) {
+      setOfflineMsg(String(err?.message || err))
+    }
+  }, [ctx])
+
   useEffect(() => {
-    if (requestedView === 'hud' || requestedView === 'cost') {
+    if (requestedView === 'hud' || requestedView === 'cost' || requestedView === 'settings') {
       setView(requestedView)
       $requestedView.set(null)
     }
@@ -2799,12 +2960,15 @@ function AgentMonitorPage({ ctx }) {
       loadFacets()
     } else if (view === 'cost') {
       loadCost()
+    } else if (view === 'settings') {
+      loadSettings()
     }
-  }, [liveEventTick, view, loadHud, loadFacets, loadCost])
+  }, [liveEventTick, view, loadHud, loadFacets, loadCost, loadSettings])
 
   useEffect(() => {
     if (view === 'cost') loadCost()
-  }, [view, loadCost])
+    else if (view === 'settings') loadSettings()
+  }, [view, loadCost, loadSettings])
 
   // Dismiss chart tooltips on ESC, outside click, scroll, or view/filter change
   useEffect(() => {
@@ -2854,12 +3018,13 @@ function AgentMonitorPage({ ctx }) {
       await loadFacets()
       await loadHud()
       if (view === 'cost') await loadCost()
+      if (view === 'settings') await loadSettings()
       setTimeout(() => setSyncText(''), 2500)
     } catch {
       setSyncText(tr('syncFailed', lang))
       setTimeout(() => setSyncText(''), 2500)
     }
-  }, [ctx, lang, loadFacets, loadHud, loadCost, view])
+  }, [ctx, lang, loadFacets, loadHud, loadCost, loadSettings, view])
 
   const openSessionModal = useCallback(async (sessionId, agentOrProfile) => {
     if (!sessionId) return
@@ -2886,6 +3051,8 @@ function AgentMonitorPage({ ctx }) {
             Object.entries(pricingCfg.models || {}).map(([k, m]) => [
               k,
               {
+                provider: m.provider || 'Custom',
+                note: m.note || '',
                 input: Number(m.input),
                 output: Number(m.output),
                 cacheRead: Number(m.cacheRead),
@@ -2899,10 +3066,10 @@ function AgentMonitorPage({ ctx }) {
       if (out?.ok) {
         dirtyModelsRef.current.clear()
         setFx(out.config.usdToCny)
-        setPricingSaveMsg(`✓ ${out.recalc?.updated || 0} rows`)
+        setPricingSaveMsg(tr('savedOk', lang))
         await loadFacets()
         await loadHud()
-        await loadCost()
+        if (view === 'cost') await loadCost()
         setTimeout(() => setPricingSaveMsg(''), 2600)
       } else {
         setPricingSaveMsg(out?.error ? `${tr('saveFailed', lang)}: ${out.error}` : tr('saveFailed', lang))
@@ -2912,7 +3079,84 @@ function AgentMonitorPage({ ctx }) {
       setPricingSaveMsg(tr('saveFailed', lang))
       setTimeout(() => setPricingSaveMsg(''), 3000)
     }
-  }, [ctx, lang, pricingCfg, loadFacets, loadHud, loadCost])
+  }, [ctx, lang, pricingCfg, loadFacets, loadHud, loadCost, view])
+
+  const handleAddCustomModel = useCallback(() => {
+    const mk = String(newModelDraft.key || '').trim().toLowerCase()
+    if (!mk || !pricingCfg) return
+    dirtyModelsRef.current.add(mk)
+    setPricingCfg(prev => ({
+      ...prev,
+      models: {
+        ...(prev?.models || {}),
+        [mk]: {
+          provider: String(newModelDraft.provider || 'Custom').trim() || 'Custom',
+          input: Number(newModelDraft.input) || 0,
+          output: Number(newModelDraft.output) || 0,
+          cacheRead: Number(newModelDraft.cacheRead) || 0,
+          cacheWrite: Number(newModelDraft.cacheWrite) || 0,
+          note: String(newModelDraft.note || 'Custom model').trim(),
+        },
+      },
+    }))
+    setNewModelDraft({ key: '', provider: '', input: '0.5', output: '2.0', cacheRead: '0.05', cacheWrite: '0.5', note: '' })
+  }, [newModelDraft, pricingCfg])
+
+  const handleSaveSettings = useCallback(async () => {
+    if (!settingsDraft) return
+    setSettingsErr('')
+    setSettingsSaveMsg(tr('saving', lang))
+    try {
+      const aliases = {}
+      for (const line of String(settingsDraft.aliasesText || '').split('\n')) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        const eq = trimmed.indexOf('=')
+        if (eq > 0) {
+          const k = trimmed.slice(0, eq).trim()
+          const v = trimmed.slice(eq + 1).trim()
+          if (k && v) aliases[k] = v
+        }
+      }
+      const ignored = String(settingsDraft.ignoredText || '')
+        .split(/[\n,;]+/)
+        .map(s => s.trim())
+        .filter(Boolean)
+      const patterns = String(settingsDraft.patternsText || '')
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean)
+
+      const out = await ctx.rest('/settings', {
+        method: 'PUT',
+        body: {
+          approval_mode: settingsDraft.approval_mode,
+          approval_timeout_ms: Number(settingsDraft.approval_timeout_ms) || 25000,
+          on_timeout: settingsDraft.on_timeout,
+          retention_days: Number(settingsDraft.retention_days ?? 90),
+          high_risk_patterns: patterns,
+          show_statusbar_chip: Boolean(settingsDraft.show_statusbar_chip),
+          show_kanban_badges: Boolean(settingsDraft.show_kanban_badges),
+          show_session_badges: Boolean(settingsDraft.show_session_badges),
+          project_aliases: aliases,
+          ignored_workspaces: ignored,
+        },
+      })
+      if (out?.ok) {
+        setSettingsSaveMsg(tr('savedOk', lang))
+        await loadSettings()
+        await loadFacets()
+        await loadHud()
+        setTimeout(() => setSettingsSaveMsg(''), 2400)
+      } else {
+        setSettingsErr(out?.error || tr('saveFailed', lang))
+        setSettingsSaveMsg('')
+      }
+    } catch (err) {
+      setSettingsErr(String(err?.message || err || tr('saveFailed', lang)))
+      setSettingsSaveMsg('')
+    }
+  }, [ctx, lang, settingsDraft, loadSettings, loadFacets, loadHud])
 
   const toggleCurrency = () => {
     toggleSharedCurrency()
@@ -2976,7 +3220,7 @@ function AgentMonitorPage({ ctx }) {
                     children: [
                       jsx('span', { className: 'am-dot am-dot-o' }),
                       tr('subtitle', lang),
-                      jsx('span', { className: 'am-chip', children: 'SQLITE WAL' })
+                      jsx('span', { className: 'am-chip', children: 'RAW DB · LIVE' })
                     ]
                   }),
                   jsxs('div', {
@@ -2998,7 +3242,8 @@ function AgentMonitorPage({ ctx }) {
                 className: 'am-vsw',
                 children: [
                   jsx('button', { className: view === 'hud' ? 'active' : '', onClick: () => setView('hud'), children: tr('viewHud', lang) }),
-                  jsx('button', { className: view === 'cost' ? 'active' : '', onClick: () => setView('cost'), children: tr('viewCost', lang) })
+                  jsx('button', { className: view === 'cost' ? 'active' : '', onClick: () => setView('cost'), children: tr('viewCost', lang) }),
+                  jsx('button', { className: view === 'settings' ? 'active' : '', onClick: () => setView('settings'), children: tr('viewSettings', lang) })
                 ]
               }),
               jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: 'CALLS' }), jsx('div', { className: 'am-kpi-v', children: fmtNum(k.totalTasks) })] }),
@@ -3040,8 +3285,8 @@ function AgentMonitorPage({ ctx }) {
         ]
       }),
 
-      // FILTER CONTROL BAR
-      jsxs('div', {
+      // FILTER CONTROL BAR (hidden on global Settings page)
+      view !== 'settings' ? jsxs('div', {
         className: 'am-filters',
         children: [
           jsx('div', {
@@ -3074,11 +3319,9 @@ function AgentMonitorPage({ ctx }) {
                 onChange: e => setFilters(prev => ({ ...prev, provider: e.target.value })),
                 children: [
                   jsx('option', { value: '', children: tr('providerAll', lang) }),
-                  jsx('option', { value: 'CLAUDE', children: 'CLAUDE' }),
-                  jsx('option', { value: 'GPT', children: 'GPT' }),
-                  jsx('option', { value: 'GEMINI', children: 'GEMINI' }),
-                  jsx('option', { value: 'OTHER', children: 'OTHER' }),
-                  jsx('option', { value: 'LOCAL', children: 'LOCAL' })
+                  ...(facets?.providers || []).map(p =>
+                    jsx('option', { value: p.value, children: `${p.value} (${fmtMoney(p.costUsd || 0, currency, fx)})` }, p.value)
+                  )
                 ]
               }),
               jsxs('select', {
@@ -3127,7 +3370,7 @@ function AgentMonitorPage({ ctx }) {
             ]
           })
         ]
-      }),
+      }) : null,
 
       // OFFLINE / ROUTE-UNMOUNTED NOTICE
       offlineMsg ? jsxs('div', {
@@ -3235,7 +3478,7 @@ function AgentMonitorPage({ ctx }) {
                     children: [
                       jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: 'AUTO / ASK' }), jsx('div', { className: 'am-orange', style: { fontSize: 13, fontWeight: 700 }, children: k.autoRate.toFixed(1) + '%' })] }),
                       jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: 'CALLS / MIN' }), jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: String(k.recentTasksPerMin) })] }),
-                      jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: 'AVG LAT' }), jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: (k.avgLatencyMs / 1000).toFixed(1) + 's' })] })
+                      jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: 'AVG LAT' }), jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: k.avgLatencyMs != null && k.avgLatencyMs > 0 ? (k.avgLatencyMs / 1000).toFixed(1) + 's' : '—' })] })
                     ]
                   })
                 ]
@@ -3300,46 +3543,53 @@ function AgentMonitorPage({ ctx }) {
                     className: 'am-phead',
                     children: [
                       jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('liveTasksTitle', lang)] }),
-                      jsx('span', { className: 'am-mono am-red', children: 'ASK BEFORE RISKY' })
+                      (() => {
+                        const mode = String(snap?.approvalMode || 'observe').toLowerCase()
+                        const cls = mode === 'block' ? 'am-mono am-red' : mode === 'gate' ? 'am-mono am-amber' : 'am-mono am-green'
+                        const lbl = mode === 'block' ? tr('guardBadgeBlock', lang) : mode === 'gate' ? tr('guardBadgeGate', lang) : tr('guardBadgeObserve', lang)
+                        return jsx('span', { className: cls, style: { cursor: 'pointer' }, onClick: () => { setView('settings'); setSettingsTab('guard') }, title: tr('settingsTabGuard', lang), children: lbl })
+                      })()
                     ]
                   }),
                   jsx('div', {
                     className: 'am-scroll',
-                    children: (snap?.tasks || []).slice(0, 14).map(t =>
-                      jsxs('div', {
-                        className: `am-task ${t.status}`,
-                        children: [
+                    children: (snap?.tasks || []).length > 0
+                      ? (snap?.tasks || []).slice(0, 14).map(t =>
                           jsxs('div', {
-                            style: { display: 'flex', justifyContent: 'space-between', gap: 6, fontFamily: 'var(--mono)', fontSize: 10 },
+                            className: `am-task ${t.status}`,
                             children: [
                               jsxs('div', {
-                                style: { display: 'flex', gap: 5, alignItems: 'center', minWidth: 0 },
+                                style: { display: 'flex', justifyContent: 'space-between', gap: 6, fontFamily: 'var(--mono)', fontSize: 10 },
                                 children: [
-                                  jsx('span', { className: 'am-chip', children: t.workspace }),
-                                  jsx('span', { className: 'am-mono', children: `${t.agent} · ${fmtTime(t.ts, isHistory)}` })
+                                  jsxs('div', {
+                                    style: { display: 'flex', gap: 5, alignItems: 'center', minWidth: 0 },
+                                    children: [
+                                      jsx('span', { className: 'am-chip', children: t.workspace }),
+                                      jsx('span', { className: 'am-mono', children: `${t.agent} · ${fmtTime(t.ts, isHistory)}` })
+                                    ]
+                                  }),
+                                  jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [jsx('strong', { className: 'am-orange', children: fmtMoney(t.costUsd, currency, fx) }), ` · ${fmtNum(t.tokens)}`] }) })
                                 ]
                               }),
-                              jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [jsx('strong', { className: 'am-orange', children: fmtMoney(t.costUsd, currency, fx) }), ` · ${fmtNum(t.tokens)}`] }) })
-                            ]
-                          }),
-                          jsxs('div', {
-                            style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 3 },
-                            children: [
-                              jsx('div', { style: { fontSize: 11, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: t.title, children: t.title }),
                               jsxs('div', {
-                                style: { display: 'flex', gap: 4, flexShrink: 0 },
+                                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 3 },
                                 children: [
-                                  t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-ok', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'approve'), children: decidingTaskId === t.id ? '...' : tr('approvePass', lang) }) : null,
-                                  t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-no', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'deny'), children: decidingTaskId === t.id ? '...' : tr('denyBlock', lang) }) : null,
-                                  t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openNativeSession(t.sessionId, t.agent), title: tr('openInHermes', lang), children: tr('openChat', lang) }) : null,
-                                  t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openSessionModal(t.sessionId, t.agent), children: tr('detailBtn', lang) }) : null
+                                  jsx('div', { style: { fontSize: 11, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: t.title, children: t.title }),
+                                  jsxs('div', {
+                                    style: { display: 'flex', gap: 4, flexShrink: 0 },
+                                    children: [
+                                      t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-ok', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'approve'), children: decidingTaskId === t.id ? '...' : tr('approvePass', lang) }) : null,
+                                      t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-no', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'deny'), children: decidingTaskId === t.id ? '...' : tr('denyBlock', lang) }) : null,
+                                      t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openNativeSession(t.sessionId, t.agent), title: tr('openInHermes', lang), children: tr('openChat', lang) }) : null,
+                                      t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openSessionModal(t.sessionId, t.agent), children: tr('detailBtn', lang) }) : null
+                                    ]
+                                  })
                                 ]
                               })
                             ]
-                          })
-                        ]
-                      }, t.id)
-                    )
+                          }, t.id)
+                        )
+                      : jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '18px 8px' }, children: tr('noTasksData', lang) })
                   })
                 ]
               }),
@@ -3356,21 +3606,27 @@ function AgentMonitorPage({ ctx }) {
                     ]
                   }),
                   jsx('div', {
-                    style: { display: 'flex', flexDirection: 'column', gap: 7, flex: 1, justifyContent: 'center', fontFamily: 'var(--mono)', fontSize: 10 },
-                    children: (snap?.providerMix || []).map(p =>
-                      jsxs('div', {
-                        style: { display: 'grid', gridTemplateColumns: '52px 1fr 34px 66px', alignItems: 'center', gap: 7 },
-                        children: [
-                          jsx('span', { children: p.name }),
-                          jsx('div', {
-                            className: 'am-bar-track',
-                            children: jsx('div', { style: { height: '100%', borderRadius: 3, width: `${Math.max(p.pct, p.tokens > 0 ? 4 : 0)}%`, background: providerColors[p.name] || 'var(--am-accent)' } })
-                          }),
-                          jsx('span', { className: 'am-num', children: `${p.pct}%` }),
-                          jsx('span', { className: 'am-num am-orange', children: fmtMoney(p.costUsd || 0, currency, fx) })
-                        ]
-                      }, p.name)
-                    )
+                    className: 'am-scroll',
+                    style: { display: 'flex', flexDirection: 'column', gap: 5, flex: 1, justifyContent: (snap?.providerMix?.length || 0) <= 5 ? 'center' : 'flex-start', fontFamily: 'var(--mono)', fontSize: 10 },
+                    children: (snap?.providerMix || []).length > 0
+                      ? (snap?.providerMix || []).map(p => {
+                          const isActive = filters.provider === p.name
+                          return jsxs('div', {
+                            className: `am-prov-row ${isActive ? 'active' : ''}`,
+                            onClick: () => setFilters(prev => ({ ...prev, provider: prev.provider === p.name ? '' : p.name })),
+                            title: `${p.name} · ${fmtNum(p.tokens)} tok (${p.pct}%) · ${fmtMoney(p.costUsd || 0, currency, fx)} (${p.costPct != null ? p.costPct + '%' : ''})`,
+                            children: [
+                              jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isActive ? 700 : 500 }, children: p.name }),
+                              jsx('div', {
+                                className: 'am-bar-track',
+                                children: jsx('div', { style: { height: '100%', borderRadius: 3, width: `${Math.max(p.pct, p.tokens > 0 ? 4 : 0)}%`, background: getProviderColor(p.name, themeMode) } })
+                              }),
+                              jsx('span', { className: 'am-num', children: `${p.pct}%` }),
+                              jsx('span', { className: 'am-num am-orange', children: fmtMoney(p.costUsd || 0, currency, fx) })
+                            ]
+                          }, p.name)
+                        })
+                      : jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '12px 0' }, children: tr('noProviderData', lang) })
                   })
                 ]
               })
@@ -3385,22 +3641,24 @@ function AgentMonitorPage({ ctx }) {
                 className: 'am-phead',
                 children: [
                   jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), 'DECISION TRACE 决策日志'] }),
-                  jsx('span', { className: 'am-mono am-green', children: 'LIVE' })
+                  jsx('span', { className: 'am-mono am-green', children: isHistory ? filters.range.toUpperCase() : '● LIVE' })
                 ]
               }),
               jsx('div', {
                 className: 'am-scroll',
                 style: { fontFamily: 'var(--mono)', fontSize: 10 },
-                children: (snap?.traces || []).slice(0, 16).map(tr =>
-                  jsxs('div', {
-                    style: { display: 'grid', gridTemplateColumns: '68px 42px 1fr', gap: 6 },
-                    children: [
-                      jsx('span', { className: 'am-mono', children: fmtTime(tr.ts, isHistory) }),
-                      jsx('span', { className: tr.action === 'lock' || tr.action === 'ask' ? 'am-red' : 'am-orange', style: { fontWeight: 700 }, children: tr.action }),
-                      jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--sand)' }, title: tr.message, children: tr.message })
-                    ]
-                  }, tr.id)
-                )
+                children: (snap?.traces || []).length > 0
+                  ? (snap?.traces || []).slice(0, 16).map(trItem =>
+                      jsxs('div', {
+                        style: { display: 'grid', gridTemplateColumns: '68px 42px 1fr', gap: 6 },
+                        children: [
+                          jsx('span', { className: 'am-mono', children: fmtTime(trItem.ts, isHistory) }),
+                          jsx('span', { className: trItem.action === 'lock' || trItem.action === 'ask' ? 'am-red' : 'am-orange', style: { fontWeight: 700 }, children: trItem.action }),
+                          jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--sand)' }, title: trItem.message, children: trItem.message })
+                        ]
+                      }, trItem.id)
+                    )
+                  : jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '16px 8px' }, children: tr('noTracesData', lang) })
               })
             ]
           }),
@@ -3428,7 +3686,7 @@ function AgentMonitorPage({ ctx }) {
                 style: { display: 'flex', justifyContent: 'space-between', marginTop: 6, paddingTop: 5, borderTop: '1px solid var(--border)' },
                 children: [
                   jsx('span', { children: `calls/m: ${k.connCallsPerMin}` }),
-                  jsx('span', { children: `avg lat: ${k.connAvgLatencyMs}ms` })
+                  jsx('span', { children: `avg lat: ${k.connAvgLatencyMs != null && k.connAvgLatencyMs > 0 ? `${k.connAvgLatencyMs}ms` : '—'}` })
                 ]
               })
             ]
@@ -3448,15 +3706,17 @@ function AgentMonitorPage({ ctx }) {
               jsx('div', {
                 className: 'am-scroll',
                 style: { fontFamily: 'var(--mono)', fontSize: 10 },
-                children: (snap?.sandboxLogs || []).slice(0, 12).map(sb =>
-                  jsxs('div', {
-                    style: { display: 'flex', justifyContent: 'space-between', gap: 8 },
-                    children: [
-                      jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--sand)' }, title: sb.command, children: '$ ' + sb.command }),
-                      jsx('span', { className: sb.verdict === 'BLOCKED' ? 'am-red' : sb.verdict === 'SBOX' ? 'am-amber' : 'am-green', style: { fontWeight: 700, flexShrink: 0 }, children: sb.verdict })
-                    ]
-                  }, sb.id)
-                )
+                children: (snap?.sandboxLogs || []).length > 0
+                  ? (snap?.sandboxLogs || []).slice(0, 12).map(sb =>
+                      jsxs('div', {
+                        style: { display: 'flex', justifyContent: 'space-between', gap: 8 },
+                        children: [
+                          jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--sand)' }, title: sb.command, children: '$ ' + sb.command }),
+                          jsx('span', { className: sb.verdict === 'BLOCKED' ? 'am-red' : sb.verdict === 'SBOX' ? 'am-amber' : 'am-green', style: { fontWeight: 700, flexShrink: 0 }, children: sb.verdict })
+                        ]
+                      }, sb.id)
+                    )
+                  : jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '16px 8px' }, children: tr('noSandboxData', lang) })
               })
             ]
           })
@@ -3540,9 +3800,10 @@ function AgentMonitorPage({ ctx }) {
                       return models.slice(0, 12).map(m =>
                         jsxs('div', {
                           style: { display: 'grid', gridTemplateColumns: '136px 1fr 72px 48px', alignItems: 'center', gap: 7 },
+                          title: `${m.model} (${m.provider}) · ${fmtNum(m.apiCalls)} calls · ${fmtNum(m.tokens)} tok · ${fmtMoney(m.costUsd, currency, fx)}`,
                           children: [
                             jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: m.model }),
-                            jsx('div', { className: 'am-bar-track', children: jsx('div', { className: 'am-bar-fill', style: { width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%` } }) }),
+                            jsx('div', { className: 'am-bar-track', children: jsx('div', { className: 'am-bar-fill', style: { width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%`, background: getProviderColor(m.provider, themeMode) } }) }),
                             jsx('span', { className: 'am-num am-orange', children: fmtMoney(m.costUsd, currency, fx) }),
                             jsx('span', { className: 'am-num am-mono', children: totC > 0 ? ((m.costUsd / totC) * 100).toFixed(1) + '%' : '0%' })
                           ]
@@ -3570,7 +3831,6 @@ function AgentMonitorPage({ ctx }) {
                       ['profiles', tr('tabProfiles', lang)],
                       ['kanban', tr('tabKanban', lang)],
                       ['sessions', tr('tabSessions', lang)],
-                      ['pricing', tr('tabPricing', lang)],
                     ].map(([id, label]) =>
                       jsx('button', {
                         className: `am-btn ${costTab === id ? 'active' : ''}`,
@@ -3845,15 +4105,179 @@ function AgentMonitorPage({ ctx }) {
                     })
                   ]
                 })
+              }) : null
+            ]
+          })
+        ]
+      }) : null,
+
+      // VIEW 3: STANDALONE PLUGIN SETTINGS (Guard & Approvals + Model Pricing + Surfaces & Data Sources)
+      view === 'settings' ? jsxs('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 },
+        children: [
+          jsxs('div', {
+            className: 'am-panel',
+            style: { flex: 1, minHeight: 420 },
+            children: [
+              jsxs('div', {
+                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 8, marginBottom: 10, borderBottom: '1px solid var(--border)', flexWrap: 'wrap' },
+                children: [
+                  jsx('div', {
+                    style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
+                    children: [
+                      ['guard', tr('settingsTabGuard', lang)],
+                      ['pricing', tr('settingsTabPricing', lang)],
+                      ['surfaces', tr('settingsTabSurfaces', lang)],
+                    ].map(([id, label]) =>
+                      jsx('button', {
+                        className: `am-btn ${settingsTab === id ? 'active' : ''}`,
+                        style: { padding: '5px 11px', fontSize: 11 },
+                        onClick: () => setSettingsTab(id),
+                        children: label
+                      }, id)
+                    )
+                  }),
+                  settingsTab !== 'pricing'
+                    ? jsx('button', { className: 'am-btn active', onClick: handleSaveSettings, children: settingsSaveMsg || tr('saveSettingsBtn', lang) })
+                    : jsx('button', { className: 'am-btn active', onClick: handleSavePricing, children: pricingSaveMsg || tr('savePricingBtn', lang) })
+                ]
+              }),
+
+              settingsErr ? jsx('div', {
+                className: 'am-bar am-offline',
+                style: { marginBottom: 8 },
+                children: jsx('span', { className: 'am-mono am-red', children: settingsErr })
               }) : null,
 
-              // TAB: PRICING
-              costTab === 'pricing' && pricingCfg ? jsxs('div', {
-                style: { overflow: 'auto', flex: 1 },
+              // SETTINGS TAB 1: GUARD & APPROVALS
+              settingsTab === 'guard' && settingsDraft ? jsxs('div', {
+                style: { display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto', flex: 1 },
+                children: [
+                  jsxs('div', {
+                    className: 'am-set-card',
+                    children: [
+                      jsxs('div', {
+                        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+                        children: [
+                          jsx('div', { className: 'am-ptitle', children: lang === 'zh' ? '高危命令守护模式（APPROVAL MODE）' : 'HIGH-RISK COMMAND GUARD POLICY' }),
+                          settingsMeta?.envOverrides?.approval_mode
+                            ? jsx('span', { className: 'am-chip am-amber', children: `${tr('envLockedHint', lang)}: ${settingsMeta.envOverrides.approval_mode}` })
+                            : jsx('span', { className: 'am-mono', children: settingsMeta?.settingsPath || '' })
+                        ]
+                      }),
+                      jsx('div', {
+                        className: 'am-radio-group',
+                        children: [
+                          ['observe', tr('modeObserveTitle', lang), tr('modeObserveDesc', lang)],
+                          ['gate', tr('modeGateTitle', lang), tr('modeGateDesc', lang)],
+                          ['block', tr('modeBlockTitle', lang), tr('modeBlockDesc', lang)],
+                        ].map(([val, title, desc]) =>
+                          jsxs('button', {
+                            type: 'button',
+                            className: `am-radio-card ${settingsDraft.approval_mode === val ? 'active' : ''}`,
+                            onClick: () => setSettingsDraft(prev => ({ ...prev, approval_mode: val })),
+                            children: [
+                              jsx('strong', { children: title }),
+                              jsx('span', { children: desc })
+                            ]
+                          }, val)
+                        )
+                      })
+                    ]
+                  }),
+
+                  jsxs('div', {
+                    className: 'am-set-grid',
+                    children: [
+                      jsxs('div', {
+                        className: 'am-set-card',
+                        children: [
+                          jsx('div', { className: 'am-ptitle', children: lang === 'zh' ? '审批超时与日志留存' : 'TIMEOUT & LOG RETENTION' }),
+                          jsxs('div', {
+                            className: 'am-field',
+                            children: [
+                              jsx('label', { className: 'am-field-label', children: lang === 'zh' ? 'Gate 等待超时 (ms, 2000–26000)' : 'Gate Approval Timeout (ms, 2000–26000)' }),
+                              jsx('input', {
+                                className: 'am-input',
+                                type: 'number',
+                                min: 2000,
+                                max: 26000,
+                                step: 1000,
+                                value: settingsDraft.approval_timeout_ms,
+                                onChange: e => setSettingsDraft(prev => ({ ...prev, approval_timeout_ms: e.target.value }))
+                              })
+                            ]
+                          }),
+                          jsxs('div', {
+                            className: 'am-field',
+                            children: [
+                              jsx('label', { className: 'am-field-label', children: lang === 'zh' ? '超时后回退动作 (on_timeout)' : 'Fallback on Timeout (on_timeout)' }),
+                              jsxs('select', {
+                                className: 'am-select',
+                                value: settingsDraft.on_timeout,
+                                onChange: e => setSettingsDraft(prev => ({ ...prev, on_timeout: e.target.value })),
+                                children: [
+                                  jsx('option', { value: 'escalate', children: lang === 'zh' ? 'escalate — 交回 Hermes 原生确认' : 'escalate — Hand back to Hermes native prompt' }),
+                                  jsx('option', { value: 'allow', children: lang === 'zh' ? 'allow — 超时默认放行' : 'allow — Allow command on timeout' }),
+                                  jsx('option', { value: 'block', children: lang === 'zh' ? 'block — 超时默认拒绝' : 'block — Block command on timeout' })
+                                ]
+                              })
+                            ]
+                          }),
+                          jsxs('div', {
+                            className: 'am-field',
+                            children: [
+                              jsx('label', { className: 'am-field-label', children: lang === 'zh' ? '实时日志留存天数（Trace / Sandbox，不影响原始账本）' : 'Live Trace & Sandbox Retention (days, raw ledger unaffected)' }),
+                              jsx('input', {
+                                className: 'am-input',
+                                type: 'number',
+                                min: 0,
+                                max: 3650,
+                                value: settingsDraft.retention_days,
+                                onChange: e => setSettingsDraft(prev => ({ ...prev, retention_days: e.target.value }))
+                              })
+                            ]
+                          })
+                        ]
+                      }),
+
+                      jsxs('div', {
+                        className: 'am-set-card',
+                        children: [
+                          jsxs('div', {
+                            style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+                            children: [
+                              jsx('div', { className: 'am-ptitle', children: lang === 'zh' ? '高危命令正则规则（每行一条）' : 'HIGH-RISK REGEX PATTERNS (ONE PER LINE)' }),
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: () => setSettingsDraft(prev => ({
+                                  ...prev,
+                                  patternsText: (settingsMeta?.defaults?.high_risk_patterns || []).join('\n')
+                                })),
+                                children: tr('resetPatternsBtn', lang)
+                              })
+                            ]
+                          }),
+                          jsx('textarea', {
+                            className: 'am-textarea',
+                            spellCheck: false,
+                            value: settingsDraft.patternsText,
+                            onChange: e => setSettingsDraft(prev => ({ ...prev, patternsText: e.target.value }))
+                          })
+                        ]
+                      })
+                    ]
+                  })
+                ]
+              }) : null,
+
+              // SETTINGS TAB 2: MODEL PRICING & FX
+              settingsTab === 'pricing' && pricingCfg ? jsxs('div', {
+                style: { overflow: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 8 },
                 children: [
                   jsxs('div', {
                     className: 'am-bar',
-                    style: { marginBottom: 8 },
                     children: [
                       jsxs('div', {
                         style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontFamily: 'var(--mono)', fontSize: 10 },
@@ -3883,10 +4307,25 @@ function AgentMonitorPage({ ctx }) {
                             }, ch)
                           )
                         ]
-                      }),
-                      jsx('button', { className: 'am-btn active', onClick: handleSavePricing, children: pricingSaveMsg || tr('savePricingBtn', lang) })
+                      })
                     ]
                   }),
+
+                  // Add custom model row
+                  jsxs('div', {
+                    className: 'am-bar',
+                    style: { gap: 6, flexWrap: 'wrap' },
+                    children: [
+                      jsx('input', { className: 'am-input', style: { width: 150 }, placeholder: 'model-key (e.g. qwen3-max)', value: newModelDraft.key, onChange: e => setNewModelDraft(prev => ({ ...prev, key: e.target.value })) }),
+                      jsx('input', { className: 'am-input', style: { width: 96 }, placeholder: 'Vendor (e.g. Qwen)', value: newModelDraft.provider, onChange: e => setNewModelDraft(prev => ({ ...prev, provider: e.target.value })) }),
+                      jsx('input', { className: 'am-rinput', type: 'number', step: '0.01', title: 'Input $/1M', value: newModelDraft.input, onChange: e => setNewModelDraft(prev => ({ ...prev, input: e.target.value })) }),
+                      jsx('input', { className: 'am-rinput', type: 'number', step: '0.01', title: 'Output $/1M', value: newModelDraft.output, onChange: e => setNewModelDraft(prev => ({ ...prev, output: e.target.value })) }),
+                      jsx('input', { className: 'am-rinput', type: 'number', step: '0.001', title: 'Cache Read $/1M', value: newModelDraft.cacheRead, onChange: e => setNewModelDraft(prev => ({ ...prev, cacheRead: e.target.value })) }),
+                      jsx('input', { className: 'am-rinput', type: 'number', step: '0.01', title: 'Cache Write $/1M', value: newModelDraft.cacheWrite, onChange: e => setNewModelDraft(prev => ({ ...prev, cacheWrite: e.target.value })) }),
+                      jsx('button', { type: 'button', className: 'am-btn', onClick: handleAddCustomModel, children: tr('addModelBtn', lang) })
+                    ]
+                  }),
+
                   jsxs('table', {
                     className: 'am-table',
                     children: [
@@ -3934,6 +4373,124 @@ function AgentMonitorPage({ ctx }) {
                       })
                     ]
                   })
+                ]
+              }) : null,
+
+              // SETTINGS TAB 3: SURFACES & RAW DATA SOURCES
+              settingsTab === 'surfaces' && settingsDraft ? jsxs('div', {
+                style: { display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto', flex: 1 },
+                children: [
+                  jsxs('div', {
+                    className: 'am-set-grid',
+                    children: [
+                      jsxs('div', {
+                        className: 'am-set-card',
+                        children: [
+                          jsx('div', { className: 'am-ptitle', children: lang === 'zh' ? 'HERMES 桌面原生表面开关' : 'HERMES DESKTOP NATIVE SURFACES' }),
+                          ...[
+                            ['show_statusbar_chip', lang === 'zh' ? '底部状态栏实时花费胶囊' : 'Statusbar live cost & approval chip'],
+                            ['show_kanban_badges', lang === 'zh' ? 'Kanban 卡片成本与任务链徽章' : 'Kanban card & chain cost badges'],
+                            ['show_session_badges', lang === 'zh' ? '侧边栏会话列表花费标签' : 'Sidebar session row cost tags'],
+                          ].map(([key, label]) =>
+                            jsxs('label', {
+                              className: 'am-toggle-row',
+                              children: [
+                                jsx('span', { style: { fontSize: 11 }, children: label }),
+                                jsx('input', {
+                                  type: 'checkbox',
+                                  checked: Boolean(settingsDraft[key]),
+                                  onChange: e => setSettingsDraft(prev => ({ ...prev, [key]: e.target.checked }))
+                                })
+                              ]
+                            }, key)
+                          )
+                        ]
+                      }),
+
+                      jsxs('div', {
+                        className: 'am-set-card',
+                        children: [
+                          jsx('div', { className: 'am-ptitle', children: lang === 'zh' ? '项目归属别名与忽略列表' : 'PROJECT ALIASES & IGNORED WORKSPACES' }),
+                          jsxs('div', {
+                            className: 'am-field',
+                            children: [
+                              jsx('label', { className: 'am-field-label', children: lang === 'zh' ? '项目别名（每行 alias=project-key）' : 'Project Aliases (alias=project-key per line)' }),
+                              jsx('textarea', {
+                                className: 'am-textarea',
+                                style: { minHeight: 72 },
+                                spellCheck: false,
+                                placeholder: 'myrepo=my-project',
+                                value: settingsDraft.aliasesText,
+                                onChange: e => setSettingsDraft(prev => ({ ...prev, aliasesText: e.target.value }))
+                              })
+                            ]
+                          }),
+                          jsxs('div', {
+                            className: 'am-field',
+                            children: [
+                              jsx('label', { className: 'am-field-label', children: lang === 'zh' ? '忽略的工作区名（逗号分隔）' : 'Ignored Workspaces (comma-separated)' }),
+                              jsx('input', {
+                                className: 'am-input',
+                                placeholder: 'scratch, playground',
+                                value: settingsDraft.ignoredText,
+                                onChange: e => setSettingsDraft(prev => ({ ...prev, ignoredText: e.target.value }))
+                              })
+                            ]
+                          })
+                        ]
+                      })
+                    ]
+                  }),
+
+                  settingsMeta?.diagnostics ? jsxs('div', {
+                    className: 'am-set-card',
+                    children: [
+                      jsxs('div', {
+                        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+                        children: [
+                          jsx('div', { className: 'am-ptitle', children: lang === 'zh' ? '原始数据源直读状态（零重复存储）' : 'DIRECT READ-ONLY SOURCE DIAGNOSTICS' }),
+                          jsx('span', { className: 'am-chip am-green', children: 'SOURCE OF TRUTH · ZERO TELEMETRY.DB' })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-diag-grid',
+                        children: [
+                          jsxs('div', {
+                            className: 'am-diag-box',
+                            children: [
+                              jsx('div', { className: 'am-kpi-l', children: 'PROFILES (state.db)' }),
+                              jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: String(settingsMeta.diagnostics.rawSources?.profileCount ?? 0) }),
+                              jsx('div', { className: 'am-mono', children: (settingsMeta.diagnostics.rawSources?.profiles || []).join(', ') || '-' })
+                            ]
+                          }),
+                          jsxs('div', {
+                            className: 'am-diag-box',
+                            children: [
+                              jsx('div', { className: 'am-kpi-l', children: 'KANBAN BOARDS' }),
+                              jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: String(settingsMeta.diagnostics.rawSources?.kanbanBoardCount ?? 0) }),
+                              jsx('div', { className: 'am-mono', children: `${fmtNum(settingsMeta.diagnostics.rawSources?.usageRecordCount || 0)} usage rows` })
+                            ]
+                          }),
+                          jsxs('div', {
+                            className: 'am-diag-box',
+                            children: [
+                              jsx('div', { className: 'am-kpi-l', children: 'RAW HERMES DB SIZE' }),
+                              jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: `${((settingsMeta.diagnostics.rawSources?.rawDbSizeBytes || 0) / (1024 * 1024)).toFixed(1)} MB` }),
+                              jsx('div', { className: 'am-mono', children: `build ${settingsMeta.diagnostics.rawSources?.lastBuildMs ?? 0} ms` })
+                            ]
+                          }),
+                          jsxs('div', {
+                            className: 'am-diag-box',
+                            children: [
+                              jsx('div', { className: 'am-kpi-l', children: 'RUNTIME.DB (CONTROL)' }),
+                              jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: `${((settingsMeta.diagnostics.runtimeStore?.sizeBytes || 0) / 1024).toFixed(1)} KB` }),
+                              jsx('div', { className: 'am-mono', children: `ask:${settingsMeta.diagnostics.runtimeStore?.counts?.approvals || 0} tr:${settingsMeta.diagnostics.runtimeStore?.counts?.traces || 0} sb:${settingsMeta.diagnostics.runtimeStore?.counts?.sandbox_logs || 0}` })
+                            ]
+                          })
+                        ]
+                      })
+                    ]
+                  }) : null
                 ]
               }) : null
             ]
@@ -4227,7 +4784,7 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
         host.notify({
           kind: out?.ok ? 'success' : 'warning',
           title: 'Agent Monitor',
-          message: out?.ok ? `Synced ${fmtNum(out.importedApiCalls || 0)} API calls` : 'Sync completed with no new records',
+          message: out?.ok ? `Refreshed ${fmtNum(out.importedApiCalls || 0)} API calls (${out.durationMs || 0}ms)` : 'Refresh completed',
         })
       }
     } catch (err) {
@@ -4565,6 +5122,21 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
               }),
               jsx('button', {
                 type: 'button',
+                onClick: () => openRoute('settings'),
+                style: {
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '5px 8px',
+                  borderRadius: '5px',
+                  border: '1px solid var(--ui-stroke-tertiary, rgba(128,138,152,0.25))',
+                  background: 'var(--ui-bg-quaternary, transparent)',
+                  color: 'var(--ui-text-secondary, #a8b0bc)',
+                  cursor: 'pointer',
+                },
+                children: tr('openSettingsLink', lang),
+              }),
+              jsx('button', {
+                type: 'button',
                 disabled: syncing,
                 onClick: triggerSync,
                 style: {
@@ -4766,6 +5338,19 @@ export default {
           },
         },
         {
+          id: 'cmd-open-settings',
+          area: PALETTE_AREA,
+          data: {
+            id: 'agent-monitor.open-settings',
+            label: 'Agent Monitor: Open Settings (Guard & Pricing)',
+            keywords: ['agent', 'monitor', 'settings', 'config', 'pricing', 'guard', 'approval'],
+            run: () => {
+              $requestedView.set('settings')
+              host?.navigate?.(ROUTE)
+            },
+          },
+        },
+        {
           id: 'cmd-toggle-currency',
           area: PALETTE_AREA,
           data: {
@@ -4796,8 +5381,8 @@ export default {
           area: PALETTE_AREA,
           data: {
             id: 'agent-monitor.sync-hermes',
-            label: 'Agent Monitor: Sync Hermes History & Kanban',
-            keywords: ['agent', 'monitor', 'sync', 'import', 'kanban'],
+            label: 'Agent Monitor: Refresh Raw Hermes Data',
+            keywords: ['agent', 'monitor', 'refresh', 'sync', 'kanban'],
             run: async () => {
               try {
                 const out = await ctx.rest('/admin/import/hermes', { method: 'POST', body: {} })
@@ -4805,10 +5390,10 @@ export default {
                 host?.notify?.({
                   kind: out?.ok ? 'success' : 'warning',
                   title: 'Agent Monitor',
-                  message: out?.ok ? `Synced ${fmtNum(out.importedApiCalls || 0)} API calls` : 'Sync finished',
+                  message: out?.ok ? `Refreshed ${fmtNum(out.importedApiCalls || 0)} API calls (${out.durationMs || 0}ms)` : 'Refresh finished',
                 })
               } catch (err) {
-                host?.notifyError?.(err, 'Agent Monitor sync failed')
+                host?.notifyError?.(err, 'Agent Monitor refresh failed')
               }
             },
           },

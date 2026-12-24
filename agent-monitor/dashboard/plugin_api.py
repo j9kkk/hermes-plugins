@@ -1,9 +1,13 @@
-"""Hermes Dashboard API for Agent Telemetry Monitor & Cost Ledger.
+"""Hermes Dashboard API for Agent Telemetry Monitor, Cost Ledger & Plugin Settings.
 
-Runs 100% self-contained on the embedded Python stdlib SQLite (WAL) store and
-reads Hermes's own ``state.db``, ``projects.db``, and ``kanban.db`` strictly in
-read-only mode with incremental watermark synchronization. Zero external
-servers, zero third-party network calls.
+Runs 100% self-contained with ZERO duplicate historical telemetry DB:
+  - Reads Hermes's native ``state.db``, ``projects.db``, and ``kanban.db``
+    strictly in read-only mode with per-file stat caching.
+  - Uses a tiny ``runtime.db`` control plane ONLY for cross-process ``gate``
+    approvals, live Decision Traces, Command Guard audit logs, and real
+    observed latencies.
+  - Exposes ``GET/PUT /settings`` and ``GET/PUT /pricing`` for the dedicated
+    Plugin Settings page.
 """
 from __future__ import annotations
 
@@ -26,14 +30,16 @@ if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
 from agent_monitor_core import (  # noqa: E402
+    DEFAULT_HIGH_RISK_PATTERNS,
+    DEFAULT_PLUGIN_CONFIG,
     TelemetryStore,
     emit_plugin_event,
+    get_env_overrides,
     load_effective_config,
     resolve_data_dir,
     resolve_hermes_root,
-    sync_all_hermes_data,
+    save_user_settings,
 )
-from agent_monitor_core.importers import compute_source_fingerprint  # noqa: E402
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -41,15 +47,7 @@ router = APIRouter()
 _store_lock = threading.Lock()
 _store_instance: Optional[TelemetryStore] = None
 _store_data_dir: Optional[Path] = None
-
-_sync_lock = threading.Lock()
-_sync_in_progress = False
-_sync_done_event = threading.Event()
-_sync_done_event.set()
-_last_sync_check = 0.0
-_last_fingerprint = ""
-_initial_sync_done = False
-_SYNC_MIN_INTERVAL_SEC = 15.0
+_store_hermes_root: Optional[Path] = None
 
 _last_prune_at = 0.0
 _PRUNE_INTERVAL_SEC = 6 * 3600.0
@@ -59,20 +57,24 @@ def _load_plugin_config() -> dict[str, Any]:
     return load_effective_config(_PLUGIN_DIR)
 
 
-def _get_store() -> TelemetryStore:
-    global _store_instance, _store_data_dir, _initial_sync_done, _last_fingerprint
+def _get_store() -> tuple[TelemetryStore, dict[str, Any]]:
+    global _store_instance, _store_data_dir, _store_hermes_root
     cfg = _load_plugin_config()
     target_dir = resolve_data_dir(cfg.get("data_dir"))
+    hermes_root = resolve_hermes_root()
     with _store_lock:
-        if _store_instance is not None and _store_data_dir == target_dir:
-            return _store_instance
+        if (
+            _store_instance is not None
+            and _store_data_dir == target_dir
+            and _store_hermes_root == hermes_root
+        ):
+            return _store_instance, cfg
         if _store_instance is not None:
             _store_instance.close()
-        _store_instance = TelemetryStore(target_dir)
+        _store_instance = TelemetryStore(target_dir, hermes_home=hermes_root)
         _store_data_dir = target_dir
-        _initial_sync_done = False
-        _last_fingerprint = ""
-        return _store_instance
+        _store_hermes_root = hermes_root
+        return _store_instance, cfg
 
 
 def _maybe_prune(store: TelemetryStore, cfg: dict[str, Any]) -> None:
@@ -87,99 +89,7 @@ def _maybe_prune(store: TelemetryStore, cfg: dict[str, Any]) -> None:
     try:
         store.prune_old_records(retention_days)
     except Exception as exc:
-        log.debug("Agent Monitor housekeeping skipped: %s", exc)
-
-
-def _run_sync_now(store: TelemetryStore, *, force_full: bool = True) -> dict[str, Any]:
-    global _last_fingerprint, _initial_sync_done, _last_sync_check
-    root = resolve_hermes_root()
-    cfg = _load_plugin_config()
-    fp = compute_source_fingerprint(root)
-    result = sync_all_hermes_data(
-        store,
-        hermes_home=root,
-        project_aliases=cfg.get("project_aliases"),
-        ignored_workspaces=cfg.get("ignored_workspaces"),
-        force_full=force_full,
-    )
-    _maybe_prune(store, cfg)
-    with _sync_lock:
-        _last_fingerprint = fp
-        _initial_sync_done = True
-        _last_sync_check = time.monotonic()
-    return result
-
-
-def _ensure_synced(store: TelemetryStore, *, block_if_empty: bool = True) -> None:
-    """Keep embedded telemetry DB incrementally synchronized with Hermes state.db & Kanban boards."""
-    global _sync_in_progress, _last_sync_check, _initial_sync_done, _last_fingerprint
-    now = time.monotonic()
-    with _sync_lock:
-        if _sync_in_progress:
-            wait_for_initial = block_if_empty and not _initial_sync_done
-        elif _initial_sync_done and (now - _last_sync_check) < _SYNC_MIN_INTERVAL_SEC:
-            return
-        else:
-            wait_for_initial = False
-
-    if wait_for_initial:
-        _sync_done_event.wait(timeout=20.0)
-        return
-
-    root = resolve_hermes_root()
-    fp = compute_source_fingerprint(root)
-    with _sync_lock:
-        _last_sync_check = now
-        if _initial_sync_done and fp == _last_fingerprint:
-            return
-        if _sync_in_progress:
-            wait_again = block_if_empty and not _initial_sync_done
-        else:
-            wait_again = False
-            _sync_in_progress = True
-            _sync_done_event.clear()
-
-    if wait_again:
-        _sync_done_event.wait(timeout=20.0)
-        return
-
-    def _do_sync() -> None:
-        global _sync_in_progress, _last_fingerprint, _initial_sync_done
-        try:
-            cfg = _load_plugin_config()
-            sync_all_hermes_data(
-                store,
-                hermes_home=root,
-                project_aliases=cfg.get("project_aliases"),
-                ignored_workspaces=cfg.get("ignored_workspaces"),
-                force_full=False,
-            )
-            _maybe_prune(store, cfg)
-            with _sync_lock:
-                _last_fingerprint = fp
-                _initial_sync_done = True
-        except Exception as exc:
-            log.warning("Agent Monitor background sync failed: %s", exc)
-        finally:
-            with _sync_lock:
-                _sync_in_progress = False
-                _sync_done_event.set()
-
-    # On very first open with an empty DB, sync synchronously so the user sees data immediately.
-    should_block = False
-    if block_if_empty and not _initial_sync_done:
-        try:
-            with store._lock:
-                row = store.conn.execute("SELECT COUNT(*) AS c FROM tasks").fetchone()
-                should_block = (int(row["c"]) if row else 0) == 0
-        except Exception:
-            should_block = False
-
-    if should_block:
-        _do_sync()
-    else:
-        t = threading.Thread(target=_do_sync, name="agent-monitor-sync", daemon=True)
-        t.start()
+        log.debug("Agent Monitor runtime log pruning skipped: %s", exc)
 
 
 def _extract_filters(request: Request) -> dict[str, Any]:
@@ -219,12 +129,13 @@ async def _read_json_body(request: Request) -> dict[str, Any]:
 @router.get("/health")
 async def get_health() -> JSONResponse:
     def _run() -> tuple[int, Any]:
-        store = _get_store()
+        store, _ = _get_store()
         return 200, {
             "ok": True,
-            "mode": "embedded",
+            "mode": "direct-raw-readonly",
             "uptimeSec": int((time.time() * 1000 - store.started_at) / 1000),
             "dbPath": str(store.db_path),
+            "hermesHome": str(store.hermes_home),
         }
 
     return await _run_embedded("/health", _run)
@@ -235,10 +146,13 @@ async def get_live_pulse(request: Request) -> JSONResponse:
     session_id = request.query_params.get("sessionId") or ""
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        cfg = _load_plugin_config()
-        payload = store.get_live_pulse(session_id=session_id)
+        store, cfg = _get_store()
+        _maybe_prune(store, cfg)
+        payload = store.get_live_pulse(
+            session_id=session_id,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
         payload["uiPrefs"] = {
             "showStatusbarChip": bool(cfg.get("show_statusbar_chip", True)),
             "showKanbanBadges": bool(cfg.get("show_kanban_badges", True)),
@@ -253,9 +167,11 @@ async def get_live_pulse(request: Request) -> JSONResponse:
 @router.get("/badges/kanban")
 async def get_badges_kanban() -> JSONResponse:
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_kanban_card_badges()
+        store, cfg = _get_store()
+        return 200, store.get_kanban_card_badges(
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/badges/kanban", _run)
 
@@ -269,9 +185,12 @@ async def get_badges_sessions(request: Request) -> JSONResponse:
         limit = 200
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_session_row_badges(limit=limit)
+        store, cfg = _get_store()
+        return 200, store.get_session_row_badges(
+            limit=limit,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/badges/sessions", _run)
 
@@ -281,9 +200,15 @@ async def get_query(request: Request) -> JSONResponse:
     filters = _extract_filters(request)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.query(filters)
+        store, cfg = _get_store()
+        _maybe_prune(store, cfg)
+        payload = store.query(
+            filters,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
+        payload["approvalMode"] = str(cfg.get("approval_mode") or "observe")
+        return 200, payload
 
     return await _run_embedded("/query", _run)
 
@@ -298,9 +223,12 @@ async def get_facets(request: Request) -> JSONResponse:
     }
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_facets(params)
+        store, cfg = _get_store()
+        return 200, store.get_facets(
+            params,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/facets", _run)
 
@@ -308,8 +236,12 @@ async def get_facets(request: Request) -> JSONResponse:
 @router.get("/sessions/{session_id:path}")
 async def get_session(session_id: str) -> JSONResponse:
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        detail = store.get_session_detail(session_id)
+        store, cfg = _get_store()
+        detail = store.get_session_detail(
+            session_id,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
         if detail is None:
             return 404, {"ok": False, "error": "Session not found"}
         return 200, detail
@@ -322,9 +254,12 @@ async def get_costs_summary(request: Request) -> JSONResponse:
     filters = _extract_filters(request)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_cost_summary(filters)
+        store, cfg = _get_store()
+        return 200, store.get_cost_summary(
+            filters,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/costs/summary", _run)
 
@@ -334,9 +269,12 @@ async def get_costs_projects(request: Request) -> JSONResponse:
     filters = _extract_filters(request)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_project_costs(filters)
+        store, cfg = _get_store()
+        return 200, store.get_project_costs(
+            filters,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/costs/projects", _run)
 
@@ -346,9 +284,12 @@ async def get_costs_profiles(request: Request) -> JSONResponse:
     filters = _extract_filters(request)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_profile_costs(filters)
+        store, cfg = _get_store()
+        return 200, store.get_profile_costs(
+            filters,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/costs/profiles", _run)
 
@@ -358,9 +299,12 @@ async def get_costs_kanban(request: Request) -> JSONResponse:
     filters = _extract_filters(request)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_kanban_chain_costs(filters)
+        store, cfg = _get_store()
+        return 200, store.get_kanban_chain_costs(
+            filters,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/costs/kanban", _run)
 
@@ -370,17 +314,74 @@ async def get_costs_sessions(request: Request) -> JSONResponse:
     filters = _extract_filters(request)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        _ensure_synced(store, block_if_empty=True)
-        return 200, store.get_session_costs(filters)
+        store, cfg = _get_store()
+        return 200, store.get_session_costs(
+            filters,
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
 
     return await _run_embedded("/costs/sessions", _run)
+
+
+@router.get("/settings")
+async def get_settings() -> JSONResponse:
+    def _run() -> tuple[int, Any]:
+        store, cfg = _get_store()
+        return 200, {
+            "ok": True,
+            "config": cfg,
+            "defaults": {
+                **DEFAULT_PLUGIN_CONFIG,
+                "high_risk_patterns": list(DEFAULT_HIGH_RISK_PATTERNS),
+            },
+            "envOverrides": get_env_overrides(),
+            "settingsPath": str(store.data_dir / "settings.json"),
+            "diagnostics": store.get_diagnostics(
+                project_aliases=cfg.get("project_aliases"),
+                ignored_workspaces=cfg.get("ignored_workspaces"),
+            ),
+        }
+
+    return await _run_embedded("/settings", _run)
+
+
+@router.put("/settings")
+async def put_settings(request: Request) -> JSONResponse:
+    try:
+        patch = await _read_json_body(request)
+    except ValueError as exc:
+        return JSONResponse(content={"ok": False, "error": f"Invalid JSON: {exc}"}, status_code=400)
+
+    def _run() -> tuple[int, Any]:
+        store, _ = _get_store()
+        try:
+            updated = save_user_settings(patch, data_dir=store.data_dir)
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        store.clear_cache()
+        emit_plugin_event(
+            "settings.changed",
+            {"approvalMode": updated.get("approval_mode")},
+            force=True,
+        )
+        return 200, {
+            "ok": True,
+            "config": updated,
+            "envOverrides": get_env_overrides(),
+            "diagnostics": store.get_diagnostics(
+                project_aliases=updated.get("project_aliases"),
+                ignored_workspaces=updated.get("ignored_workspaces"),
+            ),
+        }
+
+    return await _run_embedded("/settings", _run)
 
 
 @router.get("/pricing")
 async def get_pricing() -> JSONResponse:
     def _run() -> tuple[int, Any]:
-        store = _get_store()
+        store, _ = _get_store()
         return 200, store.pricing.get_config()
 
     return await _run_embedded("/pricing", _run)
@@ -394,7 +395,7 @@ async def put_pricing(request: Request) -> JSONResponse:
         return JSONResponse(content={"ok": False, "error": f"Invalid JSON: {exc}"}, status_code=400)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
+        store, _ = _get_store()
         updated = store.pricing.update_config(patch)
         recalc = store.recalculate_all_costs()
         emit_plugin_event(
@@ -415,7 +416,7 @@ async def post_approval(task_id: str, request: Request) -> JSONResponse:
         return JSONResponse(content={"ok": False, "error": f"Invalid JSON: {exc}"}, status_code=400)
 
     def _run() -> tuple[int, Any]:
-        store = _get_store()
+        store, _ = _get_store()
         decision_val = str(body_obj.get("decision") or "approve")
         updated = store.decide_approval(
             task_id,
@@ -423,7 +424,7 @@ async def post_approval(task_id: str, request: Request) -> JSONResponse:
             str(body_obj.get("note") or ""),
         )
         if updated is None:
-            return 404, {"ok": False, "error": f"Task {task_id} not found"}
+            return 404, {"ok": False, "error": f"Approval {task_id} not found"}
         emit_plugin_event(
             "approval.decided",
             {"taskId": task_id, "decision": decision_val, "status": updated.get("status")},
@@ -437,11 +438,16 @@ async def post_approval(task_id: str, request: Request) -> JSONResponse:
 @router.post("/admin/import/hermes")
 async def post_import_hermes() -> JSONResponse:
     def _run() -> tuple[int, Any]:
-        store = _get_store()
-        result = _run_sync_now(store, force_full=True)
+        store, cfg = _get_store()
+        result = store.refresh_sources(
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+            force_full=True,
+        )
+        _maybe_prune(store, cfg)
         emit_plugin_event(
             "telemetry.updated",
-            {"reason": "hermes_sync", "importedApiCalls": result.get("importedApiCalls", 0)},
+            {"reason": "hermes_refresh", "importedApiCalls": result.get("importedApiCalls", 0)},
             force=True,
         )
         return 200, result

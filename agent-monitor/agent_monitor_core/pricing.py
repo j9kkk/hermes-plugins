@@ -487,6 +487,225 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
 _SUFFIX_RE_1 = re.compile(r"-(high|medium|low|thinking|fast|pay|sg|cn|us|eu|n|w|d)$")
 _SUFFIX_RE_DATE = re.compile(r"-(1017|1214|20\d{6})$")
 _SUFFIX_RE_2 = re.compile(r"-(high|medium|low|pay|sg)$")
+_O_MODEL_RE = re.compile(r"\bo[134](-|\b)")
+
+_LOCAL_ENGINES = frozenset(
+    {
+        "ollama",
+        "lmstudio",
+        "lm-studio",
+        "vllm",
+        "llama.cpp",
+        "llamacpp",
+        "mlx",
+        "mlx-lm",
+        "sglang",
+        "koboldcpp",
+        "localai",
+        "local",
+    }
+)
+
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+_URL_HOST_RE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^/@]+@)?(\[[^\]]+\]|[^/:?#]+)")
+
+_PROXY_PREFIXES = frozenset(
+    {
+        "cb",
+        "cbcn",
+        "alicn",
+        "cn",
+        "sg",
+        "us",
+        "eu",
+        "hk",
+        "jp",
+        "openrouter",
+        "custom",
+        "proxy",
+        "api",
+        "models",
+        "model",
+        "v1",
+        "default",
+        "official",
+        "gateway",
+        "litellm",
+        "oneapi",
+        "newapi",
+    }
+)
+
+_VENDOR_ALIASES: dict[str, str] = {
+    "anthropic": "ANTHROPIC",
+    "claude": "ANTHROPIC",
+    "openai": "OPENAI",
+    "gpt": "OPENAI",
+    "google": "GOOGLE",
+    "gemini": "GOOGLE",
+    "deepseek": "DEEPSEEK",
+    "qwen": "QWEN",
+    "alibaba": "QWEN",
+    "dashscope": "QWEN",
+    "moonshot": "MOONSHOT",
+    "moonshotai": "MOONSHOT",
+    "kimi": "MOONSHOT",
+    "xai": "XAI",
+    "x-ai": "XAI",
+    "grok": "XAI",
+    "minimax": "MINIMAX",
+    "minimaxi": "MINIMAX",
+    "zhipu": "ZHIPU",
+    "zhipuai": "ZHIPU",
+    "z-ai": "ZHIPU",
+    "bigmodel": "ZHIPU",
+    "glm": "ZHIPU",
+    "xiaomi": "XIAOMI",
+    "mimo": "XIAOMI",
+    "meta": "META",
+    "meta-llama": "META",
+    "mistral": "MISTRAL",
+    "mistralai": "MISTRAL",
+    "cohere": "COHERE",
+    "bytedance": "BYTEDANCE",
+    "doubao": "BYTEDANCE",
+    "volcengine": "BYTEDANCE",
+    "baidu": "BAIDU",
+    "tencent": "TENCENT",
+    "01-ai": "01AI",
+    "01ai": "01AI",
+    "stepfun": "STEPFUN",
+    "perplexity": "PERPLEXITY",
+    "amazon": "AMAZON",
+    "bedrock": "AMAZON",
+    "nvidia": "NVIDIA",
+    "microsoft": "MICROSOFT",
+}
+
+
+def _is_local_base_url(base_url: Any) -> bool:
+    raw = str(base_url or "").strip()
+    if not raw:
+        return False
+    m = _URL_HOST_RE.match(raw)
+    if not m:
+        return False
+    host = m.group(1).strip("[]").lower()
+    if not host:
+        return False
+    return host in _LOCAL_HOSTS or host.endswith(".local")
+
+
+def _normalize_vendor_label(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low in _VENDOR_ALIASES:
+        return _VENDOR_ALIASES[low]
+    if low in ("other", "custom", "unknown", "hermes"):
+        return ""
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "", s).upper()
+    return cleaned[:16]
+
+
+def resolve_vendor(
+    model: Any = "",
+    billing_provider: Any = "",
+    billing_base_url: Any = "",
+    pricing_models: Optional[dict[str, Any]] = None,
+) -> str:
+    """Resolve the true original model vendor from raw Hermes fields.
+
+    Strict source-of-truth priority:
+      1. Local inference endpoint (``billing_base_url`` loopback/local or explicit local engine) -> ``LOCAL``
+      2. Authoritative ``pricing_models`` registry entry for ``canonicalize_model(model)``
+      3. Brand detection strictly from ``model`` (never hijacked by proxy ``billing_provider`` names)
+      4. Explicit vendor namespace in ``model`` (e.g. ``mistralai/mistral-large``)
+      5. Direct known vendor in ``billing_provider`` (ignoring proxy/custom names)
+      6. ``OTHER``
+    """
+    raw_model = str(model or "").strip()
+    m_low = raw_model.lower()
+    bp_low = str(billing_provider or "").strip().lower()
+
+    # 1. Explicit local deployment signal from raw base_url / engine / prefix
+    if _is_local_base_url(billing_base_url):
+        return "LOCAL"
+    if bp_low in _LOCAL_ENGINES:
+        return "LOCAL"
+    if "/" in m_low:
+        prefix = m_low.split("/", 1)[0].strip()
+        if prefix in _LOCAL_ENGINES:
+            return "LOCAL"
+
+    # Strip proxy/region prefixes when analyzing the bare model identifier
+    bare = m_low.rsplit("/", 1)[-1]
+    if ":" in bare:
+        bare = bare.rsplit(":", 1)[-1]
+
+    # 2. Authoritative pricing catalog mapping (covers user custom models too)
+    canonical = canonicalize_model(raw_model)
+    catalog = pricing_models if pricing_models is not None else DEFAULT_PRICING_CONFIG["models"]
+    entry = catalog.get(canonical) or catalog.get(bare)
+    if isinstance(entry, dict):
+        v = _normalize_vendor_label(entry.get("provider"))
+        if v:
+            return v
+
+    # 3. Direct brand detection from bare model name
+    if any(k in bare for k in ("claude", "sonnet", "opus", "haiku")):
+        return "ANTHROPIC"
+    if any(k in bare for k in ("gpt", "chatgpt", "codex")) or _O_MODEL_RE.search(bare):
+        return "OPENAI"
+    if any(k in bare for k in ("gemini", "gemma", "veo")):
+        return "GOOGLE"
+    if "deepseek" in bare:
+        return "DEEPSEEK"
+    if bare.startswith(("qwen", "qwq")) or "qwen" in bare:
+        return "QWEN"
+    if bare.startswith(("kimi", "moonshot")) or "kimi" in bare:
+        return "MOONSHOT"
+    if bare.startswith("grok") or "grok" in bare:
+        return "XAI"
+    if bare.startswith(("minimax", "abab")) or "minimax" in bare:
+        return "MINIMAX"
+    if bare.startswith(("glm", "chatglm", "cogview")):
+        return "ZHIPU"
+    if bare.startswith("mimo") or "mimo-" in bare:
+        return "XIAOMI"
+    if bare.startswith(("llama", "meta-llama")):
+        return "META"
+    if bare.startswith(("mistral", "mixtral", "codestral", "devstral", "pixtral")):
+        return "MISTRAL"
+    if bare.startswith(("command-r", "cohere")):
+        return "COHERE"
+    if bare.startswith(("doubao", "seed-")):
+        return "BYTEDANCE"
+    if bare.startswith("ernie"):
+        return "BAIDU"
+    if bare.startswith("hunyuan"):
+        return "TENCENT"
+    if bare.startswith("yi-"):
+        return "01AI"
+    if bare.startswith("step-"):
+        return "STEPFUN"
+
+    # 4. Vendor namespace prefix before '/' in model (excluding proxy/region tags)
+    if "/" in m_low:
+        ns = m_low.split("/", 1)[0].strip()
+        if ns and ns not in _PROXY_PREFIXES:
+            if ns in _VENDOR_ALIASES:
+                return _VENDOR_ALIASES[ns]
+            v = _normalize_vendor_label(ns)
+            if v:
+                return v
+
+    # 5. Fallback to billing_provider ONLY if it is a known direct model vendor
+    if bp_low and bp_low not in _PROXY_PREFIXES and bp_low in _VENDOR_ALIASES:
+        return _VENDOR_ALIASES[bp_low]
+
+    return "OTHER"
 
 
 def canonicalize_model(raw_model: Any = "") -> str:
@@ -755,8 +974,11 @@ class PricingEngine:
         raw_model: Any,
         ts_ms: Optional[float] = None,
         billing_provider: str = "",
+        *,
+        skip_reload: bool = False,
     ) -> dict[str, Any]:
-        self._reload_if_changed()
+        if not skip_reload:
+            self._reload_if_changed()
         canonical = canonicalize_model(raw_model)
         entry = self.config["models"].get(canonical)
         if not entry:
@@ -832,8 +1054,9 @@ class PricingEngine:
         cache_write_tokens: int = 0,
         reasoning_tokens: int = 0,
         fallback_total_tokens: int = 0,
+        skip_reload: bool = False,
     ) -> dict[str, Any]:
-        r = self.resolve_rate(model, ts, billing_provider)
+        r = self.resolve_rate(model, ts, billing_provider, skip_reload=skip_reload)
         if not r["matched"]:
             return {
                 "canonicalModel": r["canonical"],

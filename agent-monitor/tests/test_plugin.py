@@ -136,6 +136,7 @@ def test_dashboard_api_exposes_router_and_routes():
         "/costs/kanban",
         "/costs/sessions",
         "/pricing",
+        "/settings",
         "/sessions/{session_id:path}",
     ):
         assert expected in paths
@@ -291,8 +292,8 @@ def test_embedded_core_import_queries_and_approvals(tmp_path: Path):
         assert detail is not None
         assert detail["totalApiCalls"] == 3
 
-        # Cross-thread / cross-process approval gate via SQLite WAL
-        ask_rec = store.ingest_task({"status": "ASK", "title": "rm -rf /tmp/demo", "model": "claude-sonnet-4"})
+        # Cross-thread / cross-process approval gate via lightweight runtime.db
+        ask_rec = store.create_approval({"status": "ASK", "title": "rm -rf /tmp/demo", "model": "claude-sonnet-4", "provider": "ANTHROPIC"})
         tid = ask_rec["id"]
         result_holder: dict = {}
 
@@ -307,6 +308,7 @@ def test_embedded_core_import_queries_and_approvals(tmp_path: Path):
         assert decided["status"] == "DONE"
         t.join(timeout=3.0)
         assert result_holder["out"]["decision"] == "approve"
+        assert not (data_dir / "telemetry.db").exists()
     finally:
         store.close()
 
@@ -358,11 +360,25 @@ def test_embedded_dashboard_api_works_without_external_server(tmp_path: Path, mo
         code, health = await _call("GET", "/health")
         assert code == 200
         assert health["ok"] is True
-        assert health["mode"] == "embedded"
+        assert health["mode"] == "direct-raw-readonly"
 
         code, q = await _call("GET", "/query", "range=all")
         assert code == 200
         assert q["kpis"]["totalTasks"] == 3
+        assert q["approvalMode"] == "observe"
+
+        code, settings_get = await _call("GET", "/settings")
+        assert code == 200
+        assert settings_get["ok"] is True
+        assert settings_get["config"]["approval_mode"] == "observe"
+
+        code, bad_settings = await _call("PUT", "/settings", body=json.dumps({"high_risk_patterns": ["[unclosed"]}).encode("utf-8"))
+        assert code == 400
+
+        code, ok_settings = await _call("PUT", "/settings", body=json.dumps({"approval_mode": "gate", "approval_timeout_ms": 18000}).encode("utf-8"))
+        assert code == 200
+        assert ok_settings["ok"] is True
+        assert ok_settings["config"]["approval_mode"] == "gate"
 
         code, facets = await _call("GET", "/facets", "range=all")
         assert code == 200
@@ -393,14 +409,30 @@ def test_facets_and_top_workspaces_only_include_projects(tmp_path: Path):
     data_dir = tmp_path / "monitor_data"
     _create_synthetic_hermes_home(hermes_home)
 
-    store = TelemetryStore(data_dir)
+    store = TelemetryStore(data_dir, hermes_home=hermes_home)
     try:
-        sync_all_hermes_data(store, hermes_home=hermes_home)
-        # Ingest non-project tasks (home dir, profile dir, desktop/local chats)
-        store.ingest_task({"workspacePath": "/home/tester", "channel": "cli", "model": "claude-sonnet-4", "tokens": 5000})
-        store.ingest_task({"workspacePath": "/home/tester/.hermes/profiles/pm", "channel": "desktop", "model": "claude-sonnet-4", "tokens": 4000})
-        store.ingest_task({"workspace": "desktop", "project": "desktop", "channel": "desktop", "model": "claude-sonnet-4", "tokens": 3000})
-        store.ingest_task({"workspace": "~home", "project": "~home", "channel": "local", "model": "claude-sonnet-4", "tokens": 2000})
+        # Insert non-project sessions directly into raw state.db (home dir, profile dir, desktop chats)
+        sdb = sqlite3.connect(hermes_home / "state.db")
+        now_sec = time.time()
+        for sid, src, cwd in (
+            ("s-np-1", "cli", "/home/tester"),
+            ("s-np-2", "desktop", "/home/tester/.hermes/profiles/pm"),
+            ("s-np-3", "desktop", ""),
+            ("s-np-4", "local", "/tmp/scratch"),
+        ):
+            sdb.execute(
+                """
+                INSERT INTO sessions VALUES (
+                  ?, '', ?, '', 'Non-project chat',
+                  'claude-sonnet-4', 'anthropic', ?, ?, ?, 'stop', 2, 0, 1,
+                  2000, 500, 0, 0, 0, ?, '', '', 0.0, 0.0, ''
+                )
+                """,
+                (sid, src, now_sec - 50, now_sec - 10, now_sec - 10, cwd),
+            )
+        sdb.commit()
+        sdb.close()
+        store.clear_cache()
 
         facets = store.get_facets({"range": "all"})
         ws_values = [w["value"] for w in facets["workspaces"]]
@@ -525,33 +557,52 @@ def test_recalculate_costs_preserves_unmatched_model_cost(tmp_path: Path):
         sys.path.insert(0, str(PLUGIN_DIR))
     from agent_monitor_core import TelemetryStore
 
-    store = TelemetryStore(tmp_path / "recalc_data")
+    hermes_home = tmp_path / "recalc_hermes"
+    hermes_home.mkdir()
+    now_sec = time.time()
+    sdb = sqlite3.connect(hermes_home / "state.db")
+    sdb.executescript(
+        """
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, display_name TEXT, title TEXT,
+          model TEXT, billing_provider TEXT, started_at REAL, ended_at REAL, last_activity_at REAL,
+          end_reason TEXT, message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER, reasoning_tokens INTEGER, cwd TEXT, git_repo_root TEXT,
+          git_branch TEXT, estimated_cost_usd REAL, actual_cost_usd REAL, project_id TEXT
+        );
+        CREATE TABLE session_model_usage (
+          session_id TEXT, model TEXT, billing_provider TEXT, task TEXT, api_call_count INTEGER,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER, reasoning_tokens INTEGER, estimated_cost_usd REAL,
+          actual_cost_usd REAL, first_seen REAL, last_seen REAL
+        );
+        """
+    )
+    sdb.execute(
+        "INSERT INTO sessions VALUES ('s-rc','','cli','','Recalc','gpt-5','openai',?,?,?,'stop',2,0,2,0,0,0,0,0,'','','',0,0,'')",
+        (now_sec - 60, now_sec - 10, now_sec - 10),
+    )
+    sdb.execute(
+        "INSERT INTO session_model_usage VALUES ('s-rc','acme/unlisted-proprietary-model-v9','custom','',1,1000,500,0,0,0,0.42,0.0,?,?)",
+        (now_sec - 50, now_sec - 40),
+    )
+    sdb.execute(
+        "INSERT INTO session_model_usage VALUES ('s-rc','gpt-5','openai','',1,1000000,0,0,0,0,0.0,0.0,?,?)",
+        (now_sec - 30, now_sec - 20),
+    )
+    sdb.commit()
+    sdb.close()
+
+    store = TelemetryStore(tmp_path / "recalc_data", hermes_home=hermes_home)
     try:
-        store.ingest_task(
-            {
-                "id": "custom-1",
-                "model": "acme/unlisted-proprietary-model-v9",
-                "inputTokens": 1000,
-                "outputTokens": 500,
-                "costUsd": 0.42,
-            }
-        )
-        store.ingest_task(
-            {
-                "id": "known-1",
-                "model": "gpt-5",
-                "inputTokens": 1_000_000,
-                "outputTokens": 0,
-            }
-        )
         out = store.recalculate_all_costs()
         assert out["ok"] is True
-        assert out["unmatched"] == 1
-
-        row_custom = store.conn.execute("SELECT cost_usd FROM tasks WHERE id = 'custom-1'").fetchone()
-        row_known = store.conn.execute("SELECT cost_usd FROM tasks WHERE id = 'known-1'").fetchone()
-        assert abs(float(row_custom["cost_usd"]) - 0.42) < 1e-6
-        assert float(row_known["cost_usd"]) > 1.0
+        assert out["updated"] == 2
+        summary = store.get_cost_summary({"range": "all"})
+        by_m = {m["model"]: m["costUsd"] for m in summary["byModel"]}
+        assert abs(by_m["unlisted-proprietary-model-v9"] - 0.42) < 1e-4
+        assert by_m["gpt-5"] > 1.0
     finally:
         store.close()
 
@@ -586,7 +637,7 @@ def test_mainstream_models_pricing_coverage(tmp_path: Path):
         assert rate["input"] > 0 and rate["output"] > 0
 
 
-def test_live_hooks_profile_agent_and_auxiliary_accounting(tmp_path: Path, monkeypatch):
+def test_live_hooks_profile_agent_and_runtime_events(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profiles" / "devops"))
     monkeypatch.setenv("AGENT_MONITOR_DATA_DIR", str(tmp_path / "hook_data"))
     monkeypatch.delenv("AGENT_MONITOR_URL", raising=False)
@@ -594,7 +645,7 @@ def test_live_hooks_profile_agent_and_auxiliary_accounting(tmp_path: Path, monke
     mod = _load_module("agent_monitor_hooks_profile_test", PLUGIN_DIR / "__init__.py")
     captured: list[tuple[str, dict]] = []
     monkeypatch.setattr(mod, "_emit", lambda kind, payload: captured.append((kind, payload)))
-    monkeypatch.setattr(mod, "_write_embedded", lambda kind, payload, cfg=None: captured.append((kind, payload)) or {"record": {"id": "t-test-1"}})
+    monkeypatch.setattr(mod, "_write_runtime", lambda kind, payload, cfg=None: captured.append((kind, payload)) or {"record": {"id": "ask-test-1"}})
 
     mod._on_session_start(session_id="s-prof-1", model="gpt-5", provider="openai", platform="cli")
     mod._post_auxiliary_call(
@@ -609,17 +660,15 @@ def test_live_hooks_profile_agent_and_auxiliary_accounting(tmp_path: Path, monke
     mod._pre_approval_request(session_id="s-prof-1", command="rm -rf /tmp/x", surface="cli")
 
     assert all(p.get("agent") == "hermes:devops" for _, p in captured)
-    aux_tasks = [p for kind, p in captured if kind == "task" and "[aux:title]" in str(p.get("title", ""))]
-    assert len(aux_tasks) == 1
-    assert aux_tasks[0]["recordKind"] == "aux"
-    assert aux_tasks[0]["inputTokens"] == 200
-    assert aux_tasks[0]["cacheReadTokens"] == 50
+    # Hooks must NOT duplicate historical task rows; they emit latency/trace/approval only
+    assert not any(kind == "task" for kind, _ in captured)
+    lat_events = [p for kind, p in captured if kind == "latency"]
+    assert len(lat_events) == 2
 
-    ask_tasks = [p for kind, p in captured if kind == "task" and p.get("status") == "ASK"]
-    assert len(ask_tasks) == 1
-    assert ask_tasks[0]["recordKind"] == "approval"
-    assert ask_tasks[0]["provider"] != "CLAUDE"
-    assert ask_tasks[0]["model"] == "gpt-5"
+    ask_events = [p for kind, p in captured if kind == "approval" and p.get("status") == "ASK"]
+    assert len(ask_events) == 1
+    assert ask_events[0]["provider"] == "OPENAI"
+    assert ask_events[0]["model"] == "gpt-5"
 
 
 def test_no_personal_hardcodes_in_core():
@@ -738,100 +787,98 @@ def test_event_bridge_throttling_and_immediate_approvals(monkeypatch):
     assert all(pid == "agent-monitor" for pid, _, _ in emitted)
 
 
-def test_v161_multiprocess_unique_ids_and_provider_buckets(tmp_path: Path):
+def test_v170_dynamic_vendors_and_zero_telemetry_db(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore, normalize_provider
+    from agent_monitor_core import TelemetryStore, normalize_provider, resolve_vendor
 
-    # Cloud non-Big-3 models go to OTHER; only local runtimes go to LOCAL
-    assert normalize_provider("deepseek-v3", "deepseek") == "OTHER"
-    assert normalize_provider("qwen3-coder", "openrouter") == "OTHER"
-    assert normalize_provider("llama3.2", "ollama") == "LOCAL"
-    assert normalize_provider("claude-sonnet-4-5", "anthropic") == "CLAUDE"
-    assert normalize_provider("gpt-5", "openai") == "GPT"
-    assert normalize_provider("gemini-2.5-pro", "google") == "GEMINI"
+    # Dynamic original vendor resolution (proxy names never hijack model vendor; local base_url wins)
+    assert resolve_vendor("deepseek-v3", "deepseek") == "DEEPSEEK"
+    assert resolve_vendor("deepseek-flash", "custom-proxy", "https://proxy.example.com/v1") == "DEEPSEEK"
+    assert resolve_vendor("gpt-6.3-astra", "custom-proxy", "https://proxy.example.com/v1") == "OPENAI"
+    assert resolve_vendor("qwen3-coder", "openrouter") == "QWEN"
+    assert resolve_vendor("cn:minimax-m3-pay", "custom") == "MINIMAX"
+    assert resolve_vendor("glm-5.3-flash", "deepseek") == "ZHIPU"
+    assert resolve_vendor("mimo-v2.6-pro", "custom") == "XIAOMI"
+    assert resolve_vendor("gemma-3-27b", "ollama", "http://127.0.0.1:11434/v1") == "LOCAL"
+    assert resolve_vendor("llama3.2", "ollama") == "LOCAL"
+    assert normalize_provider("claude-sonnet-4-5", "anthropic") == "ANTHROPIC"
+    assert normalize_provider("gpt-5", "openai") == "OPENAI"
+    assert normalize_provider("gemini-2.5-pro", "google") == "GOOGLE"
 
-    # Two independent store instances writing concurrently to the same SQLite DB must never collide
+    # Two independent store instances writing approvals concurrently to runtime.db never collide
     data_dir = tmp_path / "mp_data"
-    s1 = TelemetryStore(data_dir)
-    s2 = TelemetryStore(data_dir)
+    s1 = TelemetryStore(data_dir, hermes_home=tmp_path / "empty_hermes")
+    s2 = TelemetryStore(data_dir, hermes_home=tmp_path / "empty_hermes")
     try:
-        r1 = s1.ingest_task({"title": "proc-1 task", "model": "gpt-5", "tokens": 1000})
-        r2 = s2.ingest_task({"title": "proc-2 task", "model": "gpt-5", "tokens": 2000})
+        r1 = s1.create_approval({"title": "proc-1 cmd", "model": "gpt-5", "provider": "OPENAI"})
+        r2 = s2.create_approval({"title": "proc-2 cmd", "model": "gpt-5", "provider": "OPENAI"})
         assert r1["id"] != r2["id"]
-        cnt = s1.conn.execute("SELECT COUNT(*) AS c FROM tasks").fetchone()["c"]
-        assert cnt == 2
+        assert not (data_dir / "telemetry.db").exists()
+        assert (data_dir / "runtime.db").is_file()
     finally:
         s1.close()
         s2.close()
 
 
-def test_v161_incremental_sync_preserves_ask_and_avoids_aux_double_count(tmp_path: Path):
+def test_v170_raw_smu_full_pk_no_collision_and_no_tools_duplication(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore, sync_all_hermes_data
+    from agent_monitor_core import TelemetryStore
 
-    hermes_home = tmp_path / "hermes_inc"
-    _create_synthetic_hermes_home(hermes_home)
-    # Add an auxiliary usage row to state.db for sess-root-1
-    sdb = sqlite3.connect(hermes_home / "state.db")
+    hermes_home = tmp_path / "hermes_pk"
+    hermes_home.mkdir()
     now_sec = time.time()
-    sdb.execute(
+    sdb = sqlite3.connect(hermes_home / "state.db")
+    sdb.executescript(
         """
-        INSERT INTO session_model_usage VALUES (
-          'sess-root-1', 'claude-haiku-4-5', 'anthropic', 'title', 1,
-          500, 50, 0, 0, 0, 0.0, 0.0, ?, ?
-        )
-        """,
-        (now_sec - 100, now_sec - 95),
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, display_name TEXT, title TEXT,
+          model TEXT, billing_provider TEXT, billing_base_url TEXT, billing_mode TEXT,
+          started_at REAL, ended_at REAL, last_activity_at REAL, end_reason TEXT,
+          message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER, reasoning_tokens INTEGER, cwd TEXT, git_repo_root TEXT,
+          git_branch TEXT, estimated_cost_usd REAL, actual_cost_usd REAL, project_id TEXT
+        );
+        CREATE TABLE session_model_usage (
+          session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+          billing_mode TEXT, task TEXT, api_call_count INTEGER,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER, reasoning_tokens INTEGER, estimated_cost_usd REAL,
+          actual_cost_usd REAL, first_seen REAL, last_seen REAL
+        );
+        """
+    )
+    # Multi-model session with 5 tools + 2 SMU rows differing ONLY by trailing slash in billing_base_url
+    sdb.execute(
+        "INSERT INTO sessions VALUES ('s-pk','','cli','','PK Test','deepseek-flash','custom','https://p.example/v1','',?,?,?,'stop',6,5,5,0,0,0,0,0,'','','',0,0,'')",
+        (now_sec - 120, now_sec - 10, now_sec - 10),
+    )
+    # 0-call empty session must NOT inflate totalTasks
+    sdb.execute(
+        "INSERT INTO sessions VALUES ('s-zero','','cron','','Empty','deepseek-flash','custom','','',?,?,?,'stop',0,0,0,0,0,0,0,0,'','','',0,0,'')",
+        (now_sec - 100, now_sec - 100, now_sec - 100),
+    )
+    sdb.execute(
+        "INSERT INTO session_model_usage VALUES ('s-pk','deepseek-flash','custom','https://p.example/v1','','',2,100000,10000,0,0,0,0,0,?,?)",
+        (now_sec - 90, now_sec - 50),
+    )
+    sdb.execute(
+        "INSERT INTO session_model_usage VALUES ('s-pk','deepseek-flash','custom','https://p.example/v1/','','',3,200000,20000,0,0,0,0,0,?,?)",
+        (now_sec - 40, now_sec - 10),
     )
     sdb.commit()
     sdb.close()
 
-    store = TelemetryStore(tmp_path / "inc_data")
+    store = TelemetryStore(tmp_path / "pk_data", hermes_home=hermes_home)
     try:
-        # Simulate live aux call + an active ASK approval row for the SAME session
-        store.ingest_task(
-            {
-                "status": "DONE",
-                "recordKind": "aux",
-                "agent": "hermes:default",
-                "sessionId": "sess-root-1",
-                "model": "claude-haiku-4-5",
-                "title": "[aux:title] Demo",
-                "inputTokens": 500,
-                "outputTokens": 50,
-                "apiCalls": 1,
-                "source": "hermes",
-            }
-        )
-        ask = store.ingest_task(
-            {
-                "status": "ASK",
-                "recordKind": "approval",
-                "agent": "hermes:default",
-                "sessionId": "sess-root-1",
-                "model": "claude-sonnet-4",
-                "title": "rm -rf /tmp/test",
-                "source": "hermes",
-            }
-        )
-
-        # First sync: must keep ASK intact AND not double-count aux call
-        res1 = sync_all_hermes_data(store, hermes_home=hermes_home, force_full=False)
-        assert res1["ok"] is True
-        ask_row = store.conn.execute("SELECT status FROM tasks WHERE id = ?", (ask["id"],)).fetchone()
-        assert ask_row is not None and ask_row["status"] == "ASK"
-
-        aux_cnt = store.conn.execute(
-            "SELECT COALESCE(SUM(api_calls), 0) AS c FROM tasks WHERE session_id = 'sess-root-1' AND record_kind = 'aux'"
-        ).fetchone()["c"]
-        assert aux_cnt == 1, f"Expected 1 aux call (no double count), got {aux_cnt}"
-
-        # Second incremental sync with unchanged files must skip the profile & board
-        res2 = sync_all_hermes_data(store, hermes_home=hermes_home, force_full=False)
-        assert "default" in res2["hermes"]["skippedProfiles"]
-        assert "demo-app" in res2["kanban"]["skippedBoards"]
+        q = store.query({"range": "all"})
+        assert q["kpis"]["totalTasks"] == 5
+        assert q["kpis"]["totalTokens"] == 330000
+        assert q["kpis"]["avgLatencyMs"] is None
+        assert q["kpis"]["connAvgLatencyMs"] is None
+        assert [p["name"] for p in q["providerMix"]] == ["DEEPSEEK"]
     finally:
         store.close()
 
@@ -841,39 +888,38 @@ def test_v161_expire_approval_ttl_cache_and_pruning(tmp_path: Path):
         sys.path.insert(0, str(PLUGIN_DIR))
     from agent_monitor_core import TelemetryStore
 
-    store = TelemetryStore(tmp_path / "ttl_data")
+    hermes_home = tmp_path / "ttl_hermes"
+    _create_synthetic_hermes_home(hermes_home)
+    store = TelemetryStore(tmp_path / "ttl_data", hermes_home=hermes_home)
     try:
         # 1. Active ASK resolves cleanly via expire_approval()
-        a1 = store.ingest_task({"status": "ASK", "title": "rm -rf /tmp/a1", "model": "gpt-5"})
+        a1 = store.create_approval({"status": "ASK", "title": "rm -rf /tmp/a1", "model": "gpt-5", "provider": "OPENAI"})
         expired = store.expire_approval(a1["id"], outcome="escalate", note="timeout")
         assert expired is not None and expired["status"] == "TIMEOUT"
 
         # 2. Stale ASK older than 15m TTL must NOT appear in live pulse pendingApprovals
         old_ts = int(time.time() * 1000) - 30 * 60_000
-        store.ingest_task({"status": "ASK", "ts": old_ts, "title": "stale ask", "model": "gpt-5"})
+        store.create_approval({"status": "ASK", "ts": old_ts, "title": "stale ask", "model": "gpt-5", "provider": "OPENAI"})
         pulse = store.get_live_pulse()
         assert pulse["pendingApprovals"] == []
 
-        # 3. Badge & kanban chain cache hits when DB unchanged and invalidates on write
+        # 3. Badge & kanban chain cache hits when raw DB & runtime.db unchanged and invalidates on write
         b1 = store.get_session_row_badges(limit=50)
         b2 = store.get_session_row_badges(limit=50)
-        assert b1 is b2  # exact cached object hit
+        assert b1 is b2
         k1 = store.get_kanban_chain_costs({"range": "7d"})
         k2 = store.get_kanban_chain_costs({"range": "7d"})
-        assert k1 is k2  # kanban chain cache hit
-        store.ingest_task({"sessionId": "s-new-cache", "model": "gpt-5", "tokens": 5000})
+        assert k1 is k2
+        store.create_approval({"status": "ASK", "sessionId": "s-new-cache", "model": "gpt-5", "provider": "OPENAI"})
         b3 = store.get_session_row_badges(limit=50)
-        k3 = store.get_kanban_chain_costs({"range": "7d"})
         assert b3 is not b1 and "s-new-cache" in b3["sessions"]
-        assert k3 is not k1
 
-        # 4. Retention pruning deletes old traces while preserving cost ledger tasks
+        # 4. Retention pruning deletes old runtime traces without touching raw Hermes history
         very_old = int(time.time() * 1000) - 120 * 86_400_000
-        store.ingest_task({"id": "old-cost-task", "ts": very_old, "model": "gpt-5", "tokens": 1000})
         store.ingest_trace({"id": "old-trace", "ts": very_old, "action": "done", "message": "old"})
         pruned = store.prune_old_records(retention_days=90)
-        assert pruned["traces"] == 1
-        assert store.conn.execute("SELECT id FROM tasks WHERE id = 'old-cost-task'").fetchone() is not None
+        assert pruned["pruned"]["traces"] == 1
+        assert store.query({"range": "all"})["kpis"]["totalTasks"] == 3
     finally:
         store.close()
 
@@ -917,7 +963,7 @@ def test_zero_network_and_zero_os_hardware_probes(tmp_path: Path):
         sys.path.insert(0, str(PLUGIN_DIR))
     from agent_monitor_core import TelemetryStore
 
-    store = TelemetryStore(tmp_path / "clean_store")
+    store = TelemetryStore(tmp_path / "clean_store", hermes_home=tmp_path / "empty_hermes")
     try:
         q = store.query({"range": "all"})
         assert "ollama" not in q

@@ -1,4 +1,14 @@
-"""Hermes Agent Monitor lifecycle hook plugin (100% embedded SQLite WAL)."""
+"""Hermes Agent Monitor lifecycle hook plugin.
+
+Strictly respects Hermes's own ``state.db`` as the single source of truth for
+tokens, costs, models, and sessions (never duplicating historical ledger rows).
+Hooks write ONLY ephemeral runtime/control-plane events into ``runtime.db``:
+  - Cross-process ``gate`` high-risk command approvals
+  - Command Guard sandbox verdicts (``OK`` / ``SBOX`` / ``BLOCKED``)
+  - Live Decision Trace events
+  - Real observed LLM / tool latencies (never fabricated)
+  - Real-time ``broadcast_plugin_event`` notifications for instant UI refresh
+"""
 from __future__ import annotations
 
 import os
@@ -16,6 +26,8 @@ if PLUGIN_DIR not in sys.path:
     sys.path.insert(0, PLUGIN_DIR)
 
 from agent_monitor_core.config import DEFAULT_PLUGIN_CONFIG, load_effective_config  # noqa: E402
+from agent_monitor_core.pricing import resolve_vendor  # noqa: E402
+from agent_monitor_core.runtime_state import RuntimeStateStore, classify_connector  # noqa: E402
 
 SHELL_TOOLS = {"terminal", "bash", "execute_code", "shell", "run_command", "process"}
 _MAX_SESSION_META = 500
@@ -31,9 +43,9 @@ _worker_started = False
 _worker_lock = threading.Lock()
 _config_cache: tuple[float, dict[str, Any]] = (0.0, dict(DEFAULT_PLUGIN_CONFIG))
 
-_embedded_store_lock = threading.Lock()
-_embedded_store: Any = None
-_embedded_store_dir: Optional[str] = None
+_runtime_lock = threading.Lock()
+_runtime_store: Optional[RuntimeStateStore] = None
+_runtime_dir: Optional[str] = None
 
 
 def _load_config() -> dict[str, Any]:
@@ -47,22 +59,22 @@ def _load_config() -> dict[str, Any]:
     return cfg
 
 
-def _get_embedded_store(cfg: Optional[dict[str, Any]] = None) -> Any:
-    global _embedded_store, _embedded_store_dir
-    from agent_monitor_core import TelemetryStore, resolve_data_dir
+def _get_runtime_store(cfg: Optional[dict[str, Any]] = None) -> RuntimeStateStore:
+    global _runtime_store, _runtime_dir
+    from agent_monitor_core import resolve_data_dir
 
     data_dir = str(resolve_data_dir((cfg or {}).get("data_dir")))
-    with _embedded_store_lock:
-        if _embedded_store is not None and _embedded_store_dir == data_dir:
-            return _embedded_store
-        if _embedded_store is not None:
+    with _runtime_lock:
+        if _runtime_store is not None and _runtime_dir == data_dir:
+            return _runtime_store
+        if _runtime_store is not None:
             try:
-                _embedded_store.close()
+                _runtime_store.close()
             except Exception:
                 pass
-        _embedded_store = TelemetryStore(data_dir)
-        _embedded_store_dir = data_dir
-        return _embedded_store
+        _runtime_store = RuntimeStateStore(data_dir)
+        _runtime_dir = data_dir
+        return _runtime_store
 
 
 def _put_session_meta(sid: str, data: dict[str, Any]) -> None:
@@ -96,26 +108,27 @@ def _put_approval_id(pattern_key: str, task_id: str) -> None:
             _approval_task_ids.popitem(last=False)
 
 
-def _write_embedded(kind: str, payload: dict[str, Any], cfg: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+def _write_runtime(kind: str, payload: dict[str, Any], cfg: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
     try:
-        store = _get_embedded_store(cfg or _load_config())
-        if kind == "task":
-            return {"ok": True, "record": store.ingest_task(payload)}
+        rt = _get_runtime_store(cfg or _load_config())
+        if kind == "approval":
+            return {"ok": True, "record": rt.create_approval(payload)}
         if kind == "trace":
-            return {"ok": True, "record": store.ingest_trace(payload)}
+            return {"ok": True, "record": rt.record_trace(payload)}
         if kind == "sandbox":
-            return {"ok": True, "record": store.ingest_sandbox(payload)}
-        if kind == "connector":
-            return {"ok": True, "record": store.ingest_connector(payload)}
+            return {"ok": True, "record": rt.record_sandbox(payload)}
+        if kind == "latency":
+            rt.record_latency(payload)
+            return {"ok": True}
         if kind == "decision":
-            updated = store.decide_approval(
+            updated = rt.decide_approval(
                 str(payload.get("taskId") or ""),
                 str(payload.get("decision") or "approve"),
                 str(payload.get("note") or ""),
             )
             return {"ok": updated is not None, "task": updated}
         if kind == "expire":
-            updated = store.expire_approval(
+            updated = rt.expire_approval(
                 str(payload.get("taskId") or ""),
                 str(payload.get("outcome") or "escalate"),
                 str(payload.get("note") or ""),
@@ -142,7 +155,7 @@ def _sender_loop() -> None:
     while True:
         kind, payload = _send_queue.get()
         try:
-            _write_embedded(kind, payload)
+            _write_runtime(kind, payload)
         except Exception:
             pass
         finally:
@@ -165,6 +178,7 @@ def _emit(kind: str, payload: dict[str, Any]) -> None:
     except queue.Full:
         try:
             _send_queue.get_nowait()
+            _send_queue.task_done()
             _send_queue.put_nowait((kind, payload))
         except queue.Empty:
             pass
@@ -176,40 +190,7 @@ def _short(text: Any, limit: int = 80) -> str:
 
 
 def _classify_connector(tool_name: str, platform: str = "") -> str:
-    t = (tool_name or "").lower()
-    if t.startswith("mcp_"):
-        parts = t.split("_")
-        if len(parts) >= 2 and parts[1]:
-            return parts[1].upper()[:10]
-        return "MCP"
-    if any(k in t for k in ("slack", "feishu", "lark", "weixin", "wechat", "telegram", "discord", "qq")):
-        for name in ("SLACK", "FEISHU", "WEIXIN", "TELEGRAM", "DISCORD", "QQBOT"):
-            if name.lower()[:4] in t:
-                return name
-        return "CHAT"
-    if any(k in t for k in ("github", "git_", "pr_", "issue")):
-        return "GITHUB"
-    if any(k in t for k in ("notion", "kanban", "todo")):
-        return "NOTION"
-    if any(k in t for k in ("gmail", "email", "mail")):
-        return "GMAIL"
-    if any(k in t for k in ("calendar", "gcal", "cron", "schedule")):
-        return "GCAL"
-    if any(k in t for k in ("drive", "docs", "sheet")):
-        return "DRIVE"
-    if any(k in t for k in ("web_", "browser", "search", "fetch", "url")):
-        return "WEB"
-    if any(k in t for k in ("file", "patch", "read", "write", "grep", "find")):
-        return "FILES"
-    if any(k in t for k in ("memory", "session_search", "skill")):
-        return "MEMORY"
-    if any(k in t for k in ("delegate", "subagent", "spawn")):
-        return "DELEGATE"
-    if t in SHELL_TOOLS:
-        return "SHELL"
-    if platform:
-        return platform.upper()[:10]
-    return "HERMES"
+    return classify_connector(tool_name, platform)
 
 
 def _extract_shell_command(tool_name: str, args: dict[str, Any]) -> Optional[str]:
@@ -261,20 +242,6 @@ def _extract_tokens(usage: Any) -> dict[str, int]:
         "reasoning": reasoning,
         "cache_total": cache_total,
     }
-
-
-def _extract_cost_usd(kwargs: dict[str, Any], usage: Any) -> float:
-    for container in (kwargs, usage if isinstance(usage, dict) else {}):
-        for key in ("actual_cost_usd", "cost_usd", "estimated_cost_usd", "cost"):
-            val = container.get(key)
-            if val is not None:
-                try:
-                    num = float(val)
-                    if num > 0:
-                        return num
-                except (TypeError, ValueError):
-                    pass
-    return 0.0
 
 
 def _detect_profile_agent() -> str:
@@ -343,7 +310,8 @@ def _on_session_start(**kwargs: Any) -> None:
         sid,
         {
             "model": model,
-            "provider": str(kwargs.get("provider") or model),
+            "provider": str(kwargs.get("provider") or ""),
+            "base_url": str(kwargs.get("base_url") or kwargs.get("billing_base_url") or ""),
             "platform": platform,
             "workspace": ws,
             "workspace_path": ws_path,
@@ -390,6 +358,7 @@ def _pre_llm_call(**kwargs: Any) -> None:
     prompt = _short(kwargs.get("user_message") or "", 90)
     model = str(kwargs.get("model") or "")
     provider = str(kwargs.get("provider") or "")
+    base_url = str(kwargs.get("base_url") or kwargs.get("billing_base_url") or "")
     platform = str(kwargs.get("platform") or "cli")
     agent_tag = _detect_profile_agent()
     ws, ws_path, proj = _detect_workspace(platform)
@@ -398,6 +367,8 @@ def _pre_llm_call(**kwargs: Any) -> None:
         meta["model"] = model
     if provider:
         meta["provider"] = provider
+    if base_url:
+        meta["base_url"] = base_url
     if platform:
         meta["platform"] = platform
     if prompt:
@@ -425,30 +396,15 @@ def _pre_llm_call(**kwargs: Any) -> None:
 def _post_api_request(**kwargs: Any) -> None:
     sid = str(kwargs.get("session_id") or "")
     model = str(kwargs.get("response_model") or kwargs.get("model") or "hermes")
-    provider = str(kwargs.get("provider") or model)
+    provider = str(kwargs.get("provider") or "")
+    base_url = str(kwargs.get("base_url") or kwargs.get("billing_base_url") or "")
     platform = str(kwargs.get("platform") or "cli")
     duration_sec = float(kwargs.get("api_duration") or 0.0)
-    latency_ms = max(1, int(duration_sec * 1000))
-    usage = kwargs.get("usage")
-    tok = _extract_tokens(usage)
+    latency_ms = int(duration_sec * 1000) if duration_sec > 0 else 0
+    tok = _extract_tokens(kwargs.get("usage"))
     tokens = tok["total"]
-    cost_usd = _extract_cost_usd(kwargs, usage)
-    tools_count = int(kwargs.get("assistant_tool_call_count") or 0)
-    finish_reason = str(kwargs.get("finish_reason") or "stop")
-    call_seq = int(kwargs.get("api_call_count") or 0)
-    tool_names: list[str] = []
-    asst_msg = kwargs.get("assistant_message")
-    raw_tcs = getattr(asst_msg, "tool_calls", None) if asst_msg is not None else None
-    if isinstance(raw_tcs, (list, tuple)):
-        for tc in raw_tcs[:4]:
-            fn = getattr(tc, "function", None) if not isinstance(tc, dict) else tc.get("function")
-            tname = (getattr(fn, "name", None) if not isinstance(fn, dict) else fn.get("name")) if fn is not None else None
-            if not tname and isinstance(tc, dict):
-                tname = tc.get("name")
-            if tname:
-                tool_names.append(str(tname))
 
-    fallback_ws, fallback_path, fallback_proj = _detect_workspace(platform)
+    fallback_ws, _, _ = _detect_workspace(platform)
     agent_tag = _detect_profile_agent()
     meta = _get_session_meta(sid)
     if sid:
@@ -456,55 +412,24 @@ def _post_api_request(**kwargs: Any) -> None:
             meta["model"] = model
         if provider:
             meta["provider"] = provider
+        if base_url:
+            meta["base_url"] = base_url
         _put_session_meta(sid, meta)
-
-    prompt = meta.get("prompt") or f"Hermes {platform} turn"
     ws = meta.get("workspace") or fallback_ws
-    ws_path = meta.get("workspace_path") or fallback_path
-    proj = meta.get("project") or fallback_proj
 
-    detail_parts = []
-    if call_seq > 0:
-        detail_parts.append(f"#{call_seq}")
-    if tool_names:
-        extra = f"+{tools_count - len(tool_names)}" if tools_count > len(tool_names) else ""
-        detail_parts.append(f"tools: {', '.join(tool_names)}{extra}")
-    else:
-        detail_parts.append(finish_reason)
-    detail_parts.append(f"in:{tok['input']} cache:{tok['cache_read']} out:{tok['output']}")
+    if latency_ms > 0:
+        _emit(
+            "latency",
+            {
+                "kind": "api",
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "latencyMs": latency_ms,
+                "ok": True,
+            },
+        )
 
-    task_payload: dict[str, Any] = {
-        "status": "DONE",
-        "recordKind": "main",
-        "agent": agent_tag,
-        "workspace": ws,
-        "workspacePath": ws_path,
-        "project": proj,
-        "sessionId": sid,
-        "provider": provider or model,
-        "billingProvider": provider,
-        "model": model,
-        "channel": platform.lower() or "hermes",
-        "connector": _classify_connector("", platform),
-        "title": prompt,
-        "detail": " · ".join(detail_parts),
-        "latencyMs": latency_ms,
-        "toolsCount": max(1, tools_count),
-        "apiCalls": 1,
-        "tokens": tokens,
-        "inputTokens": tok["input"],
-        "outputTokens": tok["output"],
-        "cacheReadTokens": tok["cache_read"],
-        "cacheWriteTokens": tok["cache_write"],
-        "reasoningTokens": tok["reasoning"],
-        "cacheTokens": tok["cache_total"],
-        "mode": "AUTO",
-        "source": "hermes",
-    }
-    if cost_usd > 0:
-        task_payload["costUsd"] = cost_usd
-
-    _emit("task", task_payload)
     _emit(
         "trace",
         {
@@ -533,54 +458,28 @@ def _post_auxiliary_call(**kwargs: Any) -> None:
     sid = str(kwargs.get("session_id") or "")
     aux_task = str(kwargs.get("aux_task") or "aux")
     model = str(kwargs.get("response_model") or kwargs.get("model") or "aux")
-    provider = str(kwargs.get("provider") or model)
     platform = str(kwargs.get("platform") or "cli")
-    usage = kwargs.get("usage")
-    tok = _extract_tokens(usage)
+    tok = _extract_tokens(kwargs.get("usage"))
     tokens = tok["total"]
-    cost_usd = _extract_cost_usd(kwargs, usage)
     duration_sec = float(kwargs.get("api_duration") or 0.0)
-    latency_ms = max(1, int(duration_sec * 1000))
+    latency_ms = int(duration_sec * 1000) if duration_sec > 0 else 0
     agent_tag = _detect_profile_agent()
-    fallback_ws, fallback_path, fallback_proj = _detect_workspace(platform)
     meta = _get_session_meta(sid)
-    ws = meta.get("workspace") or fallback_ws
-    ws_path = meta.get("workspace_path") or fallback_path
-    proj = meta.get("project") or fallback_proj
-    base_prompt = meta.get("prompt") or f"Hermes {platform}"
+    ws = meta.get("workspace") or _detect_workspace(platform)[0]
 
-    if tokens > 0 or cost_usd > 0:
-        aux_payload: dict[str, Any] = {
-            "status": "DONE",
-            "recordKind": "aux",
-            "agent": agent_tag,
-            "workspace": ws,
-            "workspacePath": ws_path,
-            "project": proj,
-            "sessionId": sid,
-            "provider": provider or model,
-            "billingProvider": provider,
-            "model": model,
-            "channel": platform.lower() or "hermes",
-            "connector": _classify_connector("", platform),
-            "title": f"[aux:{aux_task}] {base_prompt}",
-            "detail": f"aux:{aux_task} · in:{tok['input']} cache:{tok['cache_read']} out:{tok['output']}",
-            "latencyMs": latency_ms,
-            "toolsCount": 0,
-            "apiCalls": 1,
-            "tokens": tokens,
-            "inputTokens": tok["input"],
-            "outputTokens": tok["output"],
-            "cacheReadTokens": tok["cache_read"],
-            "cacheWriteTokens": tok["cache_write"],
-            "reasoningTokens": tok["reasoning"],
-            "cacheTokens": tok["cache_total"],
-            "mode": "AUTO",
-            "source": "hermes",
-        }
-        if cost_usd > 0:
-            aux_payload["costUsd"] = cost_usd
-        _emit("task", aux_payload)
+    if latency_ms > 0:
+        _emit(
+            "latency",
+            {
+                "kind": "api",
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "latencyMs": latency_ms,
+                "ok": True,
+            },
+        )
+    if tokens > 0:
         _broadcast_event(
             "telemetry.updated",
             {
@@ -591,7 +490,6 @@ def _post_auxiliary_call(**kwargs: Any) -> None:
                 "tokens": tokens,
             },
         )
-
     _emit(
         "trace",
         {
@@ -660,7 +558,7 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
     ws_path = meta.get("workspace_path") or fallback_path
     proj = meta.get("project") or fallback_proj
     model = meta.get("model") or "hermes"
-    provider = meta.get("provider") or model
+    vendor = resolve_vendor(model, meta.get("provider") or "", meta.get("base_url") or "")
 
     cfg = _load_config()
     matched = _match_high_risk(command, cfg)
@@ -725,26 +623,21 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "message": f"Blocked by Agent Monitor command guard: {_short(command, 80)}",
         }
 
-    # mode == "gate": write ASK task directly to embedded SQLite WAL and wait for decision
-    task_resp = _write_embedded(
-        "task",
+    # mode == "gate": write ASK approval directly to lightweight runtime.db and wait for operator decision
+    task_resp = _write_runtime(
+        "approval",
         {
             "status": "ASK",
-            "recordKind": "approval",
             "agent": agent_tag,
             "workspace": ws,
             "workspacePath": ws_path,
             "project": proj,
             "sessionId": sid,
-            "provider": provider or model,
+            "provider": vendor,
             "model": model,
             "channel": "shell",
-            "connector": "SHELL",
             "title": _short(command, 85),
             "detail": f"[{ws}] High-risk command · awaiting dashboard approval",
-            "toolsCount": 1,
-            "tokens": 0,
-            "latencyMs": 0,
             "mode": "ASK",
             "source": "hermes",
         },
@@ -753,7 +646,7 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
     if not task_resp or not isinstance(task_resp.get("record"), dict):
         return {
             "action": "approve",
-            "message": f"Agent Monitor store unavailable; confirm high-risk command: {_short(command, 80)}",
+            "message": f"Agent Monitor approval store unavailable; confirm high-risk command: {_short(command, 80)}",
         }
 
     task_id = str(task_resp["record"]["id"])
@@ -771,8 +664,8 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
 
     timeout_ms = max(2000, min(26000, int(cfg.get("approval_timeout_ms") or 25000)))
     try:
-        store = _get_embedded_store(cfg)
-        wait_resp = store.wait_for_approval(task_id, timeout_ms=timeout_ms)
+        rt = _get_runtime_store(cfg)
+        wait_resp = rt.wait_for_approval(task_id, timeout_ms=timeout_ms)
     except Exception:
         wait_resp = None
     decision = (wait_resp or {}).get("decision", "timeout")
@@ -812,9 +705,8 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "message": f"Denied by operator on Agent Monitor dashboard ({task_id}).",
         }
 
-    # Resolve timed-out ASK row immediately so no ghost pending alert remains stuck on screen.
     on_timeout = str(cfg.get("on_timeout") or "escalate").lower()
-    _write_embedded(
+    _write_runtime(
         "expire",
         {"taskId": task_id, "outcome": on_timeout, "note": f"timeout:{on_timeout}"},
         cfg,
@@ -837,7 +729,7 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
 def _post_tool_call(**kwargs: Any) -> None:
     tool_name = str(kwargs.get("tool_name") or "tool")
     args = kwargs.get("args") if isinstance(kwargs.get("args"), dict) else {}
-    duration_ms = int(kwargs.get("duration_ms") or 120)
+    duration_ms = int(kwargs.get("duration_ms") or 0)
     sid = str(kwargs.get("session_id") or "")
     result = kwargs.get("result")
     ok = not (isinstance(result, str) and result.lstrip().lower().startswith("error"))
@@ -847,19 +739,20 @@ def _post_tool_call(**kwargs: Any) -> None:
     ws = meta.get("workspace") or _detect_workspace(platform)[0]
 
     connector = _classify_connector(tool_name, platform)
-    _emit(
-        "connector",
-        {
-            "agent": agent_tag,
-            "workspace": ws,
-            "sessionId": sid,
-            "connector": connector,
-            "latencyMs": max(1, duration_ms),
-            "ok": ok,
-            "action": tool_name,
-            "source": "hermes",
-        },
-    )
+    if duration_ms > 0:
+        _emit(
+            "latency",
+            {
+                "kind": "tool",
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "connector": connector,
+                "toolName": tool_name,
+                "latencyMs": duration_ms,
+                "ok": ok,
+            },
+        )
 
     command = _extract_shell_command(tool_name, args)
     if command:
@@ -870,7 +763,7 @@ def _post_tool_call(**kwargs: Any) -> None:
                 "workspace": ws,
                 "sessionId": sid,
                 "action": "exec" if ok else "lock",
-                "message": f"$ {_short(command, 65)} ({duration_ms}ms)",
+                "message": f"$ {_short(command, 65)}" + (f" ({duration_ms}ms)" if duration_ms > 0 else ""),
                 "source": "hermes",
             },
         )
@@ -882,7 +775,7 @@ def _post_tool_call(**kwargs: Any) -> None:
                 "workspace": ws,
                 "sessionId": sid,
                 "action": "read" if "read" in tool_name or "search" in tool_name else "write",
-                "message": f"{tool_name} ({connector}) · {duration_ms}ms",
+                "message": f"{tool_name} ({connector})" + (f" · {duration_ms}ms" if duration_ms > 0 else ""),
                 "source": "hermes",
             },
         )
@@ -900,27 +793,22 @@ def _pre_approval_request(**kwargs: Any) -> None:
     ws_path = meta.get("workspace_path") or fallback_path
     proj = meta.get("project") or fallback_proj
     model = str(kwargs.get("model") or meta.get("model") or "hermes-approval")
-    provider = str(kwargs.get("provider") or meta.get("provider") or model or "OTHER")
+    vendor = resolve_vendor(model, kwargs.get("provider") or meta.get("provider") or "", meta.get("base_url") or "")
 
-    resp = _write_embedded(
-        "task",
+    resp = _write_runtime(
+        "approval",
         {
             "status": "ASK",
-            "recordKind": "approval",
             "agent": agent_tag,
             "workspace": ws,
             "workspacePath": ws_path,
             "project": proj,
             "sessionId": sid,
-            "provider": provider,
+            "provider": vendor,
             "model": model,
             "channel": surface,
-            "connector": "SHELL",
             "title": command,
             "detail": f"Hermes native approval ({surface})",
-            "toolsCount": 1,
-            "tokens": 0,
-            "latencyMs": 0,
             "mode": "ASK",
             "source": "hermes",
         },

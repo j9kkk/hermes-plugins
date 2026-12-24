@@ -1,9 +1,9 @@
 """Self-contained embedded Python backend for the Hermes Agent Monitor plugin.
 
-Provides a zero-dependency SQLite (WAL) telemetry store, official model pricing
-engine, cross-profile Hermes project registry, and idempotent Hermes history &
-Kanban board importers so the plugin works out-of-the-box after Git install
-without running any external server process.
+Reads Hermes's native SQLite databases (``state.db``, ``projects.db``,
+``kanban.db``) strictly in read-only mode as the single source of truth for
+all telemetry and cost analytics, paired with a tiny runtime control-plane
+store (``runtime.db``) for cross-process command approvals and live traces.
 """
 from __future__ import annotations
 
@@ -12,9 +12,21 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from .config import DEFAULT_PLUGIN_CONFIG, load_effective_config
+from .config import (
+    DEFAULT_HIGH_RISK_PATTERNS,
+    DEFAULT_PLUGIN_CONFIG,
+    get_env_overrides,
+    load_effective_config,
+    save_user_settings,
+)
 from .events import emit_plugin_event
-from .pricing import DEFAULT_PRICING_CONFIG, PricingEngine, canonicalize_model
+from .importers import (
+    compute_source_fingerprint,
+    import_hermes_history,
+    import_kanban_boards,
+    sync_all_hermes_data,
+)
+from .pricing import DEFAULT_PRICING_CONFIG, PricingEngine, canonicalize_model, resolve_vendor
 from .projects import (
     ProjectRegistry,
     canonicalize_project_key,
@@ -22,17 +34,13 @@ from .projects import (
     extract_project_from_path,
     load_hermes_project_registry,
 )
+from .raw_reader import RawHermesReader, normalize_workspace
+from .runtime_state import RuntimeStateStore, classify_connector
 from .store import (
     TelemetryStore,
     normalize_connector,
     normalize_provider,
-    normalize_workspace,
     parse_time_range,
-)
-from .importers import (
-    import_hermes_history,
-    import_kanban_boards,
-    sync_all_hermes_data,
 )
 
 
@@ -52,7 +60,7 @@ def resolve_data_dir(
     data_dir: Optional[str] = None,
     hermes_home: Optional[str] = None,
 ) -> Path:
-    """Resolve persistent storage directory for embedded telemetry.db & pricing.json."""
+    """Resolve persistent storage directory for pricing.json, settings.json & runtime.db."""
     explicit = (data_dir or os.getenv("AGENT_MONITOR_DATA_DIR") or "").strip()
     if explicit:
         return Path(explicit).expanduser()
@@ -60,16 +68,22 @@ def resolve_data_dir(
 
 
 __all__ = [
+    "DEFAULT_HIGH_RISK_PATTERNS",
     "DEFAULT_PLUGIN_CONFIG",
     "DEFAULT_PRICING_CONFIG",
     "PricingEngine",
     "ProjectRegistry",
+    "RawHermesReader",
+    "RuntimeStateStore",
     "TelemetryStore",
     "canonicalize_model",
     "canonicalize_project_key",
+    "classify_connector",
+    "compute_source_fingerprint",
     "emit_plugin_event",
     "extract_project_from_git_root",
     "extract_project_from_path",
+    "get_env_overrides",
     "import_hermes_history",
     "import_kanban_boards",
     "load_effective_config",
@@ -80,5 +94,7 @@ __all__ = [
     "parse_time_range",
     "resolve_data_dir",
     "resolve_hermes_root",
+    "resolve_vendor",
+    "save_user_settings",
     "sync_all_hermes_data",
 ]

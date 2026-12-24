@@ -48,12 +48,16 @@ Full native **Hermes Light** theme support with expandable Kanban task chains sh
   - **Profiles**: Spend distribution by Hermes agent profile (`default`, `research`, `devops`, etc.).
   - **Kanban Chains**: Recursive parent-child Kanban card cost rollup with automatic session deduplication.
   - **Sessions**: Per-session call timeline drill-down with one-click jump back to the native Hermes conversation.
-  - **Official Pricing Editor**: Inspect and customize provider rates and channel discounts with instant historical recalculation.
-- **Three Surfaces, Zero External Services**:
-  - **Built-in Embedded Backend (`agent_monitor_core/`)**: Zero-dependency Python stdlib SQLite (WAL) store, official pricing engine, and automatic read-only Hermes history / Kanban importer — works immediately after Git install with no separate daemon or Node.js process required.
+- **Standalone Plugin Settings (`SETTINGS`)**:
+  - **Guard & Approvals**: Switch between `observe`, `gate`, and `block`, customize approval timeout, fallback action, log retention, and high-risk shell regex patterns with live validation.
+  - **Model Pricing & FX**: Customize USD/CNY exchange rate, channel multipliers, and per-model token rates (including adding custom models) with instantaneous live recalculation.
+  - **Surfaces & Data Sources**: Toggle native Desktop surfaces, configure project aliases/ignored workspaces, and inspect direct read-only raw DB diagnostics.
+- **Three Surfaces, Zero External Services & Zero Ledger Duplication**:
+  - **Direct Read-Only Analytics (`agent_monitor_core/raw_reader.py`)**: Reads Hermes's native `state.db`, `projects.db`, and `kanban.db` strictly in `?mode=ro` with per-file stat caching and dynamic original-vendor resolution — zero duplicate historical database.
+  - **Lightweight Runtime Control Plane (`agent_monitor_core/runtime_state.py`)**: Stores only ephemeral cross-process `gate` approvals, live Command Guard sandbox logs, live Decision Traces, and observed hook latencies in a compact `runtime.db`.
   - **Hermes Desktop (`desktop/plugin.js`)**: Native ESM plugin built exclusively on `@hermes/plugin-sdk` and React.
   - **Hermes Web Dashboard (`dashboard/dist/index.js`)**: Auto-synced IIFE bundle using `window.__HERMES_PLUGIN_SDK__`.
-  - **Dashboard API (`dashboard/plugin_api.py`)**: FastAPI `APIRouter` serving the embedded store directly (reusing Hermes authentication so remote SSH hosts work out-of-the-box from local Desktop), with incremental watermark synchronization and zero external network proxying.
+  - **Dashboard API (`dashboard/plugin_api.py`)**: FastAPI `APIRouter` serving direct raw-DB analytics and `GET/PUT /settings` (reusing Hermes authentication so remote SSH hosts work out-of-the-box from local Desktop), with zero external network proxying.
 
 ---
 
@@ -89,8 +93,8 @@ hermes plugins enable agent-monitor
 
 ## Reading the Interface
 
-- **LIVE HUD vs COST Ledger**: Switch between live operational telemetry (`LIVE HUD`) and historical cost analytics (`COST 成本账本`) from the top bar, or click the `EST. COST` KPI pill.
-- **Time Range & Facets**: Filter by `LIVE` (rolling 15m stream), `15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `ALL`, or custom timestamps, combined with Workspace, Provider (`CLAUDE` / `GPT` / `GEMINI` / `LOCAL`), Model, Agent profile, and full-text search.
+- **LIVE HUD / COST Ledger / SETTINGS**: Switch between live operational telemetry (`LIVE HUD`), historical cost analytics (`COST 成本账本`), and plugin configuration (`SETTINGS 插件配置`) from the top bar, statusbar popover, or `⌘K` command palette.
+- **Time Range & Facets**: Filter by `LIVE` (rolling 15m stream), `15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `ALL`, or custom timestamps, combined with Project, dynamic Original Vendor (`DEEPSEEK` / `GOOGLE` / `OPENAI` / `ANTHROPIC` / `MINIMAX` / `ZHIPU` / `LOCAL` / ...), Model, Agent profile, and full-text search.
 - **Theme & Currency**: Cycle between **Hermes Dark**, **Hermes Light**, and **Classic HUD** themes, and toggle currency display between **USD ($)** and **CNY (¥)**.
 - **Approval Callout (`ASK` status)**: In `gate` mode, commands matching configured high-risk patterns appear at the top of Live Tasks and beside the 3D funnel core with **Approve** and **Deny** actions.
 
@@ -102,7 +106,7 @@ Configure defaults via Hermes native plugin settings (`plugin.yaml` `config_sche
 
 | Setting | Env Override | Default | Description |
 | --- | --- | --- | --- |
-| `data_dir` | `AGENT_MONITOR_DATA_DIR` | `~/.hermes/agent-monitor` | Storage directory for embedded `telemetry.db` and `pricing.json` |
+| `data_dir` | `AGENT_MONITOR_DATA_DIR` | `~/.hermes/agent-monitor` | Storage directory for `settings.json`, `pricing.json`, and lightweight `runtime.db` |
 | `approval_mode` | `AGENT_MONITOR_APPROVAL_MODE` | `observe` | High-risk command policy: `observe` (read-only), `gate` (interactive approval), or `block` (deny) |
 | `approval_timeout_ms` | — | `25000` | Wait timeout in `gate` mode (ms); kept strictly below Hermes's 30s hook limit |
 | `on_timeout` | — | `escalate` | Action on `gate` timeout: `escalate` (defer to Hermes native approval), `allow`, or `block` |
@@ -118,7 +122,7 @@ Configure defaults via Hermes native plugin settings (`plugin.yaml` `config_sche
 
 Before installing, please review what this plugin reads, stores, and communicates with:
 
-- **Local Embedded Storage Only**: Both the Python hooks (`__init__.py`) and the Dashboard API (`dashboard/plugin_api.py`) store telemetry locally in `~/.hermes/agent-monitor/telemetry.db` (SQLite WAL) and `pricing.json`, and read Hermes's own `state.db`, `projects.db`, and `kanban/boards/*/kanban.db` strictly in read-only mode with incremental watermark sync. The plugin makes **zero network calls** (no external servers, no telemetry, no local HTTP probes) and performs **no OS hardware/memory probing**.
+- **Direct Read-Only Raw DB + Tiny Control Plane**: Analytics read Hermes's native `state.db`, `projects.db`, and `kanban/boards/*/kanban.db` strictly in read-only mode (`?mode=ro`) with per-file stat caching — no historical `telemetry.db` copy is created. Only `settings.json`, `pricing.json`, and a tiny `runtime.db` (cross-process `gate` approvals, live Decision Traces, Command Guard sandbox logs, and real observed latencies) are persisted under `~/.hermes/agent-monitor`. The plugin makes **zero network calls** (no external servers, no telemetry, no local HTTP probes) and performs **no OS hardware/memory probing**.
 - **Hook Observation**: Registers 11 Hermes Agent lifecycle hooks (`on_session_start`, `on_session_end`, `pre_llm_call`, `post_llm_call`, `post_api_request`, `post_auxiliary_call`, `api_request_error`, `pre_tool_call`, `post_tool_call`, `pre_approval_request`, `post_approval_response`) to emit session metadata, token usage counts, latency, tool names, and shell command audit summaries asynchronously on a background queue.
 - **Approval Respect**: Defaults to read-only `observe` mode and never auto-approves or bypasses Hermes's native approval system. In optional `gate` mode, timeouts default to `escalate`, handing control back to Hermes native approval.
 - **Credentials**: Never reads `.env`, `auth.json`, API keys, OAuth tokens, or external credential stores.

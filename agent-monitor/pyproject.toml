@@ -1,6 +1,6 @@
 [project]
 name = "hermes-plugin-agent-monitor"
-version = "1.6.1"
+version = "1.7.0"
 description = "Real-time AI Agent telemetry HUD & multi-dimensional cost ledger plugin for Hermes Agent."
 readme = "README.md"
 license = "MIT"

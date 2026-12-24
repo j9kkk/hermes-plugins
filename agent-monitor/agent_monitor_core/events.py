@@ -20,7 +20,7 @@ _throttle_lock = threading.Lock()
 _last_emit_ts: dict[str, float] = {}
 
 # Critical approval events bypass throttling so operators see them immediately.
-_IMMEDIATE_EVENTS = frozenset({"approval.pending", "approval.decided", "settings.updated"})
+_IMMEDIATE_EVENTS = frozenset({"approval.pending", "approval.decided", "settings.changed", "settings.updated"})
 
 
 def emit_plugin_event(

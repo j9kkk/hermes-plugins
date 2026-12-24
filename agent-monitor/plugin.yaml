@@ -2,7 +2,7 @@ manifest_version: 2
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: "1.6.1"
+version: "1.7.0"
 author: j9kkk
 license: MIT
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
@@ -37,7 +37,7 @@ config_schema:
     type: string
     default: ""
     label: "Storage directory"
-    description: "Optional storage directory for embedded telemetry.db and pricing.json (defaults to ~/.hermes/agent-monitor; overridden by AGENT_MONITOR_DATA_DIR)."
+    description: "Optional storage directory for pricing.json, settings.json, and lightweight runtime.db (defaults to ~/.hermes/agent-monitor; overridden by AGENT_MONITOR_DATA_DIR)."
   approval_mode:
     type: string
     default: "observe"
