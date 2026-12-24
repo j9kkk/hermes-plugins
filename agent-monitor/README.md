@@ -53,7 +53,7 @@ Full native **Hermes Light** theme support with expandable Kanban task chains sh
   - **Built-in Embedded Backend (`agent_monitor_core/`)**: Zero-dependency Python stdlib SQLite (WAL) store, official pricing engine, and automatic read-only Hermes history / Kanban importer — works immediately after Git install with no separate daemon or Node.js process required.
   - **Hermes Desktop (`desktop/plugin.js`)**: Native ESM plugin built exclusively on `@hermes/plugin-sdk` and React.
   - **Hermes Web Dashboard (`dashboard/dist/index.js`)**: Auto-synced IIFE bundle using `window.__HERMES_PLUGIN_SDK__`.
-  - **Dashboard API (`dashboard/plugin_api.py`)**: FastAPI `APIRouter` serving the embedded store directly (reusing Hermes authentication so remote SSH hosts work out-of-the-box from local Desktop), with optional external URL forwarding via `AGENT_MONITOR_URL`.
+  - **Dashboard API (`dashboard/plugin_api.py`)**: FastAPI `APIRouter` serving the embedded store directly (reusing Hermes authentication so remote SSH hosts work out-of-the-box from local Desktop), with incremental watermark synchronization and zero external network proxying.
 
 ---
 
@@ -98,16 +98,19 @@ hermes plugins enable agent-monitor
 
 ## Configuration
 
-Configure defaults in `config.json` (or via Hermes plugin settings), with optional environment variable overrides:
+Configure defaults via Hermes native plugin settings (`plugin.yaml` `config_schema` / `~/.hermes/config.yaml`), with optional environment variable overrides:
 
 | Setting | Env Override | Default | Description |
 | --- | --- | --- | --- |
-| `endpoint` | `AGENT_MONITOR_URL` | `""` (embedded) | Optional external Agent Monitor HTTP URL; leave empty to use the built-in embedded SQLite backend |
 | `data_dir` | `AGENT_MONITOR_DATA_DIR` | `~/.hermes/agent-monitor` | Storage directory for embedded `telemetry.db` and `pricing.json` |
 | `approval_mode` | `AGENT_MONITOR_APPROVAL_MODE` | `observe` | High-risk command policy: `observe` (read-only), `gate` (interactive approval), or `block` (deny) |
 | `approval_timeout_ms` | — | `25000` | Wait timeout in `gate` mode (ms); kept strictly below Hermes's 30s hook limit |
 | `on_timeout` | — | `escalate` | Action on `gate` timeout: `escalate` (defer to Hermes native approval), `allow`, or `block` |
-| `high_risk_patterns` | — | See `config.json` | Regular expressions matching destructive shell commands (recursive force deletes, force pushes, unsafe permission changes, piped remote shell scripts, etc.) |
+| `retention_days` | — | `90` | Retention window in days for verbose traces, sandbox logs, and connector logs (`0` disables pruning; cost ledger tasks are preserved) |
+| `high_risk_patterns` | — | Built-in defaults | Regular expressions matching destructive shell commands (recursive force deletes, force pushes, unsafe permission changes, piped remote shell scripts, etc.) |
+| `show_statusbar_chip` | — | `true` | Show the live cost/approval chip and quick popover in the Hermes Desktop status bar |
+| `show_kanban_badges` | — | `true` | Paint per-card and chain cost/token badges on native Hermes Kanban board cards |
+| `show_session_badges` | — | `true` | Show compact per-session cost or pending approval tags on sidebar session rows |
 
 ---
 
@@ -115,23 +118,21 @@ Configure defaults in `config.json` (or via Hermes plugin settings), with option
 
 Before installing, please review what this plugin reads, stores, and communicates with:
 
-- **Local Embedded Storage Only**: By default, both the Python hooks (`__init__.py`) and the Dashboard API (`dashboard/plugin_api.py`) store telemetry locally in `~/.hermes/agent-monitor/telemetry.db` (SQLite WAL) and `pricing.json`, and read Hermes's own `state.db`, `projects.db`, and `kanban/boards/*/kanban.db` strictly in read-only mode. The plugin makes **no calls to external third-party servers** and collects **no remote analytics or telemetry** (optional local loopback probe to `http://127.0.0.1:11434` detects local Ollama status; optional external forwarding only happens if the user explicitly configures `endpoint` or `AGENT_MONITOR_URL`).
+- **Local Embedded Storage Only**: Both the Python hooks (`__init__.py`) and the Dashboard API (`dashboard/plugin_api.py`) store telemetry locally in `~/.hermes/agent-monitor/telemetry.db` (SQLite WAL) and `pricing.json`, and read Hermes's own `state.db`, `projects.db`, and `kanban/boards/*/kanban.db` strictly in read-only mode with incremental watermark sync. The plugin makes **zero network calls** (no external servers, no telemetry, no local HTTP probes) and performs **no OS hardware/memory probing**.
 - **Hook Observation**: Registers 11 Hermes Agent lifecycle hooks (`on_session_start`, `on_session_end`, `pre_llm_call`, `post_llm_call`, `post_api_request`, `post_auxiliary_call`, `api_request_error`, `pre_tool_call`, `post_tool_call`, `pre_approval_request`, `post_approval_response`) to emit session metadata, token usage counts, latency, tool names, and shell command audit summaries asynchronously on a background queue.
 - **Approval Respect**: Defaults to read-only `observe` mode and never auto-approves or bypasses Hermes's native approval system. In optional `gate` mode, timeouts default to `escalate`, handing control back to Hermes native approval.
 - **Credentials**: Never reads `.env`, `auth.json`, API keys, OAuth tokens, or external credential stores.
-- **Desktop Storage**: The Desktop UI (`desktop/plugin.js`) uses only `@hermes/plugin-sdk` (`ctx.rest`, `ROUTES_AREA`, `SIDEBAR_NAV_AREA`, `host`) and saves only UI display preferences (selected theme) in local storage.
+- **Desktop Storage**: The Desktop UI (`desktop/plugin.js`) uses only `@hermes/plugin-sdk` (`ctx.rest`, `ctx.onEvent`, `ctx.os.notify`, `ROUTES_AREA`, `SIDEBAR_NAV_AREA`, `STATUSBAR_AREAS`, `KANBAN_CARD_AREAS`, `SESSION_ROW_AREAS`, `PALETTE_AREA`, `atom`, `useValue`, `host`) and saves only UI display preferences (selected theme, USD/CNY currency, and EN/ZH language) in local storage.
 - **Screenshots**: All screenshots in this README and catalog listing were captured using synthetic sample data.
 
 ---
 
 ## Development & Validation
 
-When editing `desktop/plugin.js`, regenerate the Web Dashboard bundle and run the full validation suite:
+When editing `ui-src/*.js`, regenerate both Desktop ESM and Web Dashboard IIFE bundles and run the full validation suite:
 
 ```bash
-node scripts/sync-web-plugin.mjs
-node --check desktop/plugin.js
-node --check dashboard/dist/index.js
+node scripts/build-ui.mjs
 python3 ../scripts/check-plugin-spec.py agent-monitor
 hermes plugins validate .
 pytest tests -q

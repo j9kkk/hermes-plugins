@@ -12,10 +12,13 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from .config import DEFAULT_PLUGIN_CONFIG, load_effective_config
+from .events import emit_plugin_event
 from .pricing import DEFAULT_PRICING_CONFIG, PricingEngine, canonicalize_model
 from .projects import (
     ProjectRegistry,
     canonicalize_project_key,
+    extract_project_from_git_root,
     extract_project_from_path,
     load_hermes_project_registry,
 )
@@ -57,15 +60,19 @@ def resolve_data_dir(
 
 
 __all__ = [
+    "DEFAULT_PLUGIN_CONFIG",
     "DEFAULT_PRICING_CONFIG",
     "PricingEngine",
     "ProjectRegistry",
     "TelemetryStore",
     "canonicalize_model",
     "canonicalize_project_key",
+    "emit_plugin_event",
+    "extract_project_from_git_root",
     "extract_project_from_path",
     "import_hermes_history",
     "import_kanban_boards",
+    "load_effective_config",
     "load_hermes_project_registry",
     "normalize_connector",
     "normalize_provider",

@@ -12,16 +12,6 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
-PROJECT_ALIASES: dict[str, str] = {
-    "nebulashell": "nebula-shell",
-    "aihud": "ai-hud",
-    "purenav": "pure-nav",
-    "iphotoer": "iphotoer",
-    "opendesign": "open-design",
-    "dotamoment": "dota-moment",
-    "shapedesigner": "shape-designer",
-}
-
 NON_PROJECT_NAMES: frozenset[str] = frozenset(
     {
         "",
@@ -53,10 +43,16 @@ NON_PROJECT_NAMES: frozenset[str] = frozenset(
         "project",
         "projects",
         "work",
+        "workspace",
+        "workspaces",
+        "repo",
         "repos",
-        "t3-scratch",
-        "open-design",
-        "hermes-smoke",
+        "code",
+        "dev",
+        "src",
+        "git",
+        "github",
+        "gitlab",
     }
 )
 
@@ -64,18 +60,27 @@ _CAMEL_1 = re.compile(r"([a-z0-9])([A-Z])")
 _CAMEL_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _SEP_RE = re.compile(r"[\s_]+")
 _DASH_RE = re.compile(r"-+")
-_TMP_RE = re.compile(r"^/(private/)?tmp(/|$)", re.IGNORECASE)
-_HOME_RE = re.compile(r"^/(home|Users)/[^/]+$", re.IGNORECASE)
-_PROJ_ROOT_RE = re.compile(r"^/(home|Users)/[^/]+/(project|projects|work|repos)$", re.IGNORECASE)
+_TMP_RE = re.compile(
+    r"^(?:(?:[a-zA-Z]:)?/(?:private/)?tmp(?:/|$)|/var/folders(?:/|$)|[a-zA-Z]:/(?:Windows/)?Temp(?:/|$)|.*/AppData/Local/Temp(?:/|$))",
+    re.IGNORECASE,
+)
+_HOME_RE = re.compile(r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+$", re.IGNORECASE)
+_PROJ_ROOT_RE = re.compile(
+    r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)$",
+    re.IGNORECASE,
+)
 _HERMES_DIR_RE = re.compile(r"/\.hermes(/profiles/[^/]+)?(/cache/.*)?$", re.IGNORECASE)
 _HERMES_PROFILE_RE = re.compile(r"/\.hermes/profiles/[^/]+(/.*)?$", re.IGNORECASE)
-_ORCA_RE = re.compile(r"/\.orca(/|$)", re.IGNORECASE)
 _KANBAN_PATH_RE = re.compile(r"/kanban/boards/([^/]+)(?:/|$)", re.IGNORECASE)
-_PROJ_PATH_RE = re.compile(r"/(?:project|projects|work|repos)/([^/]+)(?:/.*)?$", re.IGNORECASE)
+_PROJ_PATH_RE = re.compile(
+    r"/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)/([^/]+)(?:/.*)?$",
+    re.IGNORECASE,
+)
 _WT_PATH_RE = re.compile(r"/([^/]+)/\.?worktrees/[^/]+(?:/.*)?$", re.IGNORECASE)
+_DRIVE_ROOT_RE = re.compile(r"^[a-zA-Z]:/?$")
 
 
-def canonicalize_project_key(raw: Any) -> str:
+def canonicalize_project_key(raw: Any, aliases: Optional[dict[str, str]] = None) -> str:
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -86,7 +91,9 @@ def canonicalize_project_key(raw: Any) -> str:
     kebab = _SEP_RE.sub("-", kebab)
     kebab = _DASH_RE.sub("-", kebab).strip("-").lower()
     compact = kebab.replace("-", "")
-    return (PROJECT_ALIASES.get(compact) or kebab or "")[:48]
+    if aliases and compact in aliases:
+        return str(aliases[compact])[:48]
+    return (kebab or "")[:48]
 
 
 def clean_posix_path(raw_path: Any = "") -> str:
@@ -94,7 +101,7 @@ def clean_posix_path(raw_path: Any = "") -> str:
 
 
 def is_non_project_path(clean: str) -> bool:
-    if not clean or clean == "/":
+    if not clean or clean == "/" or _DRIVE_ROOT_RE.match(clean):
         return True
     if _TMP_RE.search(clean):
         return True
@@ -106,38 +113,65 @@ def is_non_project_path(clean: str) -> bool:
         return True
     if _HERMES_PROFILE_RE.search(clean):
         return True
-    if _ORCA_RE.search(clean):
-        return True
-    if "/.t3/scratch/" in clean:
-        return True
-    if "Open Design/namespaces" in clean:
-        return True
     return False
 
 
-def extract_project_from_path(raw_path: Any = "") -> str:
+def extract_project_from_path(
+    raw_path: Any = "",
+    *,
+    aliases: Optional[dict[str, str]] = None,
+    ignored_names: Optional[set[str]] = None,
+) -> str:
     clean = clean_posix_path(raw_path)
-    if not clean or clean == "/":
+    if not clean or clean == "/" or _DRIVE_ROOT_RE.match(clean):
         return ""
 
     km = _KANBAN_PATH_RE.search(clean)
     if km:
-        return canonicalize_project_key(km.group(1))
+        key = canonicalize_project_key(km.group(1), aliases=aliases)
+        return "" if (key in NON_PROJECT_NAMES or (ignored_names and key in ignored_names)) else key
 
     if is_non_project_path(clean):
         return ""
 
-    pm = _PROJ_PATH_RE.search(clean)
-    if pm:
-        key = canonicalize_project_key(pm.group(1))
-        return "" if key in NON_PROJECT_NAMES else key
-
     wm = _WT_PATH_RE.search(clean)
     if wm:
-        key = canonicalize_project_key(wm.group(1))
-        return "" if key in NON_PROJECT_NAMES else key
+        key = canonicalize_project_key(wm.group(1), aliases=aliases)
+        return "" if (key in NON_PROJECT_NAMES or (ignored_names and key in ignored_names)) else key
+
+    pm = _PROJ_PATH_RE.search(clean)
+    if pm:
+        key = canonicalize_project_key(pm.group(1), aliases=aliases)
+        return "" if (key in NON_PROJECT_NAMES or (ignored_names and key in ignored_names)) else key
 
     return ""
+
+
+def extract_project_from_git_root(
+    raw_path: Any = "",
+    *,
+    aliases: Optional[dict[str, str]] = None,
+    ignored_names: Optional[set[str]] = None,
+) -> str:
+    """Resolve a project key from an explicit Git repository root path anywhere on disk."""
+    clean = clean_posix_path(raw_path)
+    if not clean or is_non_project_path(clean):
+        return ""
+
+    from_structured = extract_project_from_path(clean, aliases=aliases, ignored_names=ignored_names)
+    if from_structured:
+        return from_structured
+
+    parts = [p for p in clean.split("/") if p and not re.fullmatch(r"[a-zA-Z]:", p)]
+    if not parts:
+        return ""
+    base = parts[-1]
+    if base.startswith("."):
+        return ""
+    key = canonicalize_project_key(base, aliases=aliases)
+    if not key or key in NON_PROJECT_NAMES or key.startswith(("~", ".")) or (ignored_names and key in ignored_names):
+        return ""
+    return key
 
 
 def _open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
@@ -180,6 +214,8 @@ class ProjectRegistry:
         by_project_id: dict[str, str],
         by_board_slug: dict[str, str],
         folder_entries: list[tuple[str, str, str]],
+        aliases: Optional[dict[str, str]] = None,
+        ignored_names: Optional[set[str]] = None,
     ) -> None:
         self.hermes_home = hermes_home
         self.profile_names = profile_names
@@ -187,14 +223,16 @@ class ProjectRegistry:
         self.by_project_id = by_project_id
         self.by_board_slug = by_board_slug
         self.folder_entries = folder_entries
+        self.aliases = dict(aliases or {})
+        self.ignored_names = set(ignored_names or ())
 
     def is_non_project_name(self, name: Any) -> bool:
-        key = canonicalize_project_key(name)
+        key = canonicalize_project_key(name, aliases=self.aliases)
         if not key:
             return True
-        if key in NON_PROJECT_NAMES:
+        if key in NON_PROJECT_NAMES or key in self.ignored_names:
             return True
-        if key.startswith("~") or key.startswith(".") or key.startswith("orca-"):
+        if key.startswith("~") or key.startswith("."):
             return True
         if key in self.profile_names and key not in self.projects_by_key:
             return True
@@ -208,7 +246,7 @@ class ProjectRegistry:
         b = str(board_slug or "").strip().lower()
         if not b:
             return ""
-        return self.by_board_slug.get(b) or canonicalize_project_key(b)
+        return self.by_board_slug.get(b) or canonicalize_project_key(b, aliases=self.aliases)
 
     def resolve_folder_path(self, raw_path: Any) -> str:
         clean = clean_posix_path(raw_path)
@@ -230,19 +268,29 @@ class ProjectRegistry:
         *,
         project_id: str = "",
         workspace_path: str = "",
+        git_repo_root: str = "",
         board: str = "",
     ) -> str:
         from_pid = self.resolve_project_id(project_id)
-        if from_pid:
+        if from_pid and not self.is_non_project_name(from_pid):
             return from_pid
 
-        from_folder = self.resolve_folder_path(workspace_path)
-        if from_folder:
+        from_folder = self.resolve_folder_path(git_repo_root) or self.resolve_folder_path(workspace_path)
+        if from_folder and not self.is_non_project_name(from_folder):
             return from_folder
 
-        from_path = extract_project_from_path(workspace_path)
+        from_path = extract_project_from_path(
+            workspace_path, aliases=self.aliases, ignored_names=self.ignored_names
+        )
         if from_path and not self.is_non_project_name(from_path):
             return from_path
+
+        if git_repo_root:
+            from_git = extract_project_from_git_root(
+                git_repo_root, aliases=self.aliases, ignored_names=self.ignored_names
+            )
+            if from_git and not self.is_non_project_name(from_git):
+                return from_git
 
         if board:
             from_board = self.resolve_board(board)
@@ -250,10 +298,6 @@ class ProjectRegistry:
                 return from_board
 
         return ""
-
-    def get_display_name(self, key: str) -> str:
-        entry = self.projects_by_key.get(key)
-        return str(entry["displayName"]) if entry else key
 
     def list_projects(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -273,10 +317,17 @@ class ProjectRegistry:
         return out
 
 
-def load_hermes_project_registry(hermes_home: Optional[str | Path] = None) -> ProjectRegistry:
+def load_hermes_project_registry(
+    hermes_home: Optional[str | Path] = None,
+    *,
+    aliases: Optional[dict[str, str]] = None,
+    ignored_names: Optional[set[str] | list[str]] = None,
+) -> ProjectRegistry:
     root = Path(hermes_home or os.getenv("HERMES_HOME") or (Path.home() / ".hermes")).expanduser()
     profile_homes = _discover_profile_homes(root)
     profile_names = {p.lower() for p, _ in profile_homes}
+    alias_map = dict(aliases or {})
+    ignored_set = {str(x).strip().lower() for x in (ignored_names or ()) if str(x).strip()}
 
     projects_by_key: dict[str, dict[str, Any]] = {}
     by_project_id: dict[str, str] = {}
@@ -343,10 +394,17 @@ def load_hermes_project_registry(hermes_home: Optional[str | Path] = None) -> Pr
                         agents_by_pid.setdefault(str(a["project_id"]), []).append(str(a["profile"]).lower())
 
             for r in rows:
-                path_key = extract_project_from_path(r["primary_path"] or "")
-                slug_key = canonicalize_project_key(r["slug"] or r["name"] or "")
+                path_key = extract_project_from_path(
+                    r["primary_path"] or "", aliases=alias_map, ignored_names=ignored_set
+                )
+                slug_key = canonicalize_project_key(r["slug"] or r["name"] or "", aliases=alias_map)
                 project_key = path_key or slug_key
-                if not project_key or project_key in NON_PROJECT_NAMES or project_key in profile_names:
+                if (
+                    not project_key
+                    or project_key in NON_PROJECT_NAMES
+                    or project_key in ignored_set
+                    or project_key in profile_names
+                ):
                     continue
                 entry = ensure_project(
                     project_key,
@@ -392,8 +450,13 @@ def load_hermes_project_registry(hermes_home: Optional[str | Path] = None) -> Pr
             if not kb_path.is_file():
                 continue
             board_slug = ent.name.lower()
-            project_key = by_board_slug.get(board_slug) or canonicalize_project_key(board_slug)
-            if not project_key or project_key in NON_PROJECT_NAMES or project_key in profile_names:
+            project_key = by_board_slug.get(board_slug) or canonicalize_project_key(board_slug, aliases=alias_map)
+            if (
+                not project_key
+                or project_key in NON_PROJECT_NAMES
+                or project_key in ignored_set
+                or project_key in profile_names
+            ):
                 continue
             entry = ensure_project(project_key, displayName=project_key)
             assert entry is not None
@@ -427,4 +490,6 @@ def load_hermes_project_registry(hermes_home: Optional[str | Path] = None) -> Pr
         by_project_id=by_project_id,
         by_board_slug=by_board_slug,
         folder_entries=folder_entries,
+        aliases=alias_map,
+        ignored_names=ignored_set,
     )

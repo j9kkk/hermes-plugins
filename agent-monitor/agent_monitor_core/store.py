@@ -1,13 +1,11 @@
 """Thread-safe, multi-process WAL SQLite telemetry store for Agent Monitor.
 
-Provides complete parity with the standalone Agent Monitor store using Python's
-standard library ``sqlite3`` only (zero third-party dependencies).
+Runs 100% embedded using Python's standard library ``sqlite3`` only (zero
+third-party dependencies, zero external network calls).
 """
 from __future__ import annotations
 
 import math
-import os
-import platform
 import re
 import socket
 import sqlite3
@@ -21,28 +19,33 @@ from typing import Any, Optional
 from .pricing import PricingEngine
 from .projects import NON_PROJECT_NAMES, canonicalize_project_key, extract_project_from_path
 
-PROVIDERS: tuple[str, ...] = ("CLAUDE", "GPT", "GEMINI", "LOCAL")
+PROVIDERS: tuple[str, ...] = ("CLAUDE", "GPT", "GEMINI", "OTHER", "LOCAL")
 DEFAULT_CONNECTORS: tuple[str, ...] = ("SHELL", "FILES", "GITHUB", "WEB", "MEMORY", "SLACK", "NOTION")
 HEATMAP_COLS = 18
 SERIES_POINTS = 36
+PENDING_APPROVAL_TTL_MS = 15 * 60_000
 
 _O_MODEL_RE = re.compile(r"\bo[134](-|\b)")
 _CAMEL_1 = re.compile(r"([a-z0-9])([A-Z])")
 _CAMEL_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _SEP_RE = re.compile(r"[\s_]+")
 _DASH_RE = re.compile(r"-+")
-_TMP_RE = re.compile(r"^/(private/)?tmp(/|$)")
-_HOME_RE = re.compile(r"^/(home|Users)/[^/]+$")
+_TMP_RE = re.compile(
+    r"^(?:(?:[a-zA-Z]:)?/(?:private/)?tmp(?:/|$)|/var/folders(?:/|$)|[a-zA-Z]:/(?:Windows/)?Temp(?:/|$)|.*/AppData/Local/Temp(?:/|$))",
+    re.IGNORECASE,
+)
+_HOME_RE = re.compile(r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+$", re.IGNORECASE)
 _KANBAN_WS_RE = re.compile(r"/kanban/boards/([^/]+)/workspaces(?:/|$)", re.IGNORECASE)
 _PROFILE_PATH_RE = re.compile(r"/\.hermes/profiles/([^/]+)(?:/.*)?$", re.IGNORECASE)
 _HERMES_ROOT_RE = re.compile(r"/\.hermes$", re.IGNORECASE)
-_PROJ_PATH_RE = re.compile(r"/(?:project|projects|work|repos)/([^/]+)(?:/.*)?$", re.IGNORECASE)
+_PROJ_PATH_RE = re.compile(
+    r"/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)/([^/]+)(?:/.*)?$",
+    re.IGNORECASE,
+)
 _WT_PATH_RE = re.compile(r"/([^/]+)/\.?worktrees/[^/]+(?:/.*)?$", re.IGNORECASE)
-_ORCA_PATH_RE = re.compile(r"/\.orca/(?:bots/)?([^/]+)", re.IGNORECASE)
 _TASK_DIR_RE = re.compile(r"^t_[0-9a-f]{6,}$", re.IGNORECASE)
 _WS_WRAPPER_RE = re.compile(r"^(workspaces|worktrees|\.worktrees)$", re.IGNORECASE)
 _KANBAN_TASK_WS_RE = re.compile(r"/kanban/boards/([^/]+)/workspaces/(t_[0-9a-f]+)", re.IGNORECASE)
-_SEQ_NUM_RE = re.compile(r"(\d+)$")
 
 _CONNECTOR_ALIASES: dict[str, str] = {
     "CALENDAR": "GCAL",
@@ -70,16 +73,6 @@ _CONNECTOR_ALIASES: dict[str, str] = {
     "WORK_PROGRESS": "KANBAN",
 }
 
-_WORKSPACE_ALIASES: dict[str, str] = {
-    "nebulashell": "nebula-shell",
-    "aihud": "ai-hud",
-    "purenav": "pure-nav",
-    "iphotoer": "iphotoer",
-    "opendesign": "open-design",
-    "dotamoment": "dota-moment",
-    "shapedesigner": "shape-designer",
-}
-
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
@@ -105,7 +98,9 @@ def normalize_provider(raw: Any = "", billing_provider: Any = "") -> str:
         return "GPT"
     if any(k in s for k in ("gemini", "google", "gemma", "veo")):
         return "GEMINI"
-    return "LOCAL"
+    if any(k in s for k in ("ollama", "lmstudio", "lm-studio", "vllm", "llama.cpp", "llamacpp", "mlx", "local", "127.0.0.1", "localhost")):
+        return "LOCAL"
+    return "OTHER"
 
 
 def normalize_connector(raw: Any = "") -> str:
@@ -125,8 +120,7 @@ def _canonicalize_workspace_name(name: Any) -> str:
     kebab = _CAMEL_2.sub(r"\1-\2", kebab)
     kebab = _SEP_RE.sub("-", kebab)
     kebab = _DASH_RE.sub("-", kebab).strip("-").lower()
-    compact = kebab.replace("-", "")
-    return (_WORKSPACE_ALIASES.get(compact) or kebab or "default")[:32]
+    return (kebab or "default")[:32]
 
 
 def normalize_workspace(raw_path: Any = "", fallback: Any = "default") -> str:
@@ -154,24 +148,15 @@ def normalize_workspace(raw_path: Any = "", fallback: Any = "default") -> str:
     if _HERMES_ROOT_RE.search(clean):
         return "~hermes"
 
-    if "Open Design/namespaces" in clean:
-        return "open-design"
-    if "/.t3/scratch/" in clean:
-        return "t3-scratch"
+    wt_m = _WT_PATH_RE.search(clean)
+    if wt_m:
+        return _canonicalize_workspace_name(wt_m.group(1))
 
     proj_m = _PROJ_PATH_RE.search(clean)
     if proj_m:
         return _canonicalize_workspace_name(proj_m.group(1))
 
-    wt_m = _WT_PATH_RE.search(clean)
-    if wt_m:
-        return _canonicalize_workspace_name(wt_m.group(1))
-
-    orca_m = _ORCA_PATH_RE.search(clean)
-    if orca_m:
-        return _canonicalize_workspace_name(f"orca-{orca_m.group(1)}")
-
-    parts = [p for p in clean.split("/") if p]
+    parts = [p for p in clean.split("/") if p and not re.fullmatch(r"[a-zA-Z]:", p)]
     while len(parts) > 1 and _TASK_DIR_RE.match(parts[-1]):
         parts.pop()
         if len(parts) > 1 and _WS_WRAPPER_RE.match(parts[-1]):
@@ -229,75 +214,23 @@ def parse_time_range(
     }
 
 
-def _read_mem_gb() -> tuple[float, float]:
-    """Read (total_gb, free_gb) without third-party dependencies."""
-    total_kb = 0
-    avail_kb = 0
-    try:
-        if os.path.isfile("/proc/meminfo"):
-            with open("/proc/meminfo", "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.startswith("MemTotal:"):
-                        total_kb = int(line.split()[1])
-                    elif line.startswith("MemAvailable:"):
-                        avail_kb = int(line.split()[1])
-                    elif avail_kb == 0 and line.startswith("MemFree:"):
-                        avail_kb = int(line.split()[1])
-            return round(total_kb / (1024.0 * 1024.0), 1), round(avail_kb / (1024.0 * 1024.0), 1)
-    except (OSError, ValueError):
-        pass
-    try:
-        if hasattr(os, "sysconf"):
-            pages = os.sysconf("SC_PHYS_PAGES")
-            avail_pages = os.sysconf("SC_AVPHYS_PAGES")
-            page_size = os.sysconf("SC_PAGE_SIZE")
-            if pages > 0 and page_size > 0:
-                total_gb = round((pages * page_size) / (1024.0 ** 3), 1)
-                free_gb = round((max(0, avail_pages) * page_size) / (1024.0 ** 3), 1)
-                return total_gb, free_gb
-    except (OSError, ValueError):
-        pass
-    return 0.0, 0.0
-
-
-def _read_load1m() -> float:
-    try:
-        if hasattr(os, "getloadavg"):
-            return round(float(os.getloadavg()[0]), 2)
-    except OSError:
-        pass
-    return 0.0
-
-
 class TelemetryStore:
     def __init__(self, data_dir: str | Path) -> None:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.data_dir / "telemetry.db"
         self.started_at = _now_ms()
-        self.seq = 2000
-        self.simulation_active = False
+        self._write_gen = 0
+        self._query_cache: dict[str, tuple[tuple[int, int, int], Any]] = {}
         self._lock = threading.RLock()
 
-        total_mem, _ = _read_mem_gb()
         self.host_info = {
             "hostname": socket.gethostname(),
-            "platform": platform.system().lower() or "linux",
-            "arch": platform.machine() or "x64",
-            "cpus": os.cpu_count() or 1,
-            "totalMemGB": total_mem,
-        }
-        self.ollama_status: dict[str, Any] = {
-            "reachable": False,
-            "models": [],
-            "running": [],
-            "checkedAt": None,
         }
 
         self.pricing = PricingEngine(self.data_dir)
         self.conn = self._open_db()
         self._init_schema()
-        self._sync_seq_from_db()
 
     def _open_db(self) -> sqlite3.Connection:
         conn = sqlite3.connect(
@@ -355,6 +288,7 @@ class TelemetryStore:
                   cost_usd REAL NOT NULL DEFAULT 0,
                   cache_savings_usd REAL NOT NULL DEFAULT 0,
                   mode TEXT NOT NULL DEFAULT 'AUTO',
+                  record_kind TEXT NOT NULL DEFAULT 'main',
                   source TEXT NOT NULL DEFAULT 'live',
                   resolved_at INTEGER
                 );
@@ -459,6 +393,15 @@ class TelemetryStore:
                   ended_at INTEGER DEFAULT 0,
                   PRIMARY KEY (board, task_id, run_id, session_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS sync_watermarks (
+                  source_key TEXT PRIMARY KEY,
+                  mtime_ns INTEGER NOT NULL DEFAULT 0,
+                  size_bytes INTEGER NOT NULL DEFAULT 0,
+                  max_ts REAL NOT NULL DEFAULT 0,
+                  max_msg_id INTEGER NOT NULL DEFAULT 0,
+                  updated_at INTEGER NOT NULL DEFAULT 0
+                );
                 """
             )
 
@@ -477,6 +420,7 @@ class TelemetryStore:
                     ("cache_tokens", "INTEGER NOT NULL DEFAULT 0"),
                     ("cache_savings_usd", "REAL NOT NULL DEFAULT 0"),
                     ("project", "TEXT NOT NULL DEFAULT ''"),
+                    ("record_kind", "TEXT NOT NULL DEFAULT 'main'"),
                 ],
             )
             self._ensure_columns(
@@ -515,18 +459,66 @@ class TelemetryStore:
                 """
             )
 
-    def _sync_seq_from_db(self) -> None:
+    def mark_written(self) -> None:
         with self._lock:
-            try:
-                rows = self.conn.execute(
-                    "SELECT id FROM tasks WHERE id LIKE 'TASK #%' ORDER BY rowid DESC LIMIT 200"
-                ).fetchall()
-                for r in rows:
-                    m = _SEQ_NUM_RE.search(str(r["id"]))
-                    if m:
-                        self.seq = max(self.seq, int(m.group(1)))
-            except sqlite3.Error:
-                pass
+            self._write_gen += 1
+            self._query_cache.clear()
+
+    def _cache_key(self) -> tuple[int, int, int]:
+        try:
+            row = self.conn.execute("PRAGMA data_version").fetchone()
+            dv = int(row[0]) if row else 0
+        except sqlite3.Error:
+            dv = 0
+        self.pricing._reload_if_changed()
+        return (self._write_gen, dv, int(self.pricing._mtime_ns))
+
+    def get_sync_watermark(self, source_key: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT source_key, mtime_ns, size_bytes, max_ts, max_msg_id, updated_at FROM sync_watermarks WHERE source_key = ?",
+                (source_key,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def set_sync_watermark(
+        self,
+        source_key: str,
+        *,
+        mtime_ns: int,
+        size_bytes: int,
+        max_ts: float = 0.0,
+        max_msg_id: int = 0,
+    ) -> None:
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT INTO sync_watermarks (source_key, mtime_ns, size_bytes, max_ts, max_msg_id, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source_key) DO UPDATE SET
+                  mtime_ns = excluded.mtime_ns,
+                  size_bytes = excluded.size_bytes,
+                  max_ts = MAX(sync_watermarks.max_ts, excluded.max_ts),
+                  max_msg_id = MAX(sync_watermarks.max_msg_id, excluded.max_msg_id),
+                  updated_at = excluded.updated_at
+                """,
+                (source_key, int(mtime_ns), int(size_bytes), float(max_ts), int(max_msg_id), _now_ms()),
+            )
+
+    def prune_old_records(self, retention_days: int = 90) -> dict[str, int]:
+        """Prune old verbose logs (traces/sandbox/connectors) while keeping cost ledger tasks intact."""
+        days = int(retention_days or 0)
+        if days <= 0:
+            return {"traces": 0, "sandbox": 0, "connectors": 0}
+        cutoff = _now_ms() - days * 86_400_000
+        with self._lock:
+            c1 = self.conn.execute("DELETE FROM traces WHERE ts < ?", (cutoff,)).rowcount or 0
+            c2 = self.conn.execute("DELETE FROM sandbox_logs WHERE ts < ?", (cutoff,)).rowcount or 0
+            c3 = self.conn.execute("DELETE FROM connector_calls WHERE ts < ?", (cutoff,)).rowcount or 0
+            if c1 or c2 or c3:
+                self._write_gen += 1
+                self._query_cache.clear()
+        return {"traces": c1, "sandbox": c2, "connectors": c3}
 
     def close(self) -> None:
         with self._lock:
@@ -534,35 +526,6 @@ class TelemetryStore:
                 self.conn.close()
             except sqlite3.Error:
                 pass
-
-    def reset(self, *, keep_history: bool = False) -> None:
-        with self._lock:
-            if keep_history:
-                self.conn.executescript(
-                    """
-                    DELETE FROM tasks WHERE source = 'test-stream';
-                    DELETE FROM traces WHERE source = 'test-stream';
-                    DELETE FROM sandbox_logs WHERE source = 'test-stream';
-                    DELETE FROM connector_calls WHERE source = 'test-stream';
-                    """
-                )
-            else:
-                self.conn.executescript(
-                    """
-                    DELETE FROM tasks;
-                    DELETE FROM traces;
-                    DELETE FROM sandbox_logs;
-                    DELETE FROM connector_calls;
-                    DELETE FROM sessions_meta;
-                    DELETE FROM kanban_tasks;
-                    DELETE FROM kanban_task_links;
-                    DELETE FROM kanban_task_sessions;
-                    """
-                )
-                self.seq = 2000
-
-    def set_ollama_status(self, status: dict[str, Any]) -> None:
-        self.ollama_status = {**status, "checkedAt": _now_ms()}
 
     def upsert_session_meta(self, meta: dict[str, Any]) -> None:
         agent = str(meta.get("agent") or "hermes:default").lower()
@@ -706,7 +669,8 @@ class TelemetryStore:
             rows = self.conn.execute(
                 """
                 SELECT id, ts, model, billing_provider, tokens,
-                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens
+                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+                       cost_usd, cache_savings_usd
                 FROM tasks
                 """
             ).fetchall()
@@ -714,6 +678,7 @@ class TelemetryStore:
             updates: list[tuple[str, float, float, str]] = []
             total_cost_usd = 0.0
             total_cache_savings_usd = 0.0
+            unmatched_count = 0
             for r in rows:
                 calc = self.pricing.calculate_cost(
                     model=r["model"],
@@ -726,9 +691,16 @@ class TelemetryStore:
                     reasoning_tokens=r["reasoning_tokens"],
                     fallback_total_tokens=r["tokens"],
                 )
-                updates.append((calc["canonicalModel"], calc["costUsd"], calc["cacheSavingsUsd"], r["id"]))
-                total_cost_usd += calc["costUsd"]
-                total_cache_savings_usd += calc["cacheSavingsUsd"]
+                if calc["matched"]:
+                    next_cost = calc["costUsd"]
+                    next_savings = calc["cacheSavingsUsd"]
+                else:
+                    unmatched_count += 1
+                    next_cost = float(r["cost_usd"] or 0.0)
+                    next_savings = float(r["cache_savings_usd"] or 0.0)
+                updates.append((calc["canonicalModel"], next_cost, next_savings, r["id"]))
+                total_cost_usd += next_cost
+                total_cache_savings_usd += next_savings
 
             self.conn.execute("BEGIN IMMEDIATE")
             try:
@@ -740,10 +712,13 @@ class TelemetryStore:
             except Exception:
                 self.conn.execute("ROLLBACK")
                 raise
+            self._write_gen += 1
+            self._query_cache.clear()
 
         return {
             "ok": True,
             "updated": len(updates),
+            "unmatched": unmatched_count,
             "durationMs": _now_ms() - started_at,
             "totalCostUsd": round(total_cost_usd, 4),
             "totalCacheSavingsUsd": round(total_cache_savings_usd, 4),
@@ -752,12 +727,11 @@ class TelemetryStore:
     def ingest_task(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         p = payload or {}
         ts = int(_safe_num(p.get("ts"), 0)) or _now_ms()
-        with self._lock:
-            if p.get("id"):
-                task_id = str(p["id"])
-            else:
-                self.seq += 1
-                task_id = f"TASK #{self.seq}"
+        if p.get("id"):
+            task_id = str(p["id"])
+        else:
+            # Globally unique across concurrent OS processes (profiles, CLI sessions, Kanban workers)
+            task_id = f"t-{ts}-{uuid.uuid4().hex[:8]}"
 
         status = str(p.get("status") or "DONE").upper()
         agent = str(p.get("agent") or p.get("source") or "agent").lower()[:28]
@@ -766,7 +740,7 @@ class TelemetryStore:
             project = canonicalize_project_key(p.get("project"))
         else:
             project = extract_project_from_path(workspace_path)
-        if project in NON_PROJECT_NAMES or project.startswith(("~", ".", "orca-")):
+        if project in NON_PROJECT_NAMES or project.startswith(("~", ".")):
             project = ""
         workspace = project or normalize_workspace(
             p.get("workspace") or workspace_path,
@@ -819,6 +793,15 @@ class TelemetryStore:
         canonical_model = calc["canonicalModel"]
 
         mode = str(p.get("mode") or ("ASK" if status == "ASK" else "SBOX" if status == "LOCK" else "AUTO")).upper()
+        raw_kind = str(p.get("recordKind") or p.get("record_kind") or "").strip().lower()
+        if raw_kind in ("main", "aux", "approval"):
+            record_kind = raw_kind
+        elif status == "ASK" or mode == "ASK":
+            record_kind = "approval"
+        elif title.startswith("[aux:"):
+            record_kind = "aux"
+        else:
+            record_kind = "main"
         source = str(p.get("source") or "live")
         resolved_at = int(_safe_num(p.get("resolvedAt"), 0)) if p.get("resolvedAt") else None
 
@@ -830,13 +813,13 @@ class TelemetryStore:
                   provider, billing_provider, model, canonical_model, channel, connector, title, detail,
                   latency_ms, tools_count, api_calls, tokens,
                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cache_tokens,
-                  cost_usd, cache_savings_usd, mode, source, resolved_at
+                  cost_usd, cache_savings_usd, mode, record_kind, source, resolved_at
                 ) VALUES (
                   ?, ?, ?, ?, ?, ?, ?, ?, ?,
                   ?, ?, ?, ?, ?, ?, ?, ?,
                   ?, ?, ?, ?,
                   ?, ?, ?, ?, ?, ?,
-                  ?, ?, ?, ?, ?
+                  ?, ?, ?, ?, ?, ?
                 )
                 ON CONFLICT(id) DO UPDATE SET
                   ts = excluded.ts,
@@ -868,6 +851,7 @@ class TelemetryStore:
                   cost_usd = excluded.cost_usd,
                   cache_savings_usd = excluded.cache_savings_usd,
                   mode = excluded.mode,
+                  record_kind = excluded.record_kind,
                   source = excluded.source,
                   resolved_at = COALESCE(excluded.resolved_at, tasks.resolved_at)
                 """,
@@ -876,9 +860,11 @@ class TelemetryStore:
                     provider, billing_provider, model, canonical_model, channel, connector, title, detail,
                     latency_ms, tools_count, api_calls, tokens,
                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cache_tokens,
-                    cost_usd, cache_savings_usd, mode, source, resolved_at,
+                    cost_usd, cache_savings_usd, mode, record_kind, source, resolved_at,
                 ),
             )
+            self._write_gen += 1
+            self._query_cache.clear()
 
         return {
             "kind": "task",
@@ -912,6 +898,7 @@ class TelemetryStore:
             "costUsd": cost_usd,
             "cacheSavingsUsd": cache_savings_usd,
             "mode": mode,
+            "recordKind": record_kind,
             "source": source,
             "resolvedAt": resolved_at,
         }
@@ -1036,6 +1023,8 @@ class TelemetryStore:
                 "UPDATE tasks SET status = ?, mode = ?, resolved_at = ? WHERE id = ?",
                 (next_status, next_mode, now, task_id),
             )
+            self._write_gen += 1
+            self._query_cache.clear()
             self.ingest_trace(
                 {
                     "ts": now,
@@ -1043,9 +1032,48 @@ class TelemetryStore:
                     "workspace": existing["workspace"],
                     "sessionId": existing["session_id"],
                     "action": "ok" if normalized == "approve" else "lock",
-                    "message": f"{task_id} {'已批准 · 放行执行' if normalized == 'approve' else '已拒绝拦截'}{f' ({note})' if note else ''}",
+                    "message": f"{task_id} {'approved' if normalized == 'approve' else 'denied'}{f' ({note})' if note else ''}",
                     "level": "ok" if normalized == "approve" else "warn",
                     "source": "operator",
+                }
+            )
+            updated = self.conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            return self._format_task_row(updated)
+
+    def expire_approval(self, task_id: str, outcome: str = "escalate", note: str = "") -> Optional[dict[str, Any]]:
+        """Resolve a timed-out ASK task so no ghost pending approval stays stuck on screen."""
+        with self._lock:
+            existing = self.conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if existing is None:
+                return None
+            if existing["status"] != "ASK":
+                return self._format_task_row(existing)
+
+            out_norm = str(outcome or "escalate").lower()
+            now = _now_ms()
+            if out_norm == "allow":
+                next_status, next_mode = "DONE", "TIMEOUT_ALLOW"
+            elif out_norm == "block":
+                next_status, next_mode = "LOCK", "TIMEOUT_BLOCK"
+            else:
+                next_status, next_mode = "TIMEOUT", "ESCALATED"
+
+            self.conn.execute(
+                "UPDATE tasks SET status = ?, mode = ?, resolved_at = ? WHERE id = ?",
+                (next_status, next_mode, now, task_id),
+            )
+            self._write_gen += 1
+            self._query_cache.clear()
+            self.ingest_trace(
+                {
+                    "ts": now,
+                    "agent": existing["agent"],
+                    "workspace": existing["workspace"],
+                    "sessionId": existing["session_id"],
+                    "action": "lock" if out_norm == "block" else "ask",
+                    "message": f"{task_id} approval timed out ({out_norm}){f' · {note}' if note else ''}",
+                    "level": "warn",
+                    "source": "hermes",
                 }
             )
             updated = self.conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -1624,6 +1652,21 @@ class TelemetryStore:
     def get_kanban_chain_costs(self, raw_filters: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         with self._lock:
             filters = self._resolve_filters(raw_filters, "all")
+            ck = self._cache_key()
+            if filters["range"] == "all":
+                time_bucket: tuple[Any, ...] = ("all", 0)
+            elif filters["range"] == "custom":
+                time_bucket = ("custom", filters["from"], filters["to"])
+            else:
+                time_bucket = (filters["range"], int(time.monotonic() // 2))
+            cache_name = (
+                f"kanban_chains:{time_bucket}:{filters['workspace']}:{filters['agent']}:"
+                f"{filters['provider']}:{filters['model']}:{filters['status']}:{filters['q']}"
+            )
+            cached = self._query_cache.get(cache_name)
+            if cached and cached[0] == ck:
+                return cached[1]
+
             graph = self._build_session_cost_graph(filters)
 
             if filters["workspace"]:
@@ -1635,7 +1678,7 @@ class TelemetryStore:
                 k_tasks = self.conn.execute("SELECT * FROM kanban_tasks").fetchall()
 
             if not k_tasks:
-                return {
+                empty_result = {
                     "filters": filters,
                     "usdToCny": self.pricing.get_config()["usdToCny"],
                     "totalChainCostUsd": 0.0,
@@ -1644,6 +1687,10 @@ class TelemetryStore:
                     "matchedChains": 0,
                     "chains": [],
                 }
+                if len(self._query_cache) >= 32:
+                    self._query_cache.clear()
+                self._query_cache[cache_name] = (ck, empty_result)
+                return empty_result
 
             k_links = self.conn.execute("SELECT board, parent_id, child_id FROM kanban_task_links").fetchall()
             k_runs = self.conn.execute(
@@ -1850,7 +1897,7 @@ class TelemetryStore:
             chains.sort(key=lambda c: c["chainCostUsd"], reverse=True)
             dedup_global = aggregate_sessions(global_seen_sids)
 
-            return {
+            result = {
                 "filters": filters,
                 "usdToCny": self.pricing.get_config()["usdToCny"],
                 "totalChainCostUsd": dedup_global["costUsd"],
@@ -1859,6 +1906,10 @@ class TelemetryStore:
                 "matchedChains": len(chains),
                 "chains": chains[:120],
             }
+            if len(self._query_cache) >= 32:
+                self._query_cache.clear()
+            self._query_cache[cache_name] = (ck, result)
+            return result
 
     def get_session_costs(self, raw_filters: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         with self._lock:
@@ -2175,7 +2226,7 @@ class TelemetryStore:
                     "asked": 0,
                     "blocked": 0,
                     "costUsd": 0.0,
-                    "tokens": {"CLAUDE": 0, "GPT": 0, "GEMINI": 0, "LOCAL": 0},
+                    "tokens": {p: 0 for p in PROVIDERS},
                 }
                 for i in range(bucket_count)
             ]
@@ -2200,7 +2251,7 @@ class TelemetryStore:
                 b["asked"] += int(r["asked"] or 0)
                 b["blocked"] += int(r["locked"] or 0)
                 b["costUsd"] = round(b["costUsd"] + float(r["costUsd"] or 0.0), 4)
-                p_name = r["provider"] if r["provider"] in PROVIDERS else "LOCAL"
+                p_name = r["provider"] if r["provider"] in PROVIDERS else "OTHER"
                 b["tokens"][p_name] += int(r["tok"] or 0)
 
             for r in self.conn.execute(
@@ -2220,7 +2271,7 @@ class TelemetryStore:
                 f"SELECT provider, COALESCE(SUM(tokens), 0) AS tok, COALESCE(SUM(cost_usd), 0) AS costUsd FROM tasks WHERE {task_sql} GROUP BY provider",
                 task_params,
             ).fetchall():
-                p_name = r["provider"] if r["provider"] in PROVIDERS else "LOCAL"
+                p_name = r["provider"] if r["provider"] in PROVIDERS else "OTHER"
                 prov_totals[p_name] += int(r["tok"] or 0)
                 prov_costs[p_name] += float(r["costUsd"] or 0.0)
 
@@ -2296,10 +2347,12 @@ class TelemetryStore:
                     [*task_params, filters["limit"], filters["offset"]],
                 ).fetchall()
             ]
+            ask_cutoff = now - PENDING_APPROVAL_TTL_MS
             pending_approvals = [
                 self._format_task_row(r)
                 for r in self.conn.execute(
-                    "SELECT * FROM tasks WHERE status = 'ASK' ORDER BY ts DESC LIMIT 8"
+                    "SELECT * FROM tasks WHERE status = 'ASK' AND ts >= ? ORDER BY ts DESC LIMIT 8",
+                    (ask_cutoff,),
                 ).fetchall()
             ]
             traces = [
@@ -2375,15 +2428,6 @@ class TelemetryStore:
             else round(min(0.99, (asked_count * 0.14 + blocked_sandbox * 0.25) / max(1.0, total_tasks * 0.45)), 2)
         )
         hours_saved = round(((completed_tasks * 18) + (total_tools * 12)) / 3600.0, 2)
-
-        total_mem_gb, free_mem_gb = _read_mem_gb()
-        load1m = _read_load1m()
-        host_payload = {
-            **self.host_info,
-            "totalMemGB": total_mem_gb or self.host_info["totalMemGB"],
-            "freeMemGB": free_mem_gb,
-            "load1m": load1m,
-        }
 
         prompt_total_tokens = input_tokens + cache_read_tokens + cache_write_tokens
         if prompt_total_tokens > 0:
@@ -2465,11 +2509,9 @@ class TelemetryStore:
         return {
             "ts": now,
             "uptimeSec": int((now - self.started_at) / 1000),
-            "simulationActive": self.simulation_active,
             "usdToCny": self.pricing.get_config()["usdToCny"],
             "filters": {**filters, "bucketMs": bucket_ms},
-            "host": host_payload,
-            "ollama": self.ollama_status,
+            "host": dict(self.host_info),
             "kpis": {
                 "activeSessions": active_sessions,
                 "totalTasks": total_tasks,
@@ -2511,3 +2553,252 @@ class TelemetryStore:
             },
             "series": series,
         }
+
+    def get_live_pulse(self, session_id: str = "") -> dict[str, Any]:
+        """Lightweight snapshot for the Hermes Desktop Statusbar Chip & Quick Popover."""
+        now = _now_ms()
+        lt = time.localtime(now / 1000.0)
+        day_start_sec = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, lt.tm_wday, lt.tm_yday, lt.tm_isdst))
+        day_start_ms = int(day_start_sec * 1000)
+        recent_start_ms = now - 15 * 60_000
+
+        with self._lock:
+            today_row = self.conn.execute(
+                """
+                SELECT
+                  COUNT(DISTINCT NULLIF(session_id, '')) AS activeSessions,
+                  COALESCE(SUM(api_calls), 0) AS apiCalls,
+                  COALESCE(SUM(tokens), 0) AS tokens,
+                  COALESCE(SUM(input_tokens), 0) AS inputTokens,
+                  COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+                  COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens,
+                  COALESCE(SUM(cost_usd), 0) AS costUsd,
+                  COALESCE(SUM(cache_savings_usd), 0) AS cacheSavingsUsd
+                FROM tasks WHERE ts >= ?
+                """,
+                (day_start_ms,),
+            ).fetchone()
+
+            top_model_row = self.conn.execute(
+                """
+                SELECT COALESCE(NULLIF(canonical_model, ''), model) AS model
+                FROM tasks WHERE ts >= ?
+                GROUP BY COALESCE(NULLIF(canonical_model, ''), model)
+                ORDER BY SUM(cost_usd) DESC, SUM(tokens) DESC
+                LIMIT 1
+                """,
+                (day_start_ms,),
+            ).fetchone()
+
+            recent_row = self.conn.execute(
+                """
+                SELECT
+                  COALESCE(SUM(api_calls), 0) AS totalCalls,
+                  COALESCE(SUM(CASE WHEN status = 'ASK' OR mode = 'ASK' THEN 1 ELSE 0 END), 0) AS askedCount
+                FROM tasks WHERE ts >= ?
+                """,
+                (recent_start_ms,),
+            ).fetchone()
+
+            recent_blk_row = self.conn.execute(
+                "SELECT COUNT(*) AS blk FROM sandbox_logs WHERE ts >= ? AND verdict = 'BLOCKED'",
+                (recent_start_ms,),
+            ).fetchone()
+
+            ask_cutoff = now - PENDING_APPROVAL_TTL_MS
+            pending_rows = self.conn.execute(
+                "SELECT * FROM tasks WHERE status = 'ASK' AND ts >= ? ORDER BY ts DESC LIMIT 5",
+                (ask_cutoff,),
+            ).fetchall()
+
+            session_summary: Optional[dict[str, Any]] = None
+            sid = str(session_id or "").strip()
+            if sid:
+                srow = self.conn.execute(
+                    """
+                    SELECT
+                      COALESCE(SUM(api_calls), 0) AS apiCalls,
+                      COALESCE(SUM(tokens), 0) AS tokens,
+                      COALESCE(SUM(input_tokens), 0) AS inputTokens,
+                      COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+                      COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens,
+                      COALESCE(SUM(cost_usd), 0) AS costUsd,
+                      COALESCE(SUM(cache_savings_usd), 0) AS cacheSavingsUsd,
+                      MAX(COALESCE(NULLIF(canonical_model, ''), model)) AS model
+                    FROM tasks WHERE session_id = ?
+                    """,
+                    (sid,),
+                ).fetchone()
+                if srow and (int(srow["apiCalls"] or 0) > 0 or int(srow["tokens"] or 0) > 0):
+                    s_in = int(srow["inputTokens"] or 0)
+                    s_cr = int(srow["cacheReadTokens"] or 0)
+                    s_cw = int(srow["cacheWriteTokens"] or 0)
+                    s_prompt = s_in + s_cr + s_cw
+                    session_summary = {
+                        "sessionId": sid,
+                        "apiCalls": int(srow["apiCalls"] or 0),
+                        "tokens": int(srow["tokens"] or 0),
+                        "costUsd": round(float(srow["costUsd"] or 0.0), 4),
+                        "cacheSavingsUsd": round(float(srow["cacheSavingsUsd"] or 0.0), 4),
+                        "cacheHitPct": round((s_cr / s_prompt) * 100.0, 1) if s_prompt > 0 else 0.0,
+                        "model": str(srow["model"] or ""),
+                    }
+
+        t_in = int((today_row["inputTokens"] if today_row else 0) or 0)
+        t_cr = int((today_row["cacheReadTokens"] if today_row else 0) or 0)
+        t_cw = int((today_row["cacheWriteTokens"] if today_row else 0) or 0)
+        t_prompt = t_in + t_cr + t_cw
+        t_cache_pct = round((t_cr / t_prompt) * 100.0, 1) if t_prompt > 0 else 0.0
+
+        r_calls = int((recent_row["totalCalls"] if recent_row else 0) or 0)
+        r_asked = int((recent_row["askedCount"] if recent_row else 0) or 0)
+        r_blk = int((recent_blk_row["blk"] if recent_blk_row else 0) or 0)
+        z_risk = (
+            0.08
+            if r_calls == 0
+            else round(min(0.99, (r_asked * 0.14 + r_blk * 0.25) / max(1.0, r_calls * 0.45)), 2)
+        )
+
+        pending_approvals = [
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "workspace": r["workspace"],
+                "agent": r["agent"],
+                "model": r["canonical_model"] or r["model"],
+                "sessionId": r["session_id"] or "",
+                "ts": r["ts"],
+            }
+            for r in pending_rows
+        ]
+
+        return {
+            "ok": True,
+            "ts": now,
+            "usdToCny": self.pricing.get_config()["usdToCny"],
+            "today": {
+                "costUsd": round(float((today_row["costUsd"] if today_row else 0) or 0.0), 4),
+                "cacheSavingsUsd": round(float((today_row["cacheSavingsUsd"] if today_row else 0) or 0.0), 4),
+                "tokens": int((today_row["tokens"] if today_row else 0) or 0),
+                "apiCalls": int((today_row["apiCalls"] if today_row else 0) or 0),
+                "cacheHitPct": t_cache_pct,
+                "activeSessions": int((today_row["activeSessions"] if today_row else 0) or 0),
+            },
+            "session": session_summary,
+            "pendingApprovals": pending_approvals,
+            "topModel": str(top_model_row["model"]) if top_model_row and top_model_row["model"] else "",
+            "zRisk": z_risk,
+        }
+
+    def get_kanban_card_badges(self) -> dict[str, Any]:
+        """Compact per-card cost & cache map keyed by Kanban taskId (cached by DB data_version)."""
+        with self._lock:
+            ck = self._cache_key()
+            cached = self._query_cache.get("kanban_badges")
+            if cached and cached[0] == ck:
+                return cached[1]
+
+            chain_data = self.get_kanban_chain_costs({"range": "all"})
+            tasks_map: dict[str, dict[str, Any]] = {}
+
+            for chain in chain_data.get("chains") or []:
+                root_id = str(chain.get("taskId") or "")
+                if root_id:
+                    tok = int(chain.get("tokens") or 0)
+                    sav = float(chain.get("cacheSavingsUsd") or 0.0)
+                    tasks_map[root_id] = {
+                        "taskId": root_id,
+                        "board": chain.get("board") or "",
+                        "costUsd": round(float(chain.get("selfCostUsd") or 0.0), 4),
+                        "chainCostUsd": round(float(chain.get("chainCostUsd") or 0.0), 4),
+                        "cacheSavingsUsd": round(sav, 4),
+                        "tokens": tok,
+                        "apiCalls": int(chain.get("apiCalls") or 0),
+                        "sessions": int(chain.get("sessionCount") or 0),
+                        "childCount": int(chain.get("childCount") or 0),
+                        "isChainRoot": int(chain.get("childCount") or 0) > 0,
+                    }
+                for child in chain.get("children") or []:
+                    cid = str(child.get("taskId") or "")
+                    if not cid or cid in tasks_map:
+                        continue
+                    tasks_map[cid] = {
+                        "taskId": cid,
+                        "board": chain.get("board") or "",
+                        "costUsd": round(float(child.get("costUsd") or 0.0), 4),
+                        "chainCostUsd": round(float(child.get("costUsd") or 0.0), 4),
+                        "cacheSavingsUsd": round(float(child.get("cacheSavingsUsd") or 0.0), 4),
+                        "tokens": int(child.get("tokens") or 0),
+                        "apiCalls": int(child.get("apiCalls") or 0),
+                        "sessions": int(child.get("sessionCount") or 0),
+                        "childCount": 0,
+                        "isChainRoot": False,
+                    }
+
+            result = {
+                "ok": True,
+                "ts": _now_ms(),
+                "usdToCny": self.pricing.get_config()["usdToCny"],
+                "count": len(tasks_map),
+                "tasks": tasks_map,
+            }
+            self._query_cache["kanban_badges"] = (ck, result)
+            return result
+
+    def get_session_row_badges(self, limit: int = 200) -> dict[str, Any]:
+        """Compact per-session cost map keyed by sessionId (cached by DB data_version)."""
+        cap = max(20, min(500, int(limit or 200)))
+        cache_name = f"session_badges:{cap}"
+        now = _now_ms()
+        ask_cutoff = now - PENDING_APPROVAL_TTL_MS
+        with self._lock:
+            ck = self._cache_key()
+            cached = self._query_cache.get(cache_name)
+            if cached and cached[0] == ck:
+                return cached[1]
+
+            rows = self.conn.execute(
+                """
+                SELECT
+                  session_id,
+                  COALESCE(SUM(api_calls), 0) AS apiCalls,
+                  COALESCE(SUM(tokens), 0) AS tokens,
+                  COALESCE(SUM(input_tokens), 0) AS inputTokens,
+                  COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+                  COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens,
+                  COALESCE(SUM(cost_usd), 0) AS costUsd,
+                  SUM(CASE WHEN status = 'ASK' AND ts >= ? THEN 1 ELSE 0 END) AS pendingAsk,
+                  MAX(ts) AS lastTs
+                FROM tasks
+                WHERE session_id != ''
+                GROUP BY session_id
+                ORDER BY lastTs DESC
+                LIMIT ?
+                """,
+                (ask_cutoff, cap),
+            ).fetchall()
+
+            sessions_map: dict[str, dict[str, Any]] = {}
+            for r in rows:
+                sid = str(r["session_id"] or "")
+                if not sid:
+                    continue
+                p_tot = int(r["inputTokens"] or 0) + int(r["cacheReadTokens"] or 0) + int(r["cacheWriteTokens"] or 0)
+                cache_pct = round((int(r["cacheReadTokens"] or 0) / p_tot) * 100.0) if p_tot > 0 else 0
+                sessions_map[sid] = {
+                    "costUsd": round(float(r["costUsd"] or 0.0), 4),
+                    "tokens": int(r["tokens"] or 0),
+                    "apiCalls": int(r["apiCalls"] or 0),
+                    "cachePct": cache_pct,
+                    "pendingAsk": int(r["pendingAsk"] or 0),
+                }
+
+            result = {
+                "ok": True,
+                "ts": now,
+                "usdToCny": self.pricing.get_config()["usdToCny"],
+                "count": len(sessions_map),
+                "sessions": sessions_map,
+            }
+            self._query_cache[cache_name] = (ck, result)
+            return result

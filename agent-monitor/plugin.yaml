@@ -2,15 +2,15 @@ manifest_version: 2
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: "1.5.1"
+version: "1.6.1"
 author: j9kkk
 license: MIT
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
 requires_hermes: ">=1.0.1"
 description: >
-  Real-time AI Agent telemetry HUD & multi-dimensional cost ledger (Projects,
-  Profiles, Kanban Chains, Sessions, Official Pricing) for Hermes Agent, Hermes
-  Web Dashboard, and Hermes Desktop.
+  Self-contained real-time AI Agent telemetry HUD, native Desktop surfaces
+  (statusbar chip, Kanban card badges, session tags), and multi-dimensional cost
+  ledger for Hermes Agent, Web Dashboard, and Desktop.
 tags:
   - telemetry
   - monitoring
@@ -33,13 +33,15 @@ provides_hooks:
 provides_middleware: []
 requires_env: []
 config_schema:
-  endpoint:
+  data_dir:
     type: string
     default: ""
-    description: "Optional external Agent Monitor HTTP URL (leave empty to use the built-in embedded SQLite backend; overridden by AGENT_MONITOR_URL)."
+    label: "Storage directory"
+    description: "Optional storage directory for embedded telemetry.db and pricing.json (defaults to ~/.hermes/agent-monitor; overridden by AGENT_MONITOR_DATA_DIR)."
   approval_mode:
     type: string
     default: "observe"
+    label: "High-risk command policy"
     choices:
       - "observe"
       - "gate"
@@ -48,12 +50,44 @@ config_schema:
   approval_timeout_ms:
     type: integer
     default: 25000
+    label: "Approval timeout (ms)"
     description: "Maximum time in milliseconds to wait for an operator decision in gate mode (must stay under Hermes's 30s hook timeout)."
   on_timeout:
     type: string
     default: "escalate"
+    label: "Action on approval timeout"
     choices:
       - "escalate"
       - "allow"
       - "block"
     description: "Fallback action when a gated command times out waiting for operator input (escalate hands control back to Hermes native approval)."
+  retention_days:
+    type: integer
+    default: 90
+    label: "Log retention (days)"
+    description: "Retention window in days for verbose trace, sandbox, and connector logs (0 disables pruning; cost ledger tasks are always preserved)."
+  project_aliases:
+    type: dict
+    default: {}
+    label: "Project aliases"
+    description: "Optional mapping of compact workspace/folder aliases to canonical project keys."
+  ignored_workspaces:
+    type: list
+    default: []
+    label: "Ignored workspaces"
+    description: "Optional list of workspace names to exclude from canonical project attribution."
+  show_statusbar_chip:
+    type: bool
+    default: true
+    label: "Statusbar live cost chip"
+    description: "Show real-time today/session spend, pending approval indicator, and quick HUD popover in the Hermes Desktop status bar."
+  show_kanban_badges:
+    type: bool
+    default: true
+    label: "Kanban card cost badges"
+    description: "Paint per-card and chain cost/token badges directly on native Hermes Kanban board cards."
+  show_session_badges:
+    type: bool
+    default: true
+    label: "Sidebar session cost tags"
+    description: "Show compact per-session cost or pending approval tags on sidebar session rows."

@@ -1,7 +1,17 @@
-"""Idempotent Hermes history and Kanban board importers for Agent Monitor.
+"""Incremental, idempotent Hermes history and Kanban board importers.
 
 Reads Hermes's own ``state.db`` (root + all profiles), ``projects.db``, and
 ``kanban/boards/*/kanban.db`` strictly in SQLite read-only mode.
+
+Key guarantees:
+  - **Incremental watermark sync**: skips unmodified SQLite sources and fetches
+    only changed sessions / newer messages, reading source DBs completely
+    outside ``store._lock`` before committing in a short write transaction.
+  - **Separate main vs aux reconciliation**: reconciles live hook records and
+    historical ``session_model_usage`` separately for ``main`` and ``aux``
+    calls so auxiliary calls are never double-counted.
+  - **Approval-safe**: never deletes active ``status = 'ASK'`` or
+    ``record_kind = 'approval'`` rows during reconciliation.
 """
 from __future__ import annotations
 
@@ -53,6 +63,21 @@ def _open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
         return conn
     except (OSError, sqlite3.Error):
         return None
+
+
+def _stat_sqlite_pair(db_path: Path) -> tuple[int, int]:
+    """Return combined (max_mtime_ns, sum_size_bytes) across db + -wal."""
+    max_mtime = 0
+    total_size = 0
+    for target in (db_path, Path(f"{db_path}-wal")):
+        try:
+            st = target.stat()
+            if st.st_mtime_ns > max_mtime:
+                max_mtime = st.st_mtime_ns
+            total_size += st.st_size
+        except OSError:
+            pass
+    return max_mtime, total_size
 
 
 def _discover_kanban_boards(hermes_home: Path) -> list[tuple[str, Path]]:
@@ -141,6 +166,7 @@ def import_kanban_boards(
     store: TelemetryStore,
     *,
     hermes_home: Optional[str | Path] = None,
+    force_full: bool = False,
 ) -> dict[str, Any]:
     root = Path(hermes_home or os.getenv("HERMES_HOME") or (Path.home() / ".hermes")).expanduser()
     boards = _discover_kanban_boards(root)
@@ -149,43 +175,92 @@ def import_kanban_boards(
             "ok": False,
             "reason": f"No kanban boards found under {root}/kanban/boards",
             "boards": [],
+            "skippedBoards": [],
             "tasks": 0,
             "links": 0,
             "runSessions": 0,
         }
 
     started_at = _now_ms()
+    staged_boards: list[dict[str, Any]] = []
+    skipped_boards: list[str] = []
+
+    # Read all changed kanban.db files completely OUTSIDE store._lock
+    for board, db_path in boards:
+        wm_key = f"kanban:{board}:{db_path}"
+        mtime_ns, size_bytes = _stat_sqlite_pair(db_path)
+        if not force_full:
+            wm = store.get_sync_watermark(wm_key)
+            if wm and wm["mtime_ns"] == mtime_ns and wm["size_bytes"] == size_bytes:
+                skipped_boards.append(board)
+                continue
+
+        src_db = _open_readonly_sqlite(db_path)
+        if src_db is None:
+            continue
+        try:
+            tables = {
+                r["name"]
+                for r in src_db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "tasks" not in tables:
+                continue
+            ws = normalize_workspace("", board)
+            tasks = [
+                dict(t)
+                for t in src_db.execute(
+                    """
+                    SELECT id, title, status, assignee, workflow_template_id, session_id,
+                           workspace_path, created_at, started_at, completed_at
+                    FROM tasks
+                    """
+                ).fetchall()
+            ]
+            links = (
+                [dict(l) for l in src_db.execute("SELECT parent_id, child_id FROM task_links").fetchall()]
+                if "task_links" in tables
+                else []
+            )
+            runs = (
+                [
+                    dict(r)
+                    for r in src_db.execute(
+                        "SELECT id, task_id, profile, step_key, status, started_at, ended_at, metadata FROM task_runs"
+                    ).fetchall()
+                ]
+                if "task_runs" in tables
+                else []
+            )
+            staged_boards.append(
+                {
+                    "board": board,
+                    "ws": ws,
+                    "wmKey": wm_key,
+                    "mtimeNs": mtime_ns,
+                    "sizeBytes": size_bytes,
+                    "tasks": tasks,
+                    "links": links,
+                    "runs": runs,
+                }
+            )
+        except sqlite3.Error:
+            pass
+        finally:
+            src_db.close()
+
     task_count = 0
     link_count = 0
     run_session_count = 0
-    board_names: list[str] = []
+    board_names = [b["board"] for b in staged_boards]
 
-    with store._lock:
-        store.conn.execute("BEGIN IMMEDIATE")
-        try:
-            for board, db_path in boards:
-                src_db = _open_readonly_sqlite(db_path)
-                if src_db is None:
-                    continue
-                try:
-                    tables = {
-                        r["name"]
-                        for r in src_db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-                    }
-                    if "tasks" not in tables:
-                        continue
-                    board_names.append(board)
-                    ws = normalize_workspace("", board)
-
-                    tasks = src_db.execute(
-                        """
-                        SELECT id, title, status, assignee, workflow_template_id, session_id,
-                               workspace_path, created_at, started_at, completed_at
-                        FROM tasks
-                        """
-                    ).fetchall()
-
-                    for t in tasks:
+    if staged_boards:
+        with store._lock:
+            store.conn.execute("BEGIN IMMEDIATE")
+            try:
+                for b in staged_boards:
+                    board = b["board"]
+                    ws = b["ws"]
+                    for t in b["tasks"]:
                         store.upsert_kanban_task(
                             {
                                 "board": board,
@@ -219,44 +294,44 @@ def import_kanban_boards(
                             )
                             run_session_count += 1
 
-                    if "task_links" in tables:
-                        for l in src_db.execute("SELECT parent_id, child_id FROM task_links").fetchall():
-                            store.upsert_kanban_link(board, l["parent_id"], l["child_id"])
-                            link_count += 1
+                    for l in b["links"]:
+                        store.upsert_kanban_link(board, l["parent_id"], l["child_id"])
+                        link_count += 1
 
-                    if "task_runs" in tables:
-                        for r in src_db.execute(
-                            "SELECT id, task_id, profile, step_key, status, started_at, ended_at, metadata FROM task_runs"
-                        ).fetchall():
-                            for sid in _extract_session_ids_from_metadata(r["metadata"]):
-                                store.upsert_kanban_task_session(
-                                    {
-                                        "board": board,
-                                        "taskId": r["task_id"],
-                                        "runId": r["id"],
-                                        "profile": str(r["profile"] or "default"),
-                                        "stepKey": str(r["step_key"] or ""),
-                                        "sessionId": sid,
-                                        "status": str(r["status"] or ""),
-                                        "startedAt": _to_ms(r["started_at"]),
-                                        "endedAt": _to_ms(r["ended_at"]),
-                                    }
-                                )
-                                run_session_count += 1
-                except sqlite3.Error:
-                    pass
-                finally:
-                    src_db.close()
+                    for r in b["runs"]:
+                        for sid in _extract_session_ids_from_metadata(r["metadata"]):
+                            store.upsert_kanban_task_session(
+                                {
+                                    "board": board,
+                                    "taskId": r["task_id"],
+                                    "runId": r["id"],
+                                    "profile": str(r["profile"] or "default"),
+                                    "stepKey": str(r["step_key"] or ""),
+                                    "sessionId": sid,
+                                    "status": str(r["status"] or ""),
+                                    "startedAt": _to_ms(r["started_at"]),
+                                    "endedAt": _to_ms(r["ended_at"]),
+                                }
+                            )
+                            run_session_count += 1
 
-            store.conn.execute("COMMIT")
-        except Exception:
-            store.conn.execute("ROLLBACK")
-            raise
+                    store.set_sync_watermark(
+                        b["wmKey"],
+                        mtime_ns=b["mtimeNs"],
+                        size_bytes=b["sizeBytes"],
+                    )
+
+                store.conn.execute("COMMIT")
+            except Exception:
+                store.conn.execute("ROLLBACK")
+                raise
+            store.mark_written()
 
     return {
         "ok": True,
         "durationMs": _now_ms() - started_at,
         "boards": board_names,
+        "skippedBoards": skipped_boards,
         "tasks": task_count,
         "links": link_count,
         "runSessions": run_session_count,
@@ -268,6 +343,9 @@ def import_hermes_history(
     *,
     hermes_home: Optional[str | Path] = None,
     db_path: Optional[str | Path] = None,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str] | set[str]] = None,
+    force_full: bool = False,
 ) -> dict[str, Any]:
     root = Path(hermes_home or os.getenv("HERMES_HOME") or (Path.home() / ".hermes")).expanduser()
     dbs = [("custom", Path(db_path))] if db_path else _discover_hermes_databases(root)
@@ -277,6 +355,7 @@ def import_hermes_history(
             "ok": False,
             "reason": f"No Hermes state.db found under {root}",
             "profiles": [],
+            "skippedProfiles": [],
             "importedTasks": 0,
             "importedApiCalls": 0,
             "importedConnectors": 0,
@@ -291,10 +370,18 @@ def import_hermes_history(
     imported_sandbox = 0
     imported_traces = 0
     imported_profiles: list[str] = []
+    skipped_profiles: list[str] = []
 
-    project_registry = load_hermes_project_registry(root)
+    project_registry = load_hermes_project_registry(
+        root,
+        aliases=project_aliases,
+        ignored_names=ignored_workspaces,
+    )
 
+    # Read board->session mapping and existing session hierarchy once (light read)
     single_board_by_sid: dict[str, str] = {}
+    global_parent_by_sid: dict[str, str] = {}
+    direct_project_by_sid: dict[str, str] = {}
     with store._lock:
         try:
             for r in store.conn.execute(
@@ -310,14 +397,31 @@ def import_hermes_history(
             ).fetchall():
                 if int(r["bcnt"] or 0) == 1 and r["board"]:
                     single_board_by_sid[r["session_id"]] = str(r["board"]).lower()
+            for m in store.conn.execute(
+                "SELECT session_id, parent_session_id, project FROM sessions_meta"
+            ).fetchall():
+                sid = str(m["session_id"] or "")
+                if m["parent_session_id"]:
+                    global_parent_by_sid[sid] = str(m["parent_session_id"])
+                if m["project"]:
+                    direct_project_by_sid[sid] = str(m["project"])
         except sqlite3.Error:
             pass
 
-    profile_payloads: list[tuple[str, Path, list[dict[str, Any]]]] = []
-    global_parent_by_sid: dict[str, str] = {}
-    direct_project_by_sid: dict[str, str] = {}
-
+    # Phase 1: Read ONLY changed Hermes state.db files completely OUTSIDE store._lock
+    staged_profiles: list[dict[str, Any]] = []
     for profile, src_path in dbs:
+        wm_key = f"state:{profile}:{src_path}"
+        mtime_ns, size_bytes = _stat_sqlite_pair(src_path)
+        wm = None if force_full else store.get_sync_watermark(wm_key)
+        if wm and wm["mtime_ns"] == mtime_ns and wm["size_bytes"] == size_bytes:
+            skipped_profiles.append(profile)
+            continue
+
+        last_max_ts = float(wm["max_ts"]) if wm else 0.0
+        last_max_msg_id = int(wm["max_msg_id"]) if wm else 0
+        incremental_sessions = (not force_full) and last_max_ts > 0.0
+
         src_db = _open_readonly_sqlite(src_path)
         if src_db is None:
             continue
@@ -332,6 +436,13 @@ def import_hermes_history(
 
             def _col(name: str, default_expr: str) -> str:
                 return name if name in s_cols else f"{default_expr} AS {name}"
+
+            where_sess = ""
+            sess_params: tuple[Any, ...] = ()
+            if incremental_sessions:
+                # 60s safety overlap catches in-flight updates without full-table reload
+                where_sess = "WHERE COALESCE(last_activity_at, ended_at, started_at, 0) >= ?"
+                sess_params = (max(0.0, last_max_ts - 60.0),)
 
             query_sql = f"""
                 SELECT id,
@@ -360,24 +471,124 @@ def import_hermes_history(
                        {_col('actual_cost_usd', '0')},
                        {_col('project_id', "''")}
                 FROM sessions
+                {where_sess}
                 ORDER BY COALESCE(last_activity_at, started_at) DESC
             """
-            sessions = [dict(r) for r in src_db.execute(query_sql).fetchall()]
+            sessions = [dict(r) for r in src_db.execute(query_sql, sess_params).fetchall()]
+            changed_sids: list[str] = []
+            new_max_ts = last_max_ts
             for s in sessions:
                 sid = str(s["id"] or "")
                 if not sid:
                     continue
-                if s.get("parent_session_id") and sid not in global_parent_by_sid:
+                changed_sids.append(sid)
+                act_ts = float(s.get("last_activity_at") or s.get("ended_at") or s.get("started_at") or 0.0)
+                if act_ts > new_max_ts:
+                    new_max_ts = act_ts
+                if s.get("parent_session_id"):
                     global_parent_by_sid[sid] = str(s["parent_session_id"])
-                ws_path = str(s.get("git_repo_root") or s.get("cwd") or "")
+                git_root = str(s.get("git_repo_root") or "")
+                ws_path = git_root or str(s.get("cwd") or "")
                 resolved = project_registry.resolve_project(
                     project_id=str(s.get("project_id") or ""),
                     workspace_path=ws_path,
+                    git_repo_root=git_root,
                     board=single_board_by_sid.get(sid, ""),
                 )
-                if resolved and sid not in direct_project_by_sid:
+                if resolved:
                     direct_project_by_sid[sid] = resolved
-            profile_payloads.append((profile, src_path, sessions))
+
+            usage_rows: list[dict[str, Any]] = []
+            if "session_model_usage" in tables and changed_sids:
+                if incremental_sessions and len(changed_sids) <= 400:
+                    placeholders = ",".join("?" for _ in changed_sids)
+                    usage_rows = [
+                        dict(r)
+                        for r in src_db.execute(
+                            f"""
+                            SELECT session_id, model, billing_provider, task, api_call_count,
+                                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                                   reasoning_tokens, estimated_cost_usd, actual_cost_usd, first_seen, last_seen
+                            FROM session_model_usage
+                            WHERE session_id IN ({placeholders})
+                            ORDER BY COALESCE(last_seen, first_seen) DESC
+                            """,
+                            changed_sids,
+                        ).fetchall()
+                    ]
+                else:
+                    usage_rows = [
+                        dict(r)
+                        for r in src_db.execute(
+                            """
+                            SELECT session_id, model, billing_provider, task, api_call_count,
+                                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                                   reasoning_tokens, estimated_cost_usd, actual_cost_usd, first_seen, last_seen
+                            FROM session_model_usage
+                            ORDER BY COALESCE(last_seen, first_seen) DESC
+                            """
+                        ).fetchall()
+                    ]
+
+            tool_rows: list[dict[str, Any]] = []
+            sb_rows: list[dict[str, Any]] = []
+            new_max_msg_id = last_max_msg_id
+            if "messages" in tables:
+                m_cols = {c["name"] for c in src_db.execute("PRAGMA table_info(messages)").fetchall()}
+                eff_expr = "effect_disposition" if "effect_disposition" in m_cols else "''"
+                has_id = "id" in m_cols
+
+                if has_id:
+                    max_id_row = src_db.execute("SELECT COALESCE(MAX(id), 0) AS mid FROM messages").fetchone()
+                    new_max_msg_id = max(last_max_msg_id, int((max_id_row["mid"] if max_id_row else 0) or 0))
+
+                msg_where = "AND id > ?" if (has_id and not force_full and last_max_msg_id > 0) else ""
+                msg_params: tuple[Any, ...] = (last_max_msg_id,) if msg_where else ()
+
+                tool_rows = [
+                    dict(r)
+                    for r in src_db.execute(
+                        f"""
+                        SELECT session_id, tool_name,
+                               CAST(timestamp / 600 AS INTEGER) * 600 AS bucket_sec,
+                               COUNT(*) AS cnt,
+                               SUM(CASE WHEN {eff_expr} IN ('denied', 'error') THEN 1 ELSE 0 END) AS err_cnt
+                        FROM messages
+                        WHERE tool_name IS NOT NULL AND tool_name != '' AND timestamp IS NOT NULL {msg_where}
+                        GROUP BY session_id, tool_name, bucket_sec
+                        """,
+                        msg_params,
+                    ).fetchall()
+                ]
+                sb_rows = [
+                    dict(r)
+                    for r in src_db.execute(
+                        f"""
+                        SELECT id, session_id, tool_name, timestamp, {eff_expr} AS effect_disposition
+                        FROM messages
+                        WHERE tool_name IN ('terminal', 'execute_code', 'process_manage') {msg_where}
+                        ORDER BY timestamp DESC LIMIT 400
+                        """,
+                        msg_params,
+                    ).fetchall()
+                ]
+
+            staged_profiles.append(
+                {
+                    "profile": profile,
+                    "wmKey": wm_key,
+                    "mtimeNs": mtime_ns,
+                    "sizeBytes": size_bytes,
+                    "newMaxTs": new_max_ts,
+                    "newMaxMsgId": new_max_msg_id,
+                    "incremental": incremental_sessions,
+                    "sessions": sessions,
+                    "changedSids": changed_sids,
+                    "usageRows": usage_rows,
+                    "toolRows": tool_rows,
+                    "sbRows": sb_rows,
+                }
+            )
         except sqlite3.Error:
             pass
         finally:
@@ -394,23 +605,21 @@ def import_hermes_history(
             cur = global_parent_by_sid.get(cur, "")
         return ""
 
-    with store._lock:
-        store.conn.execute("BEGIN IMMEDIATE")
-        try:
-            for p in project_registry.list_projects():
-                store.upsert_hermes_project(p)
+    # Phase 2: Short, atomic write transaction into telemetry.db
+    if staged_profiles or project_registry.projects_by_key:
+        with store._lock:
+            store.conn.execute("BEGIN IMMEDIATE")
+            try:
+                for p in project_registry.list_projects():
+                    store.upsert_hermes_project(p)
 
-            for profile, src_path, sessions in profile_payloads:
-                agent_tag = f"hermes:{profile}"
-                src_db = _open_readonly_sqlite(src_path)
-                if src_db is None:
-                    continue
-                try:
+                for st in staged_profiles:
+                    profile = st["profile"]
+                    agent_tag = f"hermes:{profile}"
+                    sessions = st["sessions"]
+                    changed_sids = st["changedSids"]
+                    usage_rows = st["usageRows"]
                     imported_profiles.append(profile)
-                    src_tables = {
-                        r["name"]
-                        for r in src_db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-                    }
 
                     session_map: dict[str, dict[str, Any]] = {}
                     for s in sessions:
@@ -440,74 +649,106 @@ def import_hermes_history(
                             }
                         )
 
-                    usage_rows: list[dict[str, Any]] = []
-                    if "session_model_usage" in src_tables:
-                        usage_rows = [
-                            dict(r)
-                            for r in src_db.execute(
-                                """
-                                SELECT session_id, model, billing_provider, task, api_call_count,
-                                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                                       reasoning_tokens, estimated_cost_usd, actual_cost_usd, first_seen, last_seen
-                                FROM session_model_usage
-                                ORDER BY COALESCE(last_seen, first_seen) DESC
-                                """
-                            ).fetchall()
-                        ]
+                    # Delete only stale hermes-history rows for affected sessions (or full profile on force_full)
+                    if not st["incremental"]:
+                        store.conn.execute(
+                            "DELETE FROM tasks WHERE source = 'hermes-history' AND agent = ?",
+                            (agent_tag,),
+                        )
+                    elif changed_sids:
+                        for i in range(0, len(changed_sids), 200):
+                            chunk = changed_sids[i : i + 200]
+                            ph = ",".join("?" for _ in chunk)
+                            store.conn.execute(
+                                f"DELETE FROM tasks WHERE source = 'hermes-history' AND agent = ? AND session_id IN ({ph})",
+                                [agent_tag, *chunk],
+                            )
 
-                    store.conn.execute(
-                        "DELETE FROM tasks WHERE source = 'hermes-history' AND agent = ?",
-                        (agent_tag,),
-                    )
-
-                    live_by_sid: dict[str, dict[str, int]] = {}
+                    # Reconcile live 'main' and 'aux' rows SEPARATELY, and NEVER touch approval/ASK rows!
+                    live_by_sid_kind: dict[tuple[str, str], dict[str, int]] = {}
                     for lr in store.conn.execute(
                         """
                         SELECT session_id,
+                               COALESCE(NULLIF(record_kind, ''), 'main') AS rkind,
                                COUNT(*) AS row_cnt,
                                COALESCE(SUM(api_calls), 0) AS live_calls,
                                SUM(CASE WHEN (input_tokens + output_tokens + cache_read_tokens + cache_write_tokens + reasoning_tokens) = 0 AND tokens > 0 THEN 1 ELSE 0 END) AS legacy_zero_bucket_cnt
                         FROM tasks
-                        WHERE source = 'hermes' AND id NOT LIKE 'h-%' AND session_id != ''
-                        GROUP BY session_id
+                        WHERE source = 'hermes'
+                          AND id NOT LIKE 'h-%'
+                          AND session_id != ''
+                          AND status != 'ASK'
+                          AND COALESCE(record_kind, 'main') != 'approval'
+                        GROUP BY session_id, COALESCE(NULLIF(record_kind, ''), 'main')
                         """
                     ).fetchall():
-                        live_by_sid[lr["session_id"]] = {
+                        live_by_sid_kind[(lr["session_id"], lr["rkind"])] = {
                             "rowCnt": int(lr["row_cnt"] or 0),
                             "liveCalls": int(lr["live_calls"] or 0),
                             "legacyZeroCnt": int(lr["legacy_zero_bucket_cnt"] or 0),
                         }
 
-                    main_calls_by_sid: dict[str, int] = {}
+                    expected_calls_by_sid_kind: dict[tuple[str, str], int] = {}
                     for u in usage_rows:
-                        if not u.get("task"):
-                            sid = str(u["session_id"] or "")
-                            main_calls_by_sid[sid] = main_calls_by_sid.get(sid, 0) + max(
-                                1, int(u.get("api_call_count") or 1)
-                            )
+                        sid = str(u.get("session_id") or "")
+                        rkind = "aux" if (u.get("task") and str(u.get("task")).strip() != "") else "main"
+                        expected_calls_by_sid_kind[(sid, rkind)] = expected_calls_by_sid_kind.get((sid, rkind), 0) + max(
+                            1, int(u.get("api_call_count") or 1)
+                        )
 
-                    keep_live_main_for_sid: set[str] = set()
+                    keep_live_main: set[str] = set()
+                    keep_live_aux: set[str] = set()
                     for s in sessions:
                         sid = str(s["id"] or "")
-                        live = live_by_sid.get(sid)
-                        if not live or live["rowCnt"] == 0:
-                            continue
-                        expected_main = main_calls_by_sid.get(sid) or max(1, int(s.get("api_call_count") or 0))
-                        if live["legacyZeroCnt"] == 0 and live["liveCalls"] >= max(1, int(expected_main * 0.95)):
-                            keep_live_main_for_sid.add(sid)
-                            live_proj = resolve_session_project(sid)
-                            store.conn.execute(
-                                """
-                                UPDATE tasks SET project = ?, workspace = CASE WHEN ? != '' THEN ? ELSE workspace END
-                                WHERE source = 'hermes' AND id NOT LIKE 'h-%' AND session_id = ?
-                                """,
-                                (live_proj, live_proj, live_proj, sid),
-                            )
-                        else:
-                            store.conn.execute(
-                                "DELETE FROM tasks WHERE source = 'hermes' AND id NOT LIKE 'h-%' AND session_id = ?",
-                                (sid,),
-                            )
+                        live_proj = resolve_session_project(sid)
+
+                        # Main calls reconciliation
+                        live_main = live_by_sid_kind.get((sid, "main"))
+                        if live_main and live_main["rowCnt"] > 0:
+                            exp_main = expected_calls_by_sid_kind.get((sid, "main")) or max(1, int(s.get("api_call_count") or 0))
+                            if live_main["legacyZeroCnt"] == 0 and live_main["liveCalls"] >= max(1, int(exp_main * 0.95)):
+                                keep_live_main.add(sid)
+                                store.conn.execute(
+                                    """
+                                    UPDATE tasks SET project = ?, workspace = CASE WHEN ? != '' THEN ? ELSE workspace END
+                                    WHERE source = 'hermes' AND id NOT LIKE 'h-%' AND session_id = ?
+                                      AND COALESCE(record_kind, 'main') = 'main' AND status != 'ASK'
+                                    """,
+                                    (live_proj, live_proj, live_proj, sid),
+                                )
+                            else:
+                                store.conn.execute(
+                                    """
+                                    DELETE FROM tasks
+                                    WHERE source = 'hermes' AND id NOT LIKE 'h-%' AND session_id = ?
+                                      AND COALESCE(record_kind, 'main') = 'main' AND status != 'ASK'
+                                    """,
+                                    (sid,),
+                                )
+
+                        # Aux calls reconciliation (prevents double-counting!)
+                        live_aux = live_by_sid_kind.get((sid, "aux"))
+                        if live_aux and live_aux["rowCnt"] > 0:
+                            exp_aux = expected_calls_by_sid_kind.get((sid, "aux"), 0)
+                            if exp_aux == 0 or (live_aux["legacyZeroCnt"] == 0 and live_aux["liveCalls"] >= max(1, int(exp_aux * 0.95))):
+                                keep_live_aux.add(sid)
+                                store.conn.execute(
+                                    """
+                                    UPDATE tasks SET project = ?, workspace = CASE WHEN ? != '' THEN ? ELSE workspace END
+                                    WHERE source = 'hermes' AND id NOT LIKE 'h-%' AND session_id = ?
+                                      AND record_kind = 'aux' AND status != 'ASK'
+                                    """,
+                                    (live_proj, live_proj, live_proj, sid),
+                                )
+                            else:
+                                store.conn.execute(
+                                    """
+                                    DELETE FROM tasks
+                                    WHERE source = 'hermes' AND id NOT LIKE 'h-%' AND session_id = ?
+                                      AND record_kind = 'aux' AND status != 'ASK'
+                                    """,
+                                    (sid,),
+                                )
 
                     sessions_with_usage: set[str] = set()
                     for u in usage_rows:
@@ -518,7 +759,9 @@ def import_hermes_history(
                         sessions_with_usage.add(sid)
 
                         is_aux = bool(u.get("task") and str(u.get("task")).strip() != "")
-                        if not is_aux and sid in keep_live_main_for_sid:
+                        if not is_aux and sid in keep_live_main:
+                            continue
+                        if is_aux and sid in keep_live_aux:
                             continue
 
                         ws_path = str(s.get("git_repo_root") or s.get("cwd") or "")
@@ -564,6 +807,7 @@ def import_hermes_history(
                                 "id": f"h-{profile}-u-{sid[:14]}-{row_key}",
                                 "ts": ts,
                                 "status": "DONE",
+                                "recordKind": "aux" if is_aux else "main",
                                 "agent": agent_tag,
                                 "workspace": ws,
                                 "workspacePath": ws_path,
@@ -597,7 +841,7 @@ def import_hermes_history(
 
                     for s in sessions:
                         sid = str(s["id"] or "")
-                        if not sid or sid in sessions_with_usage or sid in keep_live_main_for_sid:
+                        if not sid or sid in sessions_with_usage or sid in keep_live_main:
                             continue
                         ws_path = str(s.get("git_repo_root") or s.get("cwd") or "")
                         proj = resolve_session_project(sid)
@@ -628,6 +872,7 @@ def import_hermes_history(
                                 "id": f"h-{profile}-s-{sid[:20]}",
                                 "ts": ts,
                                 "status": "DONE",
+                                "recordKind": "main",
                                 "agent": agent_tag,
                                 "workspace": ws,
                                 "workspacePath": ws_path,
@@ -659,104 +904,86 @@ def import_hermes_history(
                         imported_tasks += 1
                         imported_api_calls += api_calls
 
-                    if "messages" in src_tables:
-                        m_cols = {c["name"] for c in src_db.execute("PRAGMA table_info(messages)").fetchall()}
-                        eff_expr = "effect_disposition" if "effect_disposition" in m_cols else "''"
-
+                    # Connector calls (incremental deterministic key per session+tool+10m bucket)
+                    if not st["incremental"]:
                         store.conn.execute(
                             "DELETE FROM connector_calls WHERE source = 'hermes-history' AND agent = ?",
                             (agent_tag,),
                         )
-                        tool_rows = src_db.execute(
-                            f"""
-                            SELECT session_id, tool_name,
-                                   CAST(timestamp / 600 AS INTEGER) * 600 AS bucket_sec,
-                                   COUNT(*) AS cnt,
-                                   SUM(CASE WHEN {eff_expr} IN ('denied', 'error') THEN 1 ELSE 0 END) AS err_cnt
-                            FROM messages
-                            WHERE tool_name IS NOT NULL AND tool_name != '' AND timestamp IS NOT NULL
-                            GROUP BY session_id, tool_name, bucket_sec
+                    conn_batch: list[tuple[Any, ...]] = []
+                    for r in st["toolRows"]:
+                        sid = str(r["session_id"] or "")
+                        s = session_map.get(sid)
+                        ws_path = str((s.get("git_repo_root") or s.get("cwd") or "")) if s else ""
+                        ws = resolve_session_project(sid) or normalize_workspace(
+                            ws_path,
+                            (s.get("source") if s else None) or profile,
+                        )
+                        cnt = int(r["cnt"] or 1)
+                        b_sec = int(r["bucket_sec"] or 0)
+                        ckey = _stable_hash(f"{profile}|{sid}|{r['tool_name']}|{b_sec}")
+                        conn_batch.append(
+                            (
+                                f"h-{profile}-t-{ckey}",
+                                _to_ms(b_sec, fallback_now=True),
+                                agent_tag,
+                                ws,
+                                sid,
+                                normalize_connector(r["tool_name"]),
+                                140,
+                                1 if int(r["err_cnt"] or 0) == 0 else 0,
+                                cnt,
+                                str(r["tool_name"]),
+                                "hermes-history",
+                            )
+                        )
+                        imported_connectors += cnt
+                    if conn_batch:
+                        store.conn.executemany(
                             """
-                        ).fetchall()
+                            INSERT INTO connector_calls (
+                              id, ts, agent, workspace, session_id, connector, latency_ms, ok, call_count, action, source
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                              call_count = CASE WHEN ? = 1 THEN connector_calls.call_count + excluded.call_count ELSE excluded.call_count END,
+                              ok = MIN(connector_calls.ok, excluded.ok)
+                            """,
+                            [(*row, 1 if st["incremental"] else 0) for row in conn_batch],
+                        )
 
-                        conn_batch: list[tuple[Any, ...]] = []
-                        for idx, r in enumerate(tool_rows, start=1):
-                            sid = str(r["session_id"] or "")
-                            s = session_map.get(sid)
-                            ws_path = str((s.get("git_repo_root") or s.get("cwd") or "")) if s else ""
-                            ws = resolve_session_project(sid) or normalize_workspace(
-                                ws_path,
-                                (s.get("source") if s else None) or profile,
+                    sb_batch: list[tuple[Any, ...]] = []
+                    for m in st["sbRows"]:
+                        sid = str(m["session_id"] or "")
+                        s = session_map.get(sid)
+                        ws_path = str((s.get("git_repo_root") or s.get("cwd") or "")) if s else ""
+                        ws = resolve_session_project(sid) or normalize_workspace(
+                            ws_path,
+                            (s.get("source") if s else None) or profile,
+                        )
+                        verdict = "BLOCKED" if m["effect_disposition"] == "denied" else "OK"
+                        sb_batch.append(
+                            (
+                                f"h-{profile}-sb-{m['id']}",
+                                _to_ms(m["timestamp"], fallback_now=True),
+                                agent_tag,
+                                ws,
+                                sid,
+                                f"[{profile}] {m['tool_name']} ({ws})",
+                                verdict,
+                                str(m["effect_disposition"] or ""),
+                                "hermes-history",
                             )
-                            cnt = int(r["cnt"] or 1)
-                            conn_batch.append(
-                                (
-                                    f"h-{profile}-t-{idx}",
-                                    _to_ms(r["bucket_sec"], fallback_now=True),
-                                    agent_tag,
-                                    ws,
-                                    sid,
-                                    normalize_connector(r["tool_name"]),
-                                    140,
-                                    1 if int(r["err_cnt"] or 0) == 0 else 0,
-                                    cnt,
-                                    str(r["tool_name"]),
-                                    "hermes-history",
-                                )
-                            )
-                            imported_connectors += cnt
-
-                        if conn_batch:
-                            store.conn.executemany(
-                                """
-                                INSERT OR REPLACE INTO connector_calls (
-                                  id, ts, agent, workspace, session_id, connector, latency_ms, ok, call_count, action, source
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                conn_batch,
-                            )
-
-                        sb_rows = src_db.execute(
-                            f"""
-                            SELECT id, session_id, tool_name, timestamp, {eff_expr} AS effect_disposition
-                            FROM messages
-                            WHERE tool_name IN ('terminal', 'execute_code', 'process_manage')
-                            ORDER BY timestamp DESC LIMIT 400
+                        )
+                        imported_sandbox += 1
+                    if sb_batch:
+                        store.conn.executemany(
                             """
-                        ).fetchall()
-                        sb_batch: list[tuple[Any, ...]] = []
-                        for m in sb_rows:
-                            sid = str(m["session_id"] or "")
-                            s = session_map.get(sid)
-                            ws_path = str((s.get("git_repo_root") or s.get("cwd") or "")) if s else ""
-                            ws = resolve_session_project(sid) or normalize_workspace(
-                                ws_path,
-                                (s.get("source") if s else None) or profile,
-                            )
-                            verdict = "BLOCKED" if m["effect_disposition"] == "denied" else "OK"
-                            sb_batch.append(
-                                (
-                                    f"h-{profile}-sb-{m['id']}",
-                                    _to_ms(m["timestamp"], fallback_now=True),
-                                    agent_tag,
-                                    ws,
-                                    sid,
-                                    f"[{profile}] {m['tool_name']} ({ws})",
-                                    verdict,
-                                    str(m["effect_disposition"] or ""),
-                                    "hermes-history",
-                                )
-                            )
-                            imported_sandbox += 1
-                        if sb_batch:
-                            store.conn.executemany(
-                                """
-                                INSERT OR REPLACE INTO sandbox_logs (
-                                  id, ts, agent, workspace, session_id, command, verdict, reason, source
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                sb_batch,
-                            )
+                            INSERT OR REPLACE INTO sandbox_logs (
+                              id, ts, agent, workspace, session_id, command, verdict, reason, source
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            sb_batch,
+                        )
 
                     trace_batch: list[tuple[Any, ...]] = []
                     for s in sessions[:60]:
@@ -790,20 +1017,26 @@ def import_hermes_history(
                             """,
                             trace_batch,
                         )
-                except sqlite3.Error:
-                    pass
-                finally:
-                    src_db.close()
 
-            store.conn.execute("COMMIT")
-        except Exception:
-            store.conn.execute("ROLLBACK")
-            raise
+                    store.set_sync_watermark(
+                        st["wmKey"],
+                        mtime_ns=st["mtimeNs"],
+                        size_bytes=st["sizeBytes"],
+                        max_ts=st["newMaxTs"],
+                        max_msg_id=st["newMaxMsgId"],
+                    )
+
+                store.conn.execute("COMMIT")
+            except Exception:
+                store.conn.execute("ROLLBACK")
+                raise
+            store.mark_written()
 
     return {
         "ok": True,
         "durationMs": _now_ms() - started_at,
         "profiles": imported_profiles,
+        "skippedProfiles": skipped_profiles,
         "importedTasks": imported_tasks,
         "importedApiCalls": imported_api_calls,
         "importedConnectors": imported_connectors,
@@ -816,9 +1049,18 @@ def sync_all_hermes_data(
     store: TelemetryStore,
     *,
     hermes_home: Optional[str | Path] = None,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str] | set[str]] = None,
+    force_full: bool = False,
 ) -> dict[str, Any]:
-    kanban = import_kanban_boards(store, hermes_home=hermes_home)
-    hermes = import_hermes_history(store, hermes_home=hermes_home)
+    kanban = import_kanban_boards(store, hermes_home=hermes_home, force_full=force_full)
+    hermes = import_hermes_history(
+        store,
+        hermes_home=hermes_home,
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+        force_full=force_full,
+    )
     return {
         "ok": bool(hermes.get("ok") or kanban.get("ok")),
         "importedTasks": int(hermes.get("importedTasks") or 0),

@@ -1,22 +1,18 @@
 """Hermes Dashboard API for Agent Telemetry Monitor & Cost Ledger.
 
-Runs fully self-contained using the embedded SQLite (WAL) Python core so users
-can install the plugin via Git and open the panel immediately with zero external
-services. Optionally proxies to an external Agent Monitor HTTP endpoint if
-``AGENT_MONITOR_URL`` or ``config.json -> endpoint`` is explicitly configured.
+Runs 100% self-contained on the embedded Python stdlib SQLite (WAL) store and
+reads Hermes's own ``state.db``, ``projects.db``, and ``kanban.db`` strictly in
+read-only mode with incremental watermark synchronization. Zero external
+servers, zero third-party network calls.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import os
 import sys
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -25,13 +21,14 @@ from fastapi.responses import JSONResponse
 
 _DASHBOARD_DIR = Path(__file__).resolve().parent
 _PLUGIN_DIR = _DASHBOARD_DIR.parent
-_CONFIG_PATH = _PLUGIN_DIR / "config.json"
 
 if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
 from agent_monitor_core import (  # noqa: E402
     TelemetryStore,
+    emit_plugin_event,
+    load_effective_config,
     resolve_data_dir,
     resolve_hermes_root,
     sync_all_hermes_data,
@@ -52,37 +49,14 @@ _sync_done_event.set()
 _last_sync_check = 0.0
 _last_fingerprint = ""
 _initial_sync_done = False
-_SYNC_MIN_INTERVAL_SEC = 30.0
+_SYNC_MIN_INTERVAL_SEC = 15.0
 
-_ollama_last_check = 0.0
-_OLLAMA_INTERVAL_SEC = 30.0
+_last_prune_at = 0.0
+_PRUNE_INTERVAL_SEC = 6 * 3600.0
 
 
 def _load_plugin_config() -> dict[str, Any]:
-    try:
-        if _CONFIG_PATH.is_file():
-            data = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-    except (OSError, ValueError):
-        pass
-    return {}
-
-
-def _get_external_endpoint() -> str:
-    """Return an explicit external HTTP endpoint if configured, else '' (embedded mode)."""
-    env_url = os.getenv("AGENT_MONITOR_URL", "").strip()
-    if env_url:
-        if env_url.lower() == "embedded":
-            return ""
-        if env_url.startswith(("http://", "https://")):
-            return env_url.rstrip("/")
-
-    cfg = _load_plugin_config()
-    ep = str(cfg.get("endpoint") or "").strip()
-    if ep and ep.lower() != "embedded" and ep.startswith(("http://", "https://")):
-        return ep.rstrip("/")
-    return ""
+    return load_effective_config(_PLUGIN_DIR)
 
 
 def _get_store() -> TelemetryStore:
@@ -101,11 +75,34 @@ def _get_store() -> TelemetryStore:
         return _store_instance
 
 
-def _run_sync_now(store: TelemetryStore) -> dict[str, Any]:
+def _maybe_prune(store: TelemetryStore, cfg: dict[str, Any]) -> None:
+    global _last_prune_at
+    retention_days = int(cfg.get("retention_days") or 0)
+    if retention_days <= 0:
+        return
+    now = time.monotonic()
+    if (now - _last_prune_at) < _PRUNE_INTERVAL_SEC:
+        return
+    _last_prune_at = now
+    try:
+        store.prune_old_records(retention_days)
+    except Exception as exc:
+        log.debug("Agent Monitor housekeeping skipped: %s", exc)
+
+
+def _run_sync_now(store: TelemetryStore, *, force_full: bool = True) -> dict[str, Any]:
     global _last_fingerprint, _initial_sync_done, _last_sync_check
     root = resolve_hermes_root()
+    cfg = _load_plugin_config()
     fp = compute_source_fingerprint(root)
-    result = sync_all_hermes_data(store, hermes_home=root)
+    result = sync_all_hermes_data(
+        store,
+        hermes_home=root,
+        project_aliases=cfg.get("project_aliases"),
+        ignored_workspaces=cfg.get("ignored_workspaces"),
+        force_full=force_full,
+    )
+    _maybe_prune(store, cfg)
     with _sync_lock:
         _last_fingerprint = fp
         _initial_sync_done = True
@@ -114,7 +111,7 @@ def _run_sync_now(store: TelemetryStore) -> dict[str, Any]:
 
 
 def _ensure_synced(store: TelemetryStore, *, block_if_empty: bool = True) -> None:
-    """Keep embedded telemetry DB synchronized with Hermes state.db & Kanban boards."""
+    """Keep embedded telemetry DB incrementally synchronized with Hermes state.db & Kanban boards."""
     global _sync_in_progress, _last_sync_check, _initial_sync_done, _last_fingerprint
     now = time.monotonic()
     with _sync_lock:
@@ -149,7 +146,15 @@ def _ensure_synced(store: TelemetryStore, *, block_if_empty: bool = True) -> Non
     def _do_sync() -> None:
         global _sync_in_progress, _last_fingerprint, _initial_sync_done
         try:
-            sync_all_hermes_data(store, hermes_home=root)
+            cfg = _load_plugin_config()
+            sync_all_hermes_data(
+                store,
+                hermes_home=root,
+                project_aliases=cfg.get("project_aliases"),
+                ignored_workspaces=cfg.get("ignored_workspaces"),
+                force_full=False,
+            )
+            _maybe_prune(store, cfg)
             with _sync_lock:
                 _last_fingerprint = fp
                 _initial_sync_done = True
@@ -177,45 +182,6 @@ def _ensure_synced(store: TelemetryStore, *, block_if_empty: bool = True) -> Non
         t.start()
 
 
-def _maybe_probe_ollama(store: TelemetryStore) -> None:
-    global _ollama_last_check
-    now = time.monotonic()
-    if (now - _ollama_last_check) < _OLLAMA_INTERVAL_SEC:
-        return
-    _ollama_last_check = now
-
-    def _probe() -> None:
-        base = (os.getenv("UPSTREAM_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
-        parsed = urllib.parse.urlsplit(base)
-        if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
-            return
-        try:
-            with urllib.request.urlopen(f"{base}/api/tags", timeout=0.6) as resp:
-                if resp.status == 200:
-                    tags = json.loads(resp.read().decode("utf-8", errors="replace"))
-                    running: list[str] = []
-                    try:
-                        with urllib.request.urlopen(f"{base}/api/ps", timeout=0.6) as ps_resp:
-                            if ps_resp.status == 200:
-                                ps = json.loads(ps_resp.read().decode("utf-8", errors="replace"))
-                                running = [m.get("name", "") for m in (ps.get("models") or []) if m.get("name")][:6]
-                    except Exception:
-                        pass
-                    store.set_ollama_status(
-                        {
-                            "reachable": True,
-                            "models": [m.get("name", "") for m in (tags.get("models") or []) if m.get("name")][:8],
-                            "running": running,
-                        }
-                    )
-                    return
-        except Exception:
-            pass
-        store.set_ollama_status({"reachable": False, "models": [], "running": []})
-
-    threading.Thread(target=_probe, name="agent-monitor-ollama", daemon=True).start()
-
-
 def _extract_filters(request: Request) -> dict[str, Any]:
     qp = request.query_params
     return {
@@ -233,63 +199,9 @@ def _extract_filters(request: Request) -> dict[str, Any]:
     }
 
 
-def _forward_sync(
-    base: str,
-    method: str,
-    api_path: str,
-    query_string: str = "",
-    body_bytes: Optional[bytes] = None,
-    timeout: float = 25.0,
-) -> tuple[int, Any]:
-    qs = f"?{query_string}" if query_string else ""
-    url = f"{base}{api_path}{qs}"
-    headers = {"Accept": "application/json"}
-    if body_bytes is not None:
-        headers["Content-Type"] = "application/json"
-
-    req = urllib.request.Request(
-        url,
-        data=body_bytes if method in ("POST", "PUT", "PATCH") else None,
-        method=method,
-        headers=headers,
-    )
+async def _run_embedded(api_path: str, fn: Callable[[], tuple[int, Any]]) -> JSONResponse:
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return resp.status, json.loads(raw) if raw else {"ok": True}
-    except urllib.error.HTTPError as err:
-        raw = err.read().decode("utf-8", errors="replace")
-        try:
-            payload = json.loads(raw)
-        except ValueError:
-            payload = {"ok": False, "error": raw or str(err)}
-        return err.code, payload
-    except (OSError, urllib.error.URLError) as err:
-        return 503, {
-            "ok": False,
-            "offline": True,
-            "endpoint": base,
-            "error": f"Agent Monitor external backend unreachable at {base}: {err}",
-        }
-
-
-async def _proxy_or_run(
-    request: Request,
-    api_path: str,
-    embedded_fn: Callable[[], tuple[int, Any]],
-    *,
-    timeout: float = 25.0,
-) -> JSONResponse:
-    external = _get_external_endpoint()
-    if external:
-        method = request.method.upper()
-        body = await request.body() if method in ("POST", "PUT", "PATCH") else None
-        qs = request.url.query
-        status, payload = await asyncio.to_thread(_forward_sync, external, method, api_path, qs, body, timeout)
-        return JSONResponse(content=payload, status_code=status)
-
-    try:
-        status, payload = await asyncio.to_thread(embedded_fn)
+        status, payload = await asyncio.to_thread(fn)
         return JSONResponse(content=payload, status_code=status)
     except Exception as exc:
         log.exception("Agent Monitor embedded API error on %s", api_path)
@@ -305,26 +217,63 @@ async def _read_json_body(request: Request) -> dict[str, Any]:
 
 
 @router.get("/health")
-async def get_health(request: Request) -> JSONResponse:
+async def get_health() -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store = _get_store()
         return 200, {
             "ok": True,
             "mode": "embedded",
             "uptimeSec": int((time.time() * 1000 - store.started_at) / 1000),
-            "clients": 0,
             "dbPath": str(store.db_path),
         }
 
-    return await _proxy_or_run(request, "/api/health", _run, timeout=4.0)
+    return await _run_embedded("/health", _run)
 
 
-@router.get("/dev/desktop-plugin")
-async def get_dev_desktop_plugin(request: Request) -> JSONResponse:
+@router.get("/live-pulse")
+async def get_live_pulse(request: Request) -> JSONResponse:
+    session_id = request.query_params.get("sessionId") or ""
+
     def _run() -> tuple[int, Any]:
-        return 200, {"ok": True, "changed": False, "mode": "embedded"}
+        store = _get_store()
+        _ensure_synced(store, block_if_empty=True)
+        cfg = _load_plugin_config()
+        payload = store.get_live_pulse(session_id=session_id)
+        payload["uiPrefs"] = {
+            "showStatusbarChip": bool(cfg.get("show_statusbar_chip", True)),
+            "showKanbanBadges": bool(cfg.get("show_kanban_badges", True)),
+            "showSessionBadges": bool(cfg.get("show_session_badges", True)),
+            "approvalMode": str(cfg.get("approval_mode") or "observe"),
+        }
+        return 200, payload
 
-    return await _proxy_or_run(request, "/api/dev/desktop-plugin", _run, timeout=6.0)
+    return await _run_embedded("/live-pulse", _run)
+
+
+@router.get("/badges/kanban")
+async def get_badges_kanban() -> JSONResponse:
+    def _run() -> tuple[int, Any]:
+        store = _get_store()
+        _ensure_synced(store, block_if_empty=True)
+        return 200, store.get_kanban_card_badges()
+
+    return await _run_embedded("/badges/kanban", _run)
+
+
+@router.get("/badges/sessions")
+async def get_badges_sessions(request: Request) -> JSONResponse:
+    raw_limit = request.query_params.get("limit") or "200"
+    try:
+        limit = int(raw_limit)
+    except ValueError:
+        limit = 200
+
+    def _run() -> tuple[int, Any]:
+        store = _get_store()
+        _ensure_synced(store, block_if_empty=True)
+        return 200, store.get_session_row_badges(limit=limit)
+
+    return await _run_embedded("/badges/sessions", _run)
 
 
 @router.get("/query")
@@ -334,10 +283,9 @@ async def get_query(request: Request) -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store = _get_store()
         _ensure_synced(store, block_if_empty=True)
-        _maybe_probe_ollama(store)
         return 200, store.query(filters)
 
-    return await _proxy_or_run(request, "/api/query", _run)
+    return await _run_embedded("/query", _run)
 
 
 @router.get("/facets")
@@ -354,13 +302,11 @@ async def get_facets(request: Request) -> JSONResponse:
         _ensure_synced(store, block_if_empty=True)
         return 200, store.get_facets(params)
 
-    return await _proxy_or_run(request, "/api/facets", _run)
+    return await _run_embedded("/facets", _run)
 
 
 @router.get("/sessions/{session_id:path}")
-async def get_session(session_id: str, request: Request) -> JSONResponse:
-    encoded = urllib.parse.quote(session_id, safe="")
-
+async def get_session(session_id: str) -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store = _get_store()
         detail = store.get_session_detail(session_id)
@@ -368,7 +314,7 @@ async def get_session(session_id: str, request: Request) -> JSONResponse:
             return 404, {"ok": False, "error": "Session not found"}
         return 200, detail
 
-    return await _proxy_or_run(request, f"/api/sessions/{encoded}", _run)
+    return await _run_embedded(f"/sessions/{session_id}", _run)
 
 
 @router.get("/costs/summary")
@@ -380,7 +326,7 @@ async def get_costs_summary(request: Request) -> JSONResponse:
         _ensure_synced(store, block_if_empty=True)
         return 200, store.get_cost_summary(filters)
 
-    return await _proxy_or_run(request, "/api/costs/summary", _run)
+    return await _run_embedded("/costs/summary", _run)
 
 
 @router.get("/costs/projects")
@@ -392,7 +338,7 @@ async def get_costs_projects(request: Request) -> JSONResponse:
         _ensure_synced(store, block_if_empty=True)
         return 200, store.get_project_costs(filters)
 
-    return await _proxy_or_run(request, "/api/costs/projects", _run)
+    return await _run_embedded("/costs/projects", _run)
 
 
 @router.get("/costs/profiles")
@@ -404,7 +350,7 @@ async def get_costs_profiles(request: Request) -> JSONResponse:
         _ensure_synced(store, block_if_empty=True)
         return 200, store.get_profile_costs(filters)
 
-    return await _proxy_or_run(request, "/api/costs/profiles", _run)
+    return await _run_embedded("/costs/profiles", _run)
 
 
 @router.get("/costs/kanban")
@@ -416,7 +362,7 @@ async def get_costs_kanban(request: Request) -> JSONResponse:
         _ensure_synced(store, block_if_empty=True)
         return 200, store.get_kanban_chain_costs(filters)
 
-    return await _proxy_or_run(request, "/api/costs/kanban", _run)
+    return await _run_embedded("/costs/kanban", _run)
 
 
 @router.get("/costs/sessions")
@@ -428,28 +374,20 @@ async def get_costs_sessions(request: Request) -> JSONResponse:
         _ensure_synced(store, block_if_empty=True)
         return 200, store.get_session_costs(filters)
 
-    return await _proxy_or_run(request, "/api/costs/sessions", _run)
+    return await _run_embedded("/costs/sessions", _run)
 
 
 @router.get("/pricing")
-async def get_pricing(request: Request) -> JSONResponse:
+async def get_pricing() -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store = _get_store()
         return 200, store.pricing.get_config()
 
-    return await _proxy_or_run(request, "/api/pricing", _run)
+    return await _run_embedded("/pricing", _run)
 
 
 @router.put("/pricing")
 async def put_pricing(request: Request) -> JSONResponse:
-    external = _get_external_endpoint()
-    if external:
-        body = await request.body()
-        status, payload = await asyncio.to_thread(
-            _forward_sync, external, "PUT", "/api/pricing", request.url.query, body, 40.0
-        )
-        return JSONResponse(content=payload, status_code=status)
-
     try:
         patch = await _read_json_body(request)
     except ValueError as exc:
@@ -459,22 +397,18 @@ async def put_pricing(request: Request) -> JSONResponse:
         store = _get_store()
         updated = store.pricing.update_config(patch)
         recalc = store.recalculate_all_costs()
+        emit_plugin_event(
+            "telemetry.updated",
+            {"reason": "pricing_updated", "updated": recalc.get("updated", 0)},
+            force=True,
+        )
         return 200, {"ok": True, "config": updated, "recalc": recalc}
 
-    return await _proxy_or_run(request, "/api/pricing", _run, timeout=40.0)
+    return await _run_embedded("/pricing", _run)
 
 
 @router.post("/approvals/{task_id:path}/decision")
 async def post_approval(task_id: str, request: Request) -> JSONResponse:
-    encoded = urllib.parse.quote(task_id, safe="")
-    external = _get_external_endpoint()
-    if external:
-        body = await request.body()
-        status, payload = await asyncio.to_thread(
-            _forward_sync, external, "POST", f"/api/approvals/{encoded}/decision", request.url.query, body, 25.0
-        )
-        return JSONResponse(content=payload, status_code=status)
-
     try:
         body_obj = await _read_json_body(request)
     except ValueError as exc:
@@ -482,71 +416,34 @@ async def post_approval(task_id: str, request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store = _get_store()
+        decision_val = str(body_obj.get("decision") or "approve")
         updated = store.decide_approval(
             task_id,
-            str(body_obj.get("decision") or "approve"),
+            decision_val,
             str(body_obj.get("note") or ""),
         )
         if updated is None:
             return 404, {"ok": False, "error": f"Task {task_id} not found"}
+        emit_plugin_event(
+            "approval.decided",
+            {"taskId": task_id, "decision": decision_val, "status": updated.get("status")},
+            force=True,
+        )
         return 200, {"ok": True, "task": updated}
 
-    return await _proxy_or_run(request, f"/api/approvals/{encoded}/decision", _run)
+    return await _run_embedded(f"/approvals/{task_id}/decision", _run)
 
 
 @router.post("/admin/import/hermes")
-async def post_import_hermes(request: Request) -> JSONResponse:
+async def post_import_hermes() -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store = _get_store()
-        result = _run_sync_now(store)
+        result = _run_sync_now(store, force_full=True)
+        emit_plugin_event(
+            "telemetry.updated",
+            {"reason": "hermes_sync", "importedApiCalls": result.get("importedApiCalls", 0)},
+            force=True,
+        )
         return 200, result
 
-    return await _proxy_or_run(request, "/api/admin/import/hermes", _run, timeout=60.0)
-
-
-@router.post("/admin/recalculate-costs")
-async def post_recalculate_costs(request: Request) -> JSONResponse:
-    def _run() -> tuple[int, Any]:
-        store = _get_store()
-        return 200, store.recalculate_all_costs()
-
-    return await _proxy_or_run(request, "/api/admin/recalculate-costs", _run, timeout=40.0)
-
-
-@router.post("/admin/simulate/start")
-async def post_sim_start(request: Request) -> JSONResponse:
-    def _run() -> tuple[int, Any]:
-        return 200, {"ok": True, "simulationActive": False, "mode": "embedded"}
-
-    return await _proxy_or_run(request, "/api/admin/simulate/start", _run)
-
-
-@router.post("/admin/simulate/stop")
-async def post_sim_stop(request: Request) -> JSONResponse:
-    def _run() -> tuple[int, Any]:
-        return 200, {"ok": True, "simulationActive": False, "mode": "embedded"}
-
-    return await _proxy_or_run(request, "/api/admin/simulate/stop", _run)
-
-
-@router.post("/admin/reset")
-async def post_reset(request: Request) -> JSONResponse:
-    external = _get_external_endpoint()
-    if external:
-        body = await request.body()
-        status, payload = await asyncio.to_thread(
-            _forward_sync, external, "POST", "/api/admin/reset", request.url.query, body, 25.0
-        )
-        return JSONResponse(content=payload, status_code=status)
-
-    try:
-        body_obj = await _read_json_body(request)
-    except ValueError:
-        body_obj = {}
-
-    def _run() -> tuple[int, Any]:
-        store = _get_store()
-        store.reset(keep_history=bool(body_obj.get("keepHistory")))
-        return 200, {"ok": True}
-
-    return await _proxy_or_run(request, "/api/admin/reset", _run)
+    return await _run_embedded("/admin/import/hermes", _run)

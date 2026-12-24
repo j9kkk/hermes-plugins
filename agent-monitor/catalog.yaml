@@ -3,12 +3,12 @@ title: Agent Monitor
 repo: https://github.com/j9kkk/hermes-plugins
 subdir: agent-monitor
 sha: "0000000000000000000000000000000000000000"
-version: "1.5.1"
+version: "1.6.1"
 maintainer: j9kkk
 tier: community
 category: desktop
 requires_hermes: ">=1.0.1"
-description: "Self-contained real-time AI Agent telemetry HUD and multi-dimensional cost ledger for Hermes Agent, Web Dashboard, and Desktop — works immediately after install with a built-in SQLite (WAL) backend and zero external services. Tracks five-bucket token usage, dual-view 3D work/token funnels, sandbox command audits, and cost breakdowns across projects, profiles, Kanban chains, and sessions with Hermes Dark, Hermes Light, and Classic HUD themes. Disclosure — Stores telemetry locally in ~/.hermes/agent-monitor/telemetry.db and reads Hermes state.db, projects.db, and kanban.db in read-only mode (optionally proxies to an explicit local/remote endpoint if configured via config.json or AGENT_MONITOR_URL); defaults to read-only observe mode with optional interactive command gating that escalates back to Hermes native approval on timeout; never reads credential files or contacts third-party hosts; Desktop UI stores only theme preference locally."
+description: "Self-contained real-time AI Agent telemetry HUD, native Desktop surfaces (statusbar live cost chip, Kanban card badges, sidebar session tags), and multi-dimensional cost ledger for Hermes Agent, Web Dashboard, and Desktop — works immediately after install with a built-in SQLite (WAL) backend, incremental watermark sync, and zero external services. Tracks five-bucket token usage, dual-view 3D work/token funnels, sandbox command audits, and cost breakdowns across projects, profiles, Kanban chains, and sessions with Hermes Dark, Hermes Light, and Classic HUD themes and EN/ZH UI. Disclosure — Stores telemetry locally in ~/.hermes/agent-monitor/telemetry.db and reads Hermes state.db, projects.db, and kanban.db strictly in read-only mode; defaults to read-only observe mode with optional interactive command gating that escalates back to Hermes native approval on timeout; never reads credential files and makes zero network requests (no external calls, no loopback probes); Desktop UI stores only theme, currency, and language preferences locally."
 docs_url: https://github.com/j9kkk/hermes-plugins/blob/0000000000000000000000000000000000000000/agent-monitor/README.md
 image: https://raw.githubusercontent.com/j9kkk/hermes-plugins/0000000000000000000000000000000000000000/agent-monitor/assets/banner.webp
 screenshots:

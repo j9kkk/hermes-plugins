@@ -15,15 +15,21 @@ from pathlib import Path
 from typing import Any, Optional
 
 DEFAULT_PRICING_CONFIG: dict[str, Any] = {
-    "version": "2026-12-official-v1",
+    "version": "2026-12-official-v2",
     "usdToCny": 7.25,
     "channelMultipliers": {
         "official": 1.0,
         "custom": 1.0,
+        "openrouter": 1.0,
         "deepseek": 1.0,
         "openai": 1.0,
         "anthropic": 1.0,
         "google": 1.0,
+        "xai": 1.0,
+        "moonshot": 1.0,
+        "qwen": 1.0,
+        "zhipu": 1.0,
+        "minimax": 1.0,
     },
     "models": {
         "deepseek-v4.1-flash": {
@@ -42,6 +48,24 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "cacheRead": 0.022,
             "cacheWrite": 0.66,
             "note": "DeepSeek V4 Pro (off-peak list)",
+            "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+        },
+        "deepseek-v3": {
+            "provider": "DeepSeek",
+            "input": 0.28,
+            "output": 0.42,
+            "cacheRead": 0.028,
+            "cacheWrite": 0.28,
+            "note": "DeepSeek V3 / deepseek-chat official list",
+            "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+        },
+        "deepseek-r1": {
+            "provider": "DeepSeek",
+            "input": 0.55,
+            "output": 2.19,
+            "cacheRead": 0.14,
+            "cacheWrite": 0.55,
+            "note": "DeepSeek R1 / deepseek-reasoner official list",
             "sourceUrl": "https://api-docs.deepseek.com/quick_start/pricing",
         },
         "gemini-4-neon": {
@@ -106,13 +130,58 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "note": "Gemini 3.6 Flash official list",
             "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
         },
+        "gemini-3-pro": {
+            "provider": "Google",
+            "input": 2.00,
+            "output": 12.00,
+            "cacheRead": 0.20,
+            "cacheWrite": 2.00,
+            "note": "Gemini 3 Pro official list",
+            "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+        },
+        "gemini-3-flash": {
+            "provider": "Google",
+            "input": 0.50,
+            "output": 3.00,
+            "cacheRead": 0.05,
+            "cacheWrite": 0.50,
+            "note": "Gemini 3 Flash official list",
+            "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+        },
+        "gemini-2.5-pro": {
+            "provider": "Google",
+            "input": 1.25,
+            "output": 10.00,
+            "cacheRead": 0.125,
+            "cacheWrite": 1.25,
+            "note": "Gemini 2.5 Pro official list (<=200k context)",
+            "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+        },
         "gemini-2.5-flash": {
             "provider": "Google",
-            "input": 0.15,
-            "output": 0.60,
-            "cacheRead": 0.015,
-            "cacheWrite": 0.15,
+            "input": 0.30,
+            "output": 2.50,
+            "cacheRead": 0.03,
+            "cacheWrite": 0.30,
             "note": "Gemini 2.5 Flash official list",
+            "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+        },
+        "gemini-2.5-flash-lite": {
+            "provider": "Google",
+            "input": 0.10,
+            "output": 0.40,
+            "cacheRead": 0.01,
+            "cacheWrite": 0.10,
+            "note": "Gemini 2.5 Flash-Lite official list",
+            "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
+        },
+        "gemini-2.0-flash": {
+            "provider": "Google",
+            "input": 0.10,
+            "output": 0.40,
+            "cacheRead": 0.025,
+            "cacheWrite": 0.10,
+            "note": "Gemini 2.0 Flash official list",
             "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
         },
         "gpt-6.3-astra": {
@@ -142,6 +211,33 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "note": "GPT-6 Luna standard tier",
             "sourceUrl": "https://developers.openai.com/api/docs/models/gpt-6-luna",
         },
+        "gpt-5": {
+            "provider": "OpenAI",
+            "input": 1.25,
+            "output": 10.00,
+            "cacheRead": 0.125,
+            "cacheWrite": 1.25,
+            "note": "GPT-5 / 5.x / 5-Codex standard tier",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "gpt-5-mini": {
+            "provider": "OpenAI",
+            "input": 0.25,
+            "output": 2.00,
+            "cacheRead": 0.025,
+            "cacheWrite": 0.25,
+            "note": "GPT-5 Mini standard tier",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "gpt-5-nano": {
+            "provider": "OpenAI",
+            "input": 0.05,
+            "output": 0.40,
+            "cacheRead": 0.005,
+            "cacheWrite": 0.05,
+            "note": "GPT-5 Nano standard tier",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
         "gpt-4.1": {
             "provider": "OpenAI",
             "input": 2.00,
@@ -149,6 +245,69 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "cacheRead": 0.50,
             "cacheWrite": 2.00,
             "note": "GPT-4.1 official list",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "gpt-4.1-mini": {
+            "provider": "OpenAI",
+            "input": 0.40,
+            "output": 1.60,
+            "cacheRead": 0.10,
+            "cacheWrite": 0.40,
+            "note": "GPT-4.1 Mini official list",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "gpt-4.1-nano": {
+            "provider": "OpenAI",
+            "input": 0.10,
+            "output": 0.40,
+            "cacheRead": 0.025,
+            "cacheWrite": 0.10,
+            "note": "GPT-4.1 Nano official list",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "gpt-4o": {
+            "provider": "OpenAI",
+            "input": 2.50,
+            "output": 10.00,
+            "cacheRead": 1.25,
+            "cacheWrite": 2.50,
+            "note": "GPT-4o official list",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "gpt-4o-mini": {
+            "provider": "OpenAI",
+            "input": 0.15,
+            "output": 0.60,
+            "cacheRead": 0.075,
+            "cacheWrite": 0.15,
+            "note": "GPT-4o Mini official list",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "o3": {
+            "provider": "OpenAI",
+            "input": 2.00,
+            "output": 8.00,
+            "cacheRead": 0.50,
+            "cacheWrite": 2.00,
+            "note": "OpenAI o3 reasoning model",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "o3-mini": {
+            "provider": "OpenAI",
+            "input": 1.10,
+            "output": 4.40,
+            "cacheRead": 0.55,
+            "cacheWrite": 1.10,
+            "note": "OpenAI o3-mini reasoning model",
+            "sourceUrl": "https://openai.com/api/pricing/",
+        },
+        "o4-mini": {
+            "provider": "OpenAI",
+            "input": 1.10,
+            "output": 4.40,
+            "cacheRead": 0.275,
+            "cacheWrite": 1.10,
+            "note": "OpenAI o4-mini reasoning model",
             "sourceUrl": "https://openai.com/api/pricing/",
         },
         "gpt-image-2.6": {
@@ -187,6 +346,24 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "note": "Claude Opus 4.8 / 4.5-4.7 official list",
             "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
         },
+        "claude-opus-4-1": {
+            "provider": "Anthropic",
+            "input": 15.00,
+            "output": 75.00,
+            "cacheRead": 1.50,
+            "cacheWrite": 18.75,
+            "note": "Claude Opus 4 / 4.1 official list",
+            "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        },
+        "claude-sonnet-4-5": {
+            "provider": "Anthropic",
+            "input": 3.00,
+            "output": 15.00,
+            "cacheRead": 0.30,
+            "cacheWrite": 3.75,
+            "note": "Claude Sonnet 4.5 / 4.6 official list",
+            "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        },
         "claude-sonnet-4": {
             "provider": "Anthropic",
             "input": 3.00,
@@ -196,13 +373,85 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "note": "Claude Sonnet 4.x official list",
             "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
         },
+        "claude-haiku-4-5": {
+            "provider": "Anthropic",
+            "input": 1.00,
+            "output": 5.00,
+            "cacheRead": 0.10,
+            "cacheWrite": 1.25,
+            "note": "Claude Haiku 4.5 official list",
+            "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        },
+        "claude-3-7-sonnet": {
+            "provider": "Anthropic",
+            "input": 3.00,
+            "output": 15.00,
+            "cacheRead": 0.30,
+            "cacheWrite": 3.75,
+            "note": "Claude 3.7 Sonnet official list",
+            "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        },
+        "claude-3-5-sonnet": {
+            "provider": "Anthropic",
+            "input": 3.00,
+            "output": 15.00,
+            "cacheRead": 0.30,
+            "cacheWrite": 3.75,
+            "note": "Claude 3.5 Sonnet official list",
+            "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        },
+        "claude-3-5-haiku": {
+            "provider": "Anthropic",
+            "input": 0.80,
+            "output": 4.00,
+            "cacheRead": 0.08,
+            "cacheWrite": 1.00,
+            "note": "Claude 3.5 Haiku official list",
+            "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+        },
+        "qwen3-coder": {
+            "provider": "Qwen",
+            "input": 0.30,
+            "output": 1.20,
+            "cacheRead": 0.06,
+            "cacheWrite": 0.30,
+            "note": "Qwen3 Coder / Max reference list",
+            "sourceUrl": "https://www.alibabacloud.com/help/en/model-studio/",
+        },
+        "kimi-k2": {
+            "provider": "Moonshot",
+            "input": 0.60,
+            "output": 2.50,
+            "cacheRead": 0.15,
+            "cacheWrite": 0.60,
+            "note": "Kimi K2 / K2.5 official list",
+            "sourceUrl": "https://platform.moonshot.ai/",
+        },
+        "grok-4": {
+            "provider": "xAI",
+            "input": 3.00,
+            "output": 15.00,
+            "cacheRead": 0.75,
+            "cacheWrite": 3.00,
+            "note": "Grok 4 / 3 official list",
+            "sourceUrl": "https://docs.x.ai/docs/models",
+        },
+        "grok-4-fast": {
+            "provider": "xAI",
+            "input": 0.20,
+            "output": 0.50,
+            "cacheRead": 0.05,
+            "cacheWrite": 0.20,
+            "note": "Grok 4 Fast / 3 Mini official list",
+            "sourceUrl": "https://docs.x.ai/docs/models",
+        },
         "minimax-m3": {
             "provider": "MiniMax",
             "input": 0.30,
             "output": 1.20,
             "cacheRead": 0.06,
             "cacheWrite": 0.30,
-            "note": "MiniMax M3 official list",
+            "note": "MiniMax M3 / M2 official list",
             "sourceUrl": "https://platform.minimaxi.com/",
         },
         "glm-5.3-flash": {
@@ -212,6 +461,15 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "cacheRead": 0.03,
             "cacheWrite": 0.15,
             "note": "GLM-5.3 Flash official list",
+            "sourceUrl": "https://open.bigmodel.cn/",
+        },
+        "glm-4.7": {
+            "provider": "Zhipu",
+            "input": 0.50,
+            "output": 2.00,
+            "cacheRead": 0.10,
+            "cacheWrite": 0.50,
+            "note": "GLM-4.5 / 4.6 / 4.7 official list",
             "sourceUrl": "https://open.bigmodel.cn/",
         },
         "mimo-v2.6-pro": {
@@ -247,13 +505,17 @@ def canonicalize_model(raw_model: Any = "") -> str:
     s = _SUFFIX_RE_2.sub("", s)
 
     if (
-        s in ("deepseek-flash", "deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner")
+        s in ("deepseek-flash", "deepseek-v4-flash")
         or s.startswith("deepseek-v4-1-flash")
         or s.startswith("deepseek-v4.1-flash")
     ):
         return "deepseek-v4.1-flash"
     if s.startswith("deepseek-v4-pro") or s.startswith("deepseek-v4.1-pro"):
         return "deepseek-v4-pro"
+    if s.startswith("deepseek-r1") or s == "deepseek-reasoner":
+        return "deepseek-r1"
+    if s.startswith("deepseek-v3") or s == "deepseek-chat":
+        return "deepseek-v3"
 
     if s.startswith("gemini-4-neon"):
         return "gemini-4-neon"
@@ -267,8 +529,18 @@ def canonicalize_model(raw_model: Any = "") -> str:
         return "gemini-3.8-flash"
     if s.startswith("gemini-3.6-flash"):
         return "gemini-3.6-flash"
+    if s.startswith("gemini-3-pro") or s.startswith("gemini-3.0-pro") or s.startswith("gemini-3.1-pro"):
+        return "gemini-3-pro"
+    if s.startswith("gemini-3-flash") or s.startswith("gemini-3.0-flash") or s.startswith("gemini-3.1-flash"):
+        return "gemini-3-flash"
+    if s.startswith("gemini-2.5-pro"):
+        return "gemini-2.5-pro"
+    if s.startswith("gemini-2.5-flash-lite"):
+        return "gemini-2.5-flash-lite"
     if s.startswith("gemini-2.5-flash"):
         return "gemini-2.5-flash"
+    if s.startswith("gemini-2.0-flash"):
+        return "gemini-2.0-flash"
 
     if s.startswith("gpt-6.3-astra") or s.startswith("gpt-6.2-astra") or s.startswith("gpt-6-astra"):
         return "gpt-6.3-astra"
@@ -276,10 +548,30 @@ def canonicalize_model(raw_model: Any = "") -> str:
         return "gpt-6.2-sol"
     if s.startswith("gpt-6-luna") or s.startswith("gpt-6.2-luna"):
         return "gpt-6-luna"
+    if s.startswith("gpt-5-mini") or s.startswith("gpt-5.1-mini") or s.startswith("gpt-5.2-mini"):
+        return "gpt-5-mini"
+    if s.startswith("gpt-5-nano") or s.startswith("gpt-5.1-nano") or s.startswith("gpt-5.2-nano"):
+        return "gpt-5-nano"
+    if s.startswith("gpt-5"):
+        return "gpt-5"
     if s.startswith("gpt-image-2.6"):
         return "gpt-image-2.6"
+    if s.startswith("gpt-4.1-mini"):
+        return "gpt-4.1-mini"
+    if s.startswith("gpt-4.1-nano"):
+        return "gpt-4.1-nano"
     if s.startswith("gpt-4.1"):
         return "gpt-4.1"
+    if s.startswith("gpt-4o-mini"):
+        return "gpt-4o-mini"
+    if s.startswith("gpt-4o"):
+        return "gpt-4o"
+    if s.startswith("o3-mini"):
+        return "o3-mini"
+    if s == "o3" or s.startswith("o3-"):
+        return "o3"
+    if s.startswith("o4-mini"):
+        return "o4-mini"
 
     if s.startswith("claude-opus-5-5") or s.startswith("claude-opus-5.5") or s == "claude-opus-5":
         return "claude-opus-5-5"
@@ -290,16 +582,47 @@ def canonicalize_model(raw_model: Any = "") -> str:
         or s.startswith("claude-opus-4-7")
         or s.startswith("claude-opus-4-6")
         or s.startswith("claude-opus-4-5")
-        or s == "claude-opus-4"
+        or s.startswith("claude-opus-4.8")
+        or s.startswith("claude-opus-4.7")
+        or s.startswith("claude-opus-4.6")
+        or s.startswith("claude-opus-4.5")
     ):
         return "claude-opus-4-8"
+    if s.startswith("claude-opus-4-1") or s.startswith("claude-opus-4.1") or s.startswith("claude-opus-4"):
+        return "claude-opus-4-1"
+    if (
+        s.startswith("claude-sonnet-4-5")
+        or s.startswith("claude-sonnet-4.5")
+        or s.startswith("claude-sonnet-4-6")
+        or s.startswith("claude-sonnet-4.6")
+    ):
+        return "claude-sonnet-4-5"
     if s.startswith("claude-sonnet-4"):
         return "claude-sonnet-4"
+    if s.startswith("claude-haiku-4"):
+        return "claude-haiku-4-5"
+    if s.startswith("claude-3-7-sonnet") or s.startswith("claude-3.7-sonnet"):
+        return "claude-3-7-sonnet"
+    if s.startswith("claude-3-5-sonnet") or s.startswith("claude-3.5-sonnet"):
+        return "claude-3-5-sonnet"
+    if s.startswith("claude-3-5-haiku") or s.startswith("claude-3.5-haiku"):
+        return "claude-3-5-haiku"
 
-    if s.startswith("minimax-m3"):
+    if s.startswith("qwen3") or s.startswith("qwen-3") or s.startswith("qwen2.5-coder"):
+        return "qwen3-coder"
+    if s.startswith("kimi-k2") or s.startswith("moonshot-v1"):
+        return "kimi-k2"
+    if s.startswith("grok-4-fast") or s.startswith("grok-3-mini") or s.startswith("grok-code-fast"):
+        return "grok-4-fast"
+    if s.startswith("grok-4") or s.startswith("grok-3"):
+        return "grok-4"
+
+    if s.startswith("minimax-m3") or s.startswith("minimax-m2"):
         return "minimax-m3"
     if s.startswith("glm-5.3-flash") or s.startswith("glm-5-flash"):
         return "glm-5.3-flash"
+    if s.startswith("glm-4"):
+        return "glm-4.7"
     if s.startswith("mimo-v2.6-pro") or s.startswith("mimo-v2"):
         return "mimo-v2.6-pro"
 

@@ -1,20 +1,175 @@
 // Agent Telemetry Monitor & Cost Ledger — Native Hermes Desktop Plugin
+// Auto-generated from ui-src/*.js by scripts/build-ui.mjs (zero external build dependencies).
 // Loaded uncompiled by Hermes Desktop using @hermes/plugin-sdk, react, and react/jsx-runtime.
-// All backend calls go through ctx.rest(...) -> dashboard/plugin_api.py (works locally & over SSH).
 
-import { ROUTES_AREA, SIDEBAR_NAV_AREA, host } from '@hermes/plugin-sdk'
+import {
+  KANBAN_CARD_AREAS,
+  PALETTE_AREA,
+  ROUTES_AREA,
+  SESSION_ROW_AREAS,
+  SIDEBAR_NAV_AREA,
+  STATUSBAR_AREAS,
+  atom,
+  host,
+  useValue,
+} from '@hermes/plugin-sdk'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
-const ROUTE = '/agent-monitor'
-const POLL_LIVE_MS = 2500
-const STYLE_ID = 'agent-monitor-hud-style'
-const THEME_STORAGE_KEY = 'am_desktop_theme'
+// === module: ui-src/01-i18n.js ===
+// Bilingual i18n dictionary (en / zh) for Hermes Agent Monitor.
+// Auto-detects host language (navigator.language / saved preference) with instant toggle.
 
+const LANG_STORAGE_KEY = 'am_desktop_lang'
+
+function detectInitialLang() {
+  try {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY)
+    if (saved === 'en' || saved === 'zh') return saved
+  } catch {}
+  try {
+    const nav = typeof navigator !== 'undefined' ? String(navigator.language || '') : ''
+    if (/^zh\b/i.test(nav)) return 'zh'
+  } catch {}
+  return 'en'
+}
+
+const $lang = atom(detectInitialLang())
+
+function setSharedLang(next) {
+  const val = next === 'zh' ? 'zh' : 'en'
+  $lang.set(val)
+  try { localStorage.setItem(LANG_STORAGE_KEY, val) } catch {}
+}
+
+function toggleSharedLang() {
+  setSharedLang($lang.get() === 'zh' ? 'en' : 'zh')
+}
+
+const I18N = {
+  en: {
+    subtitle: 'HERMES NATIVE · REAL-TIME TELEMETRY & COST LEDGER',
+    viewHud: 'LIVE HUD',
+    viewCost: 'COST LEDGER',
+    themeNative: '◐ Theme',
+    themeHud: '◈ Classic HUD',
+    syncBtn: '↻ Sync Hermes',
+    syncing: '↻ Syncing...',
+    syncFailed: 'Sync failed',
+    projectAll: 'Project: All',
+    providerAll: 'Provider: All',
+    modelAll: 'Model: All',
+    agentAll: 'Agent: All',
+    searchPlaceholder: 'Search tasks, prompts, commands...',
+    resetFilters: 'Reset',
+    retryConnect: 'Retry',
+    err404: 'Agent Monitor backend API is not mounted (404). Checklist: 1) Enable Agent Monitor in Capabilities → Plugins, 2) Restart Hermes Gateway / Desktop, 3) Click Retry.',
+    errGeneric: 'Monitor backend request failed. Please verify the Agent Monitor plugin is enabled and restart Hermes Gateway / Desktop.',
+    emptyGuide: 'Agent Monitor is ready (embedded SQLite WAL · read-only observe mode). Start any Hermes conversation or click "Sync Hermes" to load history and cost attribution.',
+    gotIt: 'Dismiss',
+    savedLabel: 'saved',
+    funnelTitle: 'WORK FUNNEL',
+    funnelFlow: 'Work Flow',
+    funnelTokens: 'Token Funnel',
+    approvePass: 'Approve',
+    denyBlock: 'Deny',
+    submitting: 'Sending...',
+    approvalWaiting: 'APPROVAL · WAITING FOR DECISION',
+    liveTasksTitle: 'LIVE TASKS & APPROVALS',
+    openChat: 'Chat ↗',
+    detailBtn: 'Detail',
+    tabProjects: 'Projects',
+    tabProfiles: 'Profiles',
+    tabKanban: 'Kanban Chains',
+    tabSessions: 'Sessions',
+    tabPricing: 'Official Pricing',
+    savePricingBtn: 'Save & Recalculate All Costs',
+    recalculating: 'Recalculating...',
+    saveFailed: 'Save failed',
+    sessionDetailTitle: 'Session Detail',
+    openInHermes: 'Open in Hermes ↗',
+    closeBtn: '✕ Close',
+    loading: 'Loading...',
+    directCost: 'Session Direct Cost:',
+    totalTokens: 'Total Tokens:',
+    cacheSaved: 'Cache Saved:',
+    currentSession: 'Focused session',
+    pendingApprovalsHeader: 'Pending High-Risk Approvals',
+    statusOffline: 'Backend offline · Enable plugin & restart Gateway',
+    statusReady: 'Today',
+    statusSession: 'Sess',
+    openHudLink: 'LIVE HUD ↗',
+    openCostLink: 'Cost Ledger ↗',
+    notifTitle: 'Agent Monitor · Approval Required',
+  },
+  zh: {
+    subtitle: 'HERMES 原生 · 实时遥测与多维成本账本',
+    viewHud: 'LIVE HUD',
+    viewCost: 'COST 成本账本',
+    themeNative: '◐ 跟随主题',
+    themeHud: '◈ 经典 HUD',
+    syncBtn: '↻ 同步 Hermes',
+    syncing: '↻ 同步中...',
+    syncFailed: '同步失败',
+    projectAll: '项目: 全部',
+    providerAll: '厂商: 全部',
+    modelAll: '模型: 全部',
+    agentAll: 'Agent: 全部',
+    searchPlaceholder: '搜索任务 / 需求 / 命令...',
+    resetFilters: '重置筛选',
+    retryConnect: '重试连接',
+    err404: 'Agent Monitor 后端 API 未挂载 (404)。排查步骤：① 在 Capabilities → Plugins 启用 Agent Monitor，② 重启 Hermes Gateway / Desktop，③ 点击重试。',
+    errGeneric: '监控后端请求失败，请确认已启用 agent-monitor 插件并重启 Hermes Gateway / Desktop。',
+    emptyGuide: 'Agent Monitor 已就绪（本地嵌入式 SQLite WAL · 默认只读 observe 模式）。发起任意 Hermes 对话或点击「↻ 同步 Hermes」导入历史会话，即可查看实时遥测与成本账本。',
+    gotIt: '知道了',
+    savedLabel: '省',
+    funnelTitle: 'WORK FUNNEL · 工作漏斗',
+    funnelFlow: '工作流',
+    funnelTokens: 'Token 漏斗',
+    approvePass: '批准放行',
+    denyBlock: '拒绝拦截',
+    submitting: '提交中...',
+    approvalWaiting: 'APPROVAL · WAITING 等你点头',
+    liveTasksTitle: 'LIVE TASKS · 任务流与审批',
+    openChat: '对话 ↗',
+    detailBtn: '明细',
+    tabProjects: '按项目',
+    tabProfiles: '按 Profile',
+    tabKanban: '看板任务链',
+    tabSessions: '会话明细',
+    tabPricing: '官方价目表',
+    savePricingBtn: '保存并全量重算历史成本',
+    recalculating: '重算中...',
+    saveFailed: '保存失败',
+    sessionDetailTitle: 'Session 明细',
+    openInHermes: '在 Hermes 打开对话 ↗',
+    closeBtn: '✕ 关闭',
+    loading: '加载中...',
+    directCost: '本会话直接成本:',
+    totalTokens: '总 Token:',
+    cacheSaved: '缓存节省:',
+    currentSession: '当前会话',
+    pendingApprovalsHeader: '待审批高危命令',
+    statusOffline: '后端未挂载 · 请启用插件并重启 Gateway',
+    statusReady: '今日',
+    statusSession: '会话',
+    openHudLink: 'LIVE HUD ↗',
+    openCostLink: '成本账本 ↗',
+    notifTitle: 'Agent Monitor · 待审批高危命令',
+  },
+}
+
+function tr(key, lang) {
+  const dict = I18N[lang === 'zh' ? 'zh' : 'en'] || I18N.en
+  return dict[key] || I18N.en[key] || key
+}
+
+// === module: ui-src/02-styles.js ===
 const CLASSIC_PROVIDER_COLORS = {
   CLAUDE: '#ff7a33',
   GPT: '#f2d6b3',
   GEMINI: '#38bdf8',
+  OTHER: '#14b8a6',
   LOCAL: '#a78bfa',
 }
 
@@ -22,6 +177,7 @@ const NATIVE_PROVIDER_COLORS = {
   CLAUDE: 'var(--am-chart-1)',
   GPT: 'var(--am-chart-2)',
   GEMINI: 'var(--am-chart-3)',
+  OTHER: 'var(--am-chart-5)',
   LOCAL: 'var(--am-chart-4)',
 }
 
@@ -56,6 +212,7 @@ const SCOPED_CSS = `
   --am-chart-2: var(--ui-green, var(--chart-2, #1f8a65));
   --am-chart-3: var(--ui-orange, var(--chart-3, #db704b));
   --am-chart-4: var(--ui-purple, var(--chart-4, #9e94d5));
+  --am-chart-5: var(--ui-cyan, var(--chart-5, #14b8a6));
   --am-radius-panel: 8px;
   --am-radius-ctrl: 6px;
   --am-radius-chip: 4px;
@@ -247,10 +404,8 @@ const SCOPED_CSS = `
 }
 .am-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
 .am-dot-o { background: var(--am-accent); }
-.am-dot-g { background: var(--am-green); }
 .am-dot-r { background: var(--am-red); }
 .am-root[data-theme="hud"] .am-dot-o { box-shadow: 0 0 6px var(--am-accent); }
-.am-root[data-theme="hud"] .am-dot-g { box-shadow: 0 0 6px var(--am-green); }
 .am-root[data-theme="hud"] .am-dot-r { box-shadow: 0 0 6px var(--am-red); }
 .am-mono { font-family: var(--am-mono); font-size: 10px; color: var(--am-text-dim); font-variant-numeric: tabular-nums; }
 .am-orange { color: var(--orange-bright) !important; }
@@ -540,6 +695,54 @@ const SCOPED_CSS = `
 }
 `
 
+// === module: ui-src/03-state.js ===
+const ROUTE = '/agent-monitor'
+const POLL_LIVE_MS = 5000
+const PULSE_FALLBACK_MS = 12000
+const BADGE_FALLBACK_MS = 30000
+const STYLE_ID = 'agent-monitor-hud-style'
+const THEME_STORAGE_KEY = 'am_desktop_theme'
+const CURRENCY_STORAGE_KEY = 'am_desktop_currency'
+
+function readSavedCurrency() {
+  try {
+    return localStorage.getItem(CURRENCY_STORAGE_KEY) === 'CNY' ? 'CNY' : 'USD'
+  } catch {
+    return 'USD'
+  }
+}
+
+function fmtBadgeMoney(usd, currency, fx = 7.25) {
+  const raw = Number(usd) || 0
+  const sym = currency === 'CNY' ? '¥' : '$'
+  const v = currency === 'CNY' ? raw * (Number(fx) || 7.25) : raw
+  if (v === 0) return `${sym}0`
+  if (v < 0.01) return `${sym}${v.toFixed(3)}`
+  if (v < 10) return `${sym}${v.toFixed(2)}`
+  if (v < 1000) return `${sym}${v.toFixed(1)}`
+  return `${sym}${(v / 1000).toFixed(1)}k`
+}
+
+// Shared reactive atoms synchronized across Statusbar Chip, Kanban Badges, Session Tags, and Full HUD.
+const $pulse = atom(null)
+const $kanbanBadges = atom({ tasks: {}, usdToCny: 7.25 })
+const $sessionBadges = atom({ sessions: {}, usdToCny: 7.25 })
+const $currency = atom(readSavedCurrency())
+const $requestedView = atom(null)
+const $liveEventTick = atom(0)
+const $livePushConnected = atom(false)
+
+function setSharedCurrency(next) {
+  const val = next === 'CNY' ? 'CNY' : 'USD'
+  $currency.set(val)
+  try { localStorage.setItem(CURRENCY_STORAGE_KEY, val) } catch {}
+}
+
+function toggleSharedCurrency() {
+  setSharedCurrency($currency.get() === 'USD' ? 'CNY' : 'USD')
+}
+
+
 // ---------------------------------------------------------------------------
 // Formatting Helpers
 // ---------------------------------------------------------------------------
@@ -712,6 +915,108 @@ function readCanvasTheme(canvas, themeMode) {
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// Desktop Native Window Controls Safe-Area Detector
+// Clears Windows/Linux/WSLg top-right (- □ ×) caption controls when the host
+// shell does not already inset the plugin page, without double-padding newer
+// Portal shells, macOS (left traffic lights), fullscreen, or Web Dashboard.
+// ---------------------------------------------------------------------------
+function resolveCssLengthPx(hostEl, cssExpr) {
+  if (!cssExpr || typeof document === 'undefined') return 0
+  const trimmed = String(cssExpr).trim()
+  if (!trimmed) return 0
+  const directPx = /^(-?[\d.]+)px$/i.exec(trimmed)
+  if (directPx) return Number(directPx[1]) || 0
+  try {
+    const parent = hostEl || document.body || document.documentElement
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;height:0;overflow:hidden;'
+    probe.style.width = trimmed
+    parent.appendChild(probe)
+    const w = probe.getBoundingClientRect().width
+    probe.remove()
+    return Number.isFinite(w) ? w : 0
+  } catch {
+    return 0
+  }
+}
+
+function measureWindowControlsTopInset(rootEl) {
+  if (!rootEl || typeof window === 'undefined' || typeof document === 'undefined') return 0
+  const rootRect = rootEl.getBoundingClientRect()
+  if (rootRect.width <= 0 || rootRect.height <= 0) return 0
+
+  let controlsBottom = 0
+  let controlsLeft = window.innerWidth
+
+  // 1. Exact DOM measurement for Hermes Desktop self-drawn caption cluster (- □ ×)
+  const ctrlEl = document.querySelector('[data-window-controls]')
+  if (ctrlEl) {
+    const cr = ctrlEl.getBoundingClientRect()
+    if (cr.width > 0 && cr.height > 0) {
+      controlsBottom = Math.max(controlsBottom, cr.bottom)
+      controlsLeft = Math.min(controlsLeft, cr.left)
+    }
+  }
+
+  // 2. Native Electron / Chromium Window Controls Overlay (Windows/Linux titleBarOverlay)
+  const wco = typeof navigator !== 'undefined' ? navigator.windowControlsOverlay : null
+  if (wco && wco.visible && typeof wco.getTitlebarAreaRect === 'function') {
+    try {
+      const tr = wco.getTitlebarAreaRect()
+      const rightGap = window.innerWidth - (tr.x + tr.width)
+      if (rightGap > 24 && tr.height > 0) {
+        controlsBottom = Math.max(controlsBottom, tr.y + tr.height)
+        controlsLeft = Math.min(controlsLeft, tr.x + tr.width)
+      }
+    } catch {
+      // ignore WCO probe failure
+    }
+  }
+
+  // 3. Fallback to Hermes Desktop root CSS variables / attribute
+  const docEl = document.documentElement
+  if (controlsBottom === 0 && docEl) {
+    const hasEndAttr = docEl.hasAttribute('data-window-controls-end')
+    const cs = getComputedStyle(docEl)
+    const rightPx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-controls-right'))
+    if (hasEndAttr || rightPx > 24) {
+      const topNativePx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-native-top'))
+      const portalTopPx = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640
+        ? resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-workspace-inset-top')) +
+          resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-chat-bar-height'))
+        : 0
+      controlsBottom = Math.max(topNativePx, portalTopPx, 36)
+      controlsLeft = Math.min(controlsLeft, window.innerWidth - Math.max(rightPx, 138))
+    }
+  }
+
+  // 4. Last-resort fallback for non-macOS Electron desktop builds that paint native
+  //    titleBarOverlay without exposing [data-window-controls] or --window-controls-right
+  if (controlsBottom === 0 && docEl) {
+    const explicitRight = docEl.style.getPropertyValue('--window-controls-right').trim()
+    const isDesktopHost = docEl.hasAttribute('data-shell') ||
+      (typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || ''))
+    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '')
+    const isFullscreen = Boolean(document.fullscreenElement)
+    if (isDesktopHost && !isMac && !isFullscreen && explicitRight !== '0px' && rootRect.top < 36 && rootRect.right > window.innerWidth - 150) {
+      controlsBottom = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640 ? 54 : 38
+      controlsLeft = window.innerWidth - 148
+    }
+  }
+
+  if (controlsBottom <= 0) return 0
+
+  // Only add top inset if .am-root actually overlaps the top-right controls footprint
+  const overlapsRight = rootRect.right > controlsLeft + 2
+  const overlapTop = controlsBottom - rootRect.top
+  if (!overlapsRight || overlapTop <= 2) return 0
+
+  return Math.min(72, Math.ceil(overlapTop))
+}
+
+// === module: ui-src/04-charts.js ===
 // ---------------------------------------------------------------------------
 // Canvas 2D Prep (for 3D Funnel) & Interactive Crisp SVG Chart Components
 // ---------------------------------------------------------------------------
@@ -1117,7 +1422,7 @@ function ThroughputChart({ series, bucketMs, range, currency, fx, providerColors
     const risky = (b.asked || 0) > 0 || (b.blocked || 0) > 0 || mainPts[idx].y < threshY
     const tokMap = b.tokens || {}
     const totalTok = Object.values(tokMap).reduce((s, n) => s + Number(n || 0), 0)
-    const providers = ['CLAUDE', 'GPT', 'GEMINI', 'LOCAL']
+    const providers = ['CLAUDE', 'GPT', 'GEMINI', 'OTHER', 'LOCAL']
       .map(name => ({
         name,
         tokens: Number(tokMap[name] || 0),
@@ -1442,7 +1747,6 @@ function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd, o
   const step = pw / series.length
   const bw = Math.max(3, Math.min(28, step * 0.64))
 
-  const toBarY = (v) => padT + ph - (v / Math.max(0.0001, barScale.max)) * ph
   const toCumY = (cv) => padT + ph - (cv / Math.max(0.0001, cumScale.max)) * ph
   const toCenterX = (i) => padL + (i + 0.5) * step
 
@@ -1586,12 +1890,14 @@ function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd, o
   })
 }
 
+// === module: ui-src/05-funnel3d.js ===
 // ---------------------------------------------------------------------------
 // 3D Fiber Work Funnel Component (Preserves luminous 3D hyperboloid centerpiece
 // with real telemetry left/right HUD rails and workflow/token mode switching)
 // ---------------------------------------------------------------------------
 function Funnel3D({
   pendingApproval,
+  decidingTaskId,
   onDecision,
   recentDone,
   funnel,
@@ -1608,6 +1914,7 @@ function Funnel3D({
   onOpenDetail,
   themeMode,
 }) {
+  const lang = useValue($lang)
   const canvasRef = useRef(null)
   const pendingRef = useRef(Boolean(pendingApproval))
   const themeModeRef = useRef(themeMode)
@@ -1775,11 +2082,32 @@ function Funnel3D({
 
         frameIdx += 1
       }
+      if (typeof document !== 'undefined' && document.hidden) {
+        raf = 0
+        return
+      }
       raf = requestAnimationFrame(tick)
+    }
+    const onVisibility = () => {
+      if (typeof document === 'undefined') return
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf)
+          raf = 0
+        }
+      } else if (!raf) {
+        raf = requestAnimationFrame(tick)
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
     }
     raf = requestAnimationFrame(tick)
     return () => {
-      cancelAnimationFrame(raf)
+      if (raf) cancelAnimationFrame(raf)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
       canvas.removeEventListener('pointerdown', onDown)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
@@ -1999,14 +2327,24 @@ function Funnel3D({
               jsxs('div', {
                 className: 'am-mono am-red',
                 style: { fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 },
-                children: [jsx('span', { className: 'am-dot am-dot-r' }), 'APPROVAL · WAITING 等你点头']
+                children: [jsx('span', { className: 'am-dot am-dot-r' }), tr('approvalWaiting', lang)]
               }),
               jsx('div', { style: { fontSize: 11, marginBottom: 7 }, children: `${pendingApproval.id} · ${pendingApproval.title}` }),
               jsxs('div', {
                 style: { display: 'flex', gap: 6 },
                 children: [
-                  jsx('button', { className: 'am-gbtn am-gbtn-ok', onClick: () => onDecision(pendingApproval.id, 'approve'), children: '批准放行' }),
-                  jsx('button', { className: 'am-gbtn am-gbtn-no', onClick: () => onDecision(pendingApproval.id, 'deny'), children: '拒绝拦截' })
+                  jsx('button', {
+                    className: 'am-gbtn am-gbtn-ok',
+                    disabled: decidingTaskId === pendingApproval.id,
+                    onClick: () => onDecision(pendingApproval.id, 'approve'),
+                    children: decidingTaskId === pendingApproval.id ? tr('submitting', lang) : tr('approvePass', lang),
+                  }),
+                  jsx('button', {
+                    className: 'am-gbtn am-gbtn-no',
+                    disabled: decidingTaskId === pendingApproval.id,
+                    onClick: () => onDecision(pendingApproval.id, 'deny'),
+                    children: decidingTaskId === pendingApproval.id ? tr('submitting', lang) : tr('denyBlock', lang),
+                  })
                 ]
               })
             ]
@@ -2228,113 +2566,41 @@ function Funnel3D({
   })
 }
 
+// === module: ui-src/06-page.js ===
 // ---------------------------------------------------------------------------
-// Desktop Native Window Controls Safe-Area Detector
-// Clears Windows/Linux/WSLg top-right (- □ ×) caption controls when the host
-// shell does not already inset the plugin page, without double-padding newer
-// Portal shells, macOS (left traffic lights), fullscreen, or Web Dashboard.
+// Isolated Live Clock (prevents 80ms Classic HUD ticks from re-rendering page)
 // ---------------------------------------------------------------------------
-function resolveCssLengthPx(hostEl, cssExpr) {
-  if (!cssExpr || typeof document === 'undefined') return 0
-  const trimmed = String(cssExpr).trim()
-  if (!trimmed) return 0
-  const directPx = /^(-?[\d.]+)px$/i.exec(trimmed)
-  if (directPx) return Number(directPx[1]) || 0
-  try {
-    const parent = hostEl || document.body || document.documentElement
-    const probe = document.createElement('div')
-    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;height:0;overflow:hidden;'
-    probe.style.width = trimmed
-    parent.appendChild(probe)
-    const w = probe.getBoundingClientRect().width
-    probe.remove()
-    return Number.isFinite(w) ? w : 0
-  } catch {
-    return 0
-  }
-}
+function LiveClock({ themeMode }) {
+  const [clock, setClock] = useState(() => {
+    const d = new Date()
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
+  })
 
-function measureWindowControlsTopInset(rootEl) {
-  if (!rootEl || typeof window === 'undefined' || typeof document === 'undefined') return 0
-  const rootRect = rootEl.getBoundingClientRect()
-  if (rootRect.width <= 0 || rootRect.height <= 0) return 0
-
-  let controlsBottom = 0
-  let controlsLeft = window.innerWidth
-
-  // 1. Exact DOM measurement for Hermes Desktop self-drawn caption cluster (- □ ×)
-  const ctrlEl = document.querySelector('[data-window-controls]')
-  if (ctrlEl) {
-    const cr = ctrlEl.getBoundingClientRect()
-    if (cr.width > 0 && cr.height > 0) {
-      controlsBottom = Math.max(controlsBottom, cr.bottom)
-      controlsLeft = Math.min(controlsLeft, cr.left)
+  useEffect(() => {
+    const updateClock = () => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      const d = new Date()
+      const base = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
+      setClock(themeMode === 'hud' ? `${base}.${String(d.getMilliseconds()).padStart(3, '0')}` : base)
     }
-  }
+    updateClock()
+    const id = setInterval(updateClock, themeMode === 'hud' ? 80 : 1000)
+    return () => clearInterval(id)
+  }, [themeMode])
 
-  // 2. Native Electron / Chromium Window Controls Overlay (Windows/Linux titleBarOverlay)
-  const wco = typeof navigator !== 'undefined' ? navigator.windowControlsOverlay : null
-  if (wco && wco.visible && typeof wco.getTitlebarAreaRect === 'function') {
-    try {
-      const tr = wco.getTitlebarAreaRect()
-      const rightGap = window.innerWidth - (tr.x + tr.width)
-      if (rightGap > 24 && tr.height > 0) {
-        controlsBottom = Math.max(controlsBottom, tr.y + tr.height)
-        controlsLeft = Math.min(controlsLeft, tr.x + tr.width)
-      }
-    } catch {
-      // ignore WCO probe failure
-    }
-  }
-
-  // 3. Fallback to Hermes Desktop root CSS variables / attribute
-  const docEl = document.documentElement
-  if (controlsBottom === 0 && docEl) {
-    const hasEndAttr = docEl.hasAttribute('data-window-controls-end')
-    const cs = getComputedStyle(docEl)
-    const rightPx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-controls-right'))
-    if (hasEndAttr || rightPx > 24) {
-      const topNativePx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-native-top'))
-      const portalTopPx = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640
-        ? resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-workspace-inset-top')) +
-          resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-chat-bar-height'))
-        : 0
-      controlsBottom = Math.max(topNativePx, portalTopPx, 36)
-      controlsLeft = Math.min(controlsLeft, window.innerWidth - Math.max(rightPx, 138))
-    }
-  }
-
-  // 4. Last-resort fallback for non-macOS Electron desktop builds that paint native
-  //    titleBarOverlay without exposing [data-window-controls] or --window-controls-right
-  if (controlsBottom === 0 && docEl) {
-    const explicitRight = docEl.style.getPropertyValue('--window-controls-right').trim()
-    const isDesktopHost = docEl.hasAttribute('data-shell') ||
-      (typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || ''))
-    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '')
-    const isFullscreen = Boolean(document.fullscreenElement)
-    if (isDesktopHost && !isMac && !isFullscreen && explicitRight !== '0px' && rootRect.top < 36 && rootRect.right > window.innerWidth - 150) {
-      controlsBottom = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640 ? 54 : 38
-      controlsLeft = window.innerWidth - 148
-    }
-  }
-
-  if (controlsBottom <= 0) return 0
-
-  // Only add top inset if .am-root actually overlaps the top-right controls footprint
-  const overlapsRight = rootRect.right > controlsLeft + 2
-  const overlapTop = controlsBottom - rootRect.top
-  if (!overlapsRight || overlapTop <= 2) return 0
-
-  return Math.min(72, Math.ceil(overlapTop))
+  return jsx('div', { style: { fontSize: 12, fontWeight: 600, color: 'var(--am-text-2)' }, children: clock })
 }
 
 // ---------------------------------------------------------------------------
 // Main Native Hermes Desktop Page
 // ---------------------------------------------------------------------------
 function AgentMonitorPage({ ctx }) {
-  const [view, setView] = useState('hud') // hud | cost
+  const [view, setView] = useState(() => $requestedView.get() || 'hud') // hud | cost
   const [costTab, setCostTab] = useState('projects') // projects | kanban | sessions | pricing
-  const [currency, setCurrency] = useState(() => localStorage.getItem('am_desktop_currency') || 'USD')
+  const currency = useValue($currency)
+  const lang = useValue($lang)
+  const liveEventTick = useValue($liveEventTick)
+  const requestedView = useValue($requestedView)
   const [themeMode, setThemeMode] = useState(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY)
@@ -2351,13 +2617,11 @@ function AgentMonitorPage({ ctx }) {
   const [facets, setFacets] = useState(null)
   const [snap, setSnap] = useState(null)
   const [offlineMsg, setOfflineMsg] = useState('')
-  const [syncText, setSyncText] = useState('↻ 同步 Hermes')
+  const [decidingTaskId, setDecidingTaskId] = useState('')
+  const [emptyHintDismissed, setEmptyHintDismissed] = useState(false)
+  const [syncText, setSyncText] = useState('')
   const [funnelMode, setFunnelMode] = useState('flow') // flow | tokens
   const [spinState, setSpinState] = useState({ dragging: false, deg: 0 })
-  const [clock, setClock] = useState(() => {
-    const d = new Date()
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
-  })
 
   const [costSummary, setCostSummary] = useState(null)
   const [costProjects, setCostProjects] = useState(null)
@@ -2365,13 +2629,14 @@ function AgentMonitorPage({ ctx }) {
   const [costKanban, setCostKanban] = useState(null)
   const [costSessions, setCostSessions] = useState(null)
   const [pricingCfg, setPricingCfg] = useState(null)
-  const [pricingSaveMsg, setPricingSaveMsg] = useState('保存并全量重算历史成本')
+  const [pricingSaveMsg, setPricingSaveMsg] = useState('')
   const [expandedChains, setExpandedChains] = useState(() => new Set())
   const [sessionModal, setSessionModal] = useState(null)
   const [winTopInset, setWinTopInset] = useState(0)
   const [chartTip, setChartTip] = useState(null)
 
   const rootRef = useRef(null)
+  const dirtyModelsRef = useRef(new Set())
   const pinnedTip = chartTip && chartTip.pinned ? chartTip : null
   const handleChartTip = useCallback((next) => setChartTip(next), [])
   const clearChartTip = useCallback(() => setChartTip(null), [])
@@ -2443,18 +2708,6 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [])
 
-  // Live clock: calm 1s cadence in Hermes Native mode, high-frequency ms cadence in Classic HUD mode
-  useEffect(() => {
-    const updateClock = () => {
-      const d = new Date()
-      const base = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
-      setClock(themeMode === 'hud' ? `${base}.${String(d.getMilliseconds()).padStart(3, '0')}` : base)
-    }
-    updateClock()
-    const id = setInterval(updateClock, themeMode === 'hud' ? 80 : 1000)
-    return () => clearInterval(id)
-  }, [themeMode])
-
   const qs = useMemo(() => {
     const sp = new URLSearchParams()
     sp.set('range', filters.range || '7d')
@@ -2469,10 +2722,6 @@ function AgentMonitorPage({ ctx }) {
   const loadFacets = useCallback(async () => {
     try {
       const f = await ctx.rest('/facets?range=all')
-      if (f && f.offline) {
-        setOfflineMsg(f.error || 'Agent Monitor 服务未启动')
-        return
-      }
       setFacets(f)
       setOfflineMsg('')
     } catch (err) {
@@ -2483,10 +2732,6 @@ function AgentMonitorPage({ ctx }) {
   const loadHud = useCallback(async () => {
     try {
       const data = await ctx.rest('/query?' + qs)
-      if (data && data.offline) {
-        setOfflineMsg(data.error || 'Agent Monitor 服务未启动')
-        return
-      }
       setOfflineMsg('')
       if (data?.usdToCny) setFx(data.usdToCny)
       setSnap(data)
@@ -2501,7 +2746,6 @@ function AgentMonitorPage({ ctx }) {
         ctx.rest('/costs/summary?' + qs),
         ctx.rest('/costs/kanban?' + qs),
       ])
-      if (sum?.offline) { setOfflineMsg(sum.error || '服务离线'); return }
       setOfflineMsg('')
       if (sum?.usdToCny) setFx(sum.usdToCny)
       setCostSummary(sum)
@@ -2530,6 +2774,13 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [ctx, qs, costTab])
 
+  useEffect(() => {
+    if (requestedView === 'hud' || requestedView === 'cost') {
+      setView(requestedView)
+      $requestedView.set(null)
+    }
+  }, [requestedView])
+
   useEffect(() => { loadFacets() }, [loadFacets])
 
   useEffect(() => {
@@ -2539,6 +2790,17 @@ function AgentMonitorPage({ ctx }) {
       return () => clearInterval(t)
     }
   }, [loadHud, filters.range, view])
+
+  // Real-time event-driven refresh across ALL relative time windows (not only 'live')
+  useEffect(() => {
+    if (!liveEventTick) return
+    if (view === 'hud') {
+      loadHud()
+      loadFacets()
+    } else if (view === 'cost') {
+      loadCost()
+    }
+  }, [liveEventTick, view, loadHud, loadFacets, loadCost])
 
   useEffect(() => {
     if (view === 'cost') loadCost()
@@ -2565,31 +2827,39 @@ function AgentMonitorPage({ ctx }) {
   }, [chartTip])
 
   const handleApproval = useCallback(async (taskId, decision) => {
+    if (!taskId || decidingTaskId === taskId) return
+    setDecidingTaskId(taskId)
     try {
-      await ctx.rest('/approvals/' + encodeURIComponent(taskId) + '/decision', {
+      const out = await ctx.rest('/approvals/' + encodeURIComponent(taskId) + '/decision', {
         method: 'POST',
         body: { decision },
       })
-      loadHud()
-    } catch {
-      // ignore
+      if (out && out.ok === false) {
+        setOfflineMsg(out.error || '审批提交失败')
+      } else {
+        await loadHud()
+      }
+    } catch (err) {
+      setOfflineMsg(String(err?.message || err || '审批提交失败'))
+    } finally {
+      setDecidingTaskId('')
     }
-  }, [ctx, loadHud])
+  }, [ctx, decidingTaskId, loadHud])
 
   const handleSyncHermes = useCallback(async () => {
-    setSyncText('↻ 同步中...')
+    setSyncText(tr('syncing', lang))
     try {
       const out = await ctx.rest('/admin/import/hermes', { method: 'POST', body: {} })
-      setSyncText(out?.ok ? `✓ ${fmtNum(out.importedApiCalls || 0)} calls` : '同步失败')
+      setSyncText(out?.ok ? `✓ ${fmtNum(out.importedApiCalls || 0)} calls` : tr('syncFailed', lang))
       await loadFacets()
       await loadHud()
       if (view === 'cost') await loadCost()
-      setTimeout(() => setSyncText('↻ 同步 Hermes'), 2500)
+      setTimeout(() => setSyncText(''), 2500)
     } catch {
-      setSyncText('同步失败')
-      setTimeout(() => setSyncText('↻ 同步 Hermes'), 2500)
+      setSyncText(tr('syncFailed', lang))
+      setTimeout(() => setSyncText(''), 2500)
     }
-  }, [ctx, loadFacets, loadHud, loadCost, view])
+  }, [ctx, lang, loadFacets, loadHud, loadCost, view])
 
   const openSessionModal = useCallback(async (sessionId, agentOrProfile) => {
     if (!sessionId) return
@@ -2604,8 +2874,9 @@ function AgentMonitorPage({ ctx }) {
 
   const handleSavePricing = useCallback(async () => {
     if (!pricingCfg) return
-    setPricingSaveMsg('重算中...')
+    setPricingSaveMsg(tr('recalculating', lang))
     try {
+      const dirty = dirtyModelsRef.current
       const out = await ctx.rest('/pricing', {
         method: 'PUT',
         body: {
@@ -2614,28 +2885,37 @@ function AgentMonitorPage({ ctx }) {
           models: Object.fromEntries(
             Object.entries(pricingCfg.models || {}).map(([k, m]) => [
               k,
-              { input: Number(m.input), output: Number(m.output), cacheRead: Number(m.cacheRead), cacheWrite: Number(m.cacheWrite), clearTiers: false },
+              {
+                input: Number(m.input),
+                output: Number(m.output),
+                cacheRead: Number(m.cacheRead),
+                cacheWrite: Number(m.cacheWrite),
+                clearTiers: dirty.has(k),
+              },
             ])
           ),
         },
       })
       if (out?.ok) {
+        dirtyModelsRef.current.clear()
         setFx(out.config.usdToCny)
-        setPricingSaveMsg(`✓ 已重算 ${out.recalc?.updated || 0} 条`)
+        setPricingSaveMsg(`✓ ${out.recalc?.updated || 0} rows`)
         await loadFacets()
         await loadHud()
         await loadCost()
-        setTimeout(() => setPricingSaveMsg('保存并全量重算历史成本'), 2600)
+        setTimeout(() => setPricingSaveMsg(''), 2600)
+      } else {
+        setPricingSaveMsg(out?.error ? `${tr('saveFailed', lang)}: ${out.error}` : tr('saveFailed', lang))
+        setTimeout(() => setPricingSaveMsg(''), 3000)
       }
     } catch {
-      setPricingSaveMsg('保存失败')
+      setPricingSaveMsg(tr('saveFailed', lang))
+      setTimeout(() => setPricingSaveMsg(''), 3000)
     }
-  }, [ctx, pricingCfg, loadFacets, loadHud, loadCost])
+  }, [ctx, lang, pricingCfg, loadFacets, loadHud, loadCost])
 
   const toggleCurrency = () => {
-    const next = currency === 'USD' ? 'CNY' : 'USD'
-    setCurrency(next)
-    try { localStorage.setItem('am_desktop_currency', next) } catch {}
+    toggleSharedCurrency()
   }
 
   const toggleThemeMode = () => {
@@ -2683,7 +2963,7 @@ function AgentMonitorPage({ ctx }) {
               jsx('div', {
                 className: 'am-badge',
                 children: themeMode === 'hud'
-                  ? 'OW'
+                  ? 'AM'
                   : jsx('svg', {
                       viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2.1, strokeLinecap: 'round', strokeLinejoin: 'round',
                       children: jsx('polyline', { points: '22 12 18 12 15 21 9 3 6 12 2 12' })
@@ -2695,8 +2975,8 @@ function AgentMonitorPage({ ctx }) {
                     className: 'am-sub',
                     children: [
                       jsx('span', { className: 'am-dot am-dot-o' }),
-                      'HERMES DESKTOP NATIVE · REAL TELEMETRY & COST LEDGER',
-                      jsx('span', { className: 'am-chip', children: snap?.ollama?.reachable ? `OLLAMA ONLINE (${snap.ollama.models?.length || 0})` : 'SQLITE WAL' })
+                      tr('subtitle', lang),
+                      jsx('span', { className: 'am-chip', children: 'SQLITE WAL' })
                     ]
                   }),
                   jsxs('div', {
@@ -2717,8 +2997,8 @@ function AgentMonitorPage({ ctx }) {
               jsxs('div', {
                 className: 'am-vsw',
                 children: [
-                  jsx('button', { className: view === 'hud' ? 'active' : '', onClick: () => setView('hud'), children: 'LIVE HUD' }),
-                  jsx('button', { className: view === 'cost' ? 'active' : '', onClick: () => setView('cost'), children: 'COST 成本账本' })
+                  jsx('button', { className: view === 'hud' ? 'active' : '', onClick: () => setView('hud'), children: tr('viewHud', lang) }),
+                  jsx('button', { className: view === 'cost' ? 'active' : '', onClick: () => setView('cost'), children: tr('viewCost', lang) })
                 ]
               }),
               jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: 'CALLS' }), jsx('div', { className: 'am-kpi-v', children: fmtNum(k.totalTasks) })] }),
@@ -2739,18 +3019,18 @@ function AgentMonitorPage({ ctx }) {
               jsxs('div', {
                 style: { borderLeft: '1px solid var(--border)', paddingLeft: 10, textAlign: 'right' },
                 children: [
-                  jsx('div', { style: { fontSize: 12, fontWeight: 600, color: 'var(--am-text-2)' }, children: clock }),
+                  jsx(LiveClock, { themeMode }),
                   jsxs('div', {
                     style: { display: 'flex', gap: 5, marginTop: 3, justifyContent: 'flex-end' },
                     children: [
                       jsx('button', {
                         className: 'am-btn',
                         onClick: toggleThemeMode,
-                        title: themeMode === 'hermes' ? '当前跟随 Hermes 主题，点击切换为经典暗橙 HUD' : '当前为经典暗橙 HUD，点击切回跟随 Hermes 主题',
-                        children: themeMode === 'hermes' ? '◐ 跟随主题' : '◈ 经典 HUD'
+                        children: themeMode === 'hermes' ? tr('themeNative', lang) : tr('themeHud', lang)
                       }),
                       jsx('button', { className: 'am-btn', onClick: toggleCurrency, children: currency === 'CNY' ? 'CNY ¥' : 'USD $' }),
-                      jsx('button', { className: 'am-btn', onClick: handleSyncHermes, children: syncText })
+                      jsx('button', { className: 'am-btn', onClick: toggleSharedLang, children: lang === 'zh' ? '中文' : 'EN' }),
+                      jsx('button', { className: 'am-btn', onClick: handleSyncHermes, children: syncText || tr('syncBtn', lang) })
                     ]
                   })
                 ]
@@ -2782,7 +3062,7 @@ function AgentMonitorPage({ ctx }) {
                 value: filters.workspace,
                 onChange: e => setFilters(prev => ({ ...prev, workspace: e.target.value })),
                 children: [
-                  jsx('option', { value: '', children: '项目: 全部' }),
+                  jsx('option', { value: '', children: tr('projectAll', lang) }),
                   ...(facets?.projects || facets?.workspaces || []).map(w =>
                     jsx('option', { value: w.value, children: `${w.displayName || w.value} (${fmtMoney(w.costUsd || 0, currency, fx)})` }, w.value)
                   )
@@ -2793,10 +3073,11 @@ function AgentMonitorPage({ ctx }) {
                 value: filters.provider,
                 onChange: e => setFilters(prev => ({ ...prev, provider: e.target.value })),
                 children: [
-                  jsx('option', { value: '', children: '厂商: 全部' }),
-                  jsx('option', { value: 'GEMINI', children: 'GEMINI' }),
+                  jsx('option', { value: '', children: tr('providerAll', lang) }),
                   jsx('option', { value: 'CLAUDE', children: 'CLAUDE' }),
                   jsx('option', { value: 'GPT', children: 'GPT' }),
+                  jsx('option', { value: 'GEMINI', children: 'GEMINI' }),
+                  jsx('option', { value: 'OTHER', children: 'OTHER' }),
                   jsx('option', { value: 'LOCAL', children: 'LOCAL' })
                 ]
               }),
@@ -2805,7 +3086,7 @@ function AgentMonitorPage({ ctx }) {
                 value: filters.model,
                 onChange: e => setFilters(prev => ({ ...prev, model: e.target.value })),
                 children: [
-                  jsx('option', { value: '', children: '模型: 全部' }),
+                  jsx('option', { value: '', children: tr('modelAll', lang) }),
                   ...(facets?.models || []).map(m =>
                     jsx('option', { value: m.value, children: `${m.value} (${fmtMoney(m.costUsd || 0, currency, fx)})` }, m.value)
                   )
@@ -2816,7 +3097,7 @@ function AgentMonitorPage({ ctx }) {
                 value: filters.agent,
                 onChange: e => setFilters(prev => ({ ...prev, agent: e.target.value })),
                 children: [
-                  jsx('option', { value: '', children: 'Agent: 全部' }),
+                  jsx('option', { value: '', children: tr('agentAll', lang) }),
                   ...(facets?.agents || []).map(a =>
                     jsx('option', { value: a.value, children: `${a.value} (${fmtMoney(a.costUsd || 0, currency, fx)})` }, a.value)
                   )
@@ -2825,7 +3106,7 @@ function AgentMonitorPage({ ctx }) {
               jsx('input', {
                 className: 'am-input',
                 type: 'search',
-                placeholder: '搜索任务 / 需求 / 命令...',
+                placeholder: tr('searchPlaceholder', lang),
                 value: searchDraft,
                 onChange: e => {
                   const val = e.target.value
@@ -2840,7 +3121,7 @@ function AgentMonitorPage({ ctx }) {
                       setSearchDraft('')
                       setFilters(prev => ({ ...prev, workspace: '', provider: '', model: '', agent: '', q: '' }))
                     },
-                    children: '重置筛选'
+                    children: tr('resetFilters', lang)
                   })
                 : null
             ]
@@ -2855,10 +3136,30 @@ function AgentMonitorPage({ ctx }) {
           jsx('span', {
             className: 'am-mono am-red',
             children: /404|Not Found/i.test(String(offlineMsg))
-              ? `Hermes 插件 API 未挂载 (${offlineMsg}) · 请确认已安装并启用 agent-monitor 插件，然后重启 hermes-dashboard.service`
-              : `监控后端请求失败 (${offlineMsg}) · 请确认已启用 agent-monitor 插件（如配置了外部 AGENT_MONITOR_URL 请检查目标服务）`
+              ? `${tr('err404', lang)} (${offlineMsg})`
+              : `${tr('errGeneric', lang)} (${offlineMsg})`
           }),
-          jsx('button', { className: 'am-btn', onClick: () => { loadFacets(); loadHud(); if (view === 'cost') loadCost() }, children: '重试连接' })
+          jsx('button', { className: 'am-btn', onClick: () => { loadFacets(); loadHud(); if (view === 'cost') loadCost() }, children: tr('retryConnect', lang) })
+        ]
+      }) : null,
+
+      // FIRST-RUN EMPTY STATE GUIDE
+      (!offlineMsg && !emptyHintDismissed && snap && k.totalTasks === 0 && !(filters.workspace || filters.provider || filters.model || filters.agent || filters.q)) ? jsxs('div', {
+        className: 'am-bar',
+        style: { borderColor: 'var(--am-accent-border)', background: 'var(--am-accent-soft)' },
+        children: [
+          jsx('span', {
+            className: 'am-mono',
+            style: { color: 'var(--am-text)' },
+            children: tr('emptyGuide', lang)
+          }),
+          jsxs('div', {
+            style: { display: 'flex', gap: 6, flexShrink: 0 },
+            children: [
+              jsx('button', { className: 'am-btn active', onClick: handleSyncHermes, children: syncText || tr('syncBtn', lang) }),
+              jsx('button', { className: 'am-btn', onClick: () => setEmptyHintDismissed(true), children: tr('gotIt', lang) })
+            ]
+          })
         ]
       }) : null,
 
@@ -2881,7 +3182,7 @@ function AgentMonitorPage({ ctx }) {
                 style: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 4 },
                 children: [
                   jsx('span', { className: 'am-orange', style: { fontFamily: 'var(--mono)', fontSize: 23, fontWeight: 800 }, children: `+${k.hoursSaved.toFixed(1)} h` }),
-                  jsx('span', { className: 'am-mono am-amber', children: `${fmtMoney(k.totalCostUsd, currency, fx)} · 省 ${fmtMoney(k.totalCacheSavingsUsd, currency, fx)}` })
+                  jsx('span', { className: 'am-mono am-amber', children: `${fmtMoney(k.totalCostUsd, currency, fx)} · ${tr('savedLabel', lang)} ${fmtMoney(k.totalCacheSavingsUsd, currency, fx)}` })
                 ]
               }),
               jsxs('div', {
@@ -2952,12 +3253,12 @@ function AgentMonitorPage({ ctx }) {
                   jsxs('div', {
                     style: { display: 'flex', alignItems: 'center', gap: 10 },
                     children: [
-                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), 'WORK FUNNEL · 工作漏斗'] }),
+                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('funnelTitle', lang)] }),
                       jsxs('div', {
                         className: 'am-ftabs',
                         children: [
-                          jsx('button', { className: funnelMode === 'flow' ? 'active' : '', onClick: () => setFunnelMode('flow'), children: '工作流' }),
-                          jsx('button', { className: funnelMode === 'tokens' ? 'active' : '', onClick: () => setFunnelMode('tokens'), children: 'Token 漏斗' })
+                          jsx('button', { className: funnelMode === 'flow' ? 'active' : '', onClick: () => setFunnelMode('flow'), children: tr('funnelFlow', lang) }),
+                          jsx('button', { className: funnelMode === 'tokens' ? 'active' : '', onClick: () => setFunnelMode('tokens'), children: tr('funnelTokens', lang) })
                         ]
                       })
                     ]
@@ -2967,6 +3268,7 @@ function AgentMonitorPage({ ctx }) {
               }),
               jsx(Funnel3D, {
                 pendingApproval,
+                decidingTaskId,
                 onDecision: handleApproval,
                 recentDone,
                 funnel: funnelData,
@@ -2997,7 +3299,7 @@ function AgentMonitorPage({ ctx }) {
                   jsxs('div', {
                     className: 'am-phead',
                     children: [
-                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), 'LIVE TASKS · 点击可跳转会话'] }),
+                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('liveTasksTitle', lang)] }),
                       jsx('span', { className: 'am-mono am-red', children: 'ASK BEFORE RISKY' })
                     ]
                   }),
@@ -3027,10 +3329,10 @@ function AgentMonitorPage({ ctx }) {
                               jsxs('div', {
                                 style: { display: 'flex', gap: 4, flexShrink: 0 },
                                 children: [
-                                  t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-ok', onClick: () => handleApproval(t.id, 'approve'), children: '批准' }) : null,
-                                  t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-no', onClick: () => handleApproval(t.id, 'deny'), children: '拒绝' }) : null,
-                                  t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openNativeSession(t.sessionId, t.agent), title: '在 Hermes Desktop 打开原对话', children: '对话 ↗' }) : null,
-                                  t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openSessionModal(t.sessionId, t.agent), children: '明细' }) : null
+                                  t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-ok', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'approve'), children: decidingTaskId === t.id ? '...' : tr('approvePass', lang) }) : null,
+                                  t.status === 'ASK' ? jsx('button', { className: 'am-gbtn am-gbtn-no', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'deny'), children: decidingTaskId === t.id ? '...' : tr('denyBlock', lang) }) : null,
+                                  t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openNativeSession(t.sessionId, t.agent), title: tr('openInHermes', lang), children: tr('openChat', lang) }) : null,
+                                  t.sessionId ? jsx('button', { className: 'am-btn', onClick: () => openSessionModal(t.sessionId, t.agent), children: tr('detailBtn', lang) }) : null
                                 ]
                               })
                             ]
@@ -3264,11 +3566,11 @@ function AgentMonitorPage({ ctx }) {
                   jsx('div', {
                     style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
                     children: [
-                      ['projects', '项目累计成本'],
-                      ['profiles', 'Profile 成本分布'],
-                      ['kanban', '需求看板任务链成本'],
-                      ['sessions', '单会话成本排行'],
-                      ['pricing', '官方定价表 & 渠道折扣'],
+                      ['projects', tr('tabProjects', lang)],
+                      ['profiles', tr('tabProfiles', lang)],
+                      ['kanban', tr('tabKanban', lang)],
+                      ['sessions', tr('tabSessions', lang)],
+                      ['pricing', tr('tabPricing', lang)],
                     ].map(([id, label]) =>
                       jsx('button', {
                         className: `am-btn ${costTab === id ? 'active' : ''}`,
@@ -3479,8 +3781,8 @@ function AgentMonitorPage({ ctx }) {
                                         style: { display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 },
                                         children: [
                                           jsx('strong', { className: 'am-orange', children: fmtMoney(s.costUsd, currency, fx) }),
-                                          jsx('button', { className: 'am-btn', onClick: e => { e.stopPropagation(); openNativeSession(s.sessionId, s.profile) }, children: '对话 ↗' }),
-                                          jsx('button', { className: 'am-btn', onClick: e => { e.stopPropagation(); openSessionModal(s.sessionId, s.profile) }, children: '明细' })
+                                          jsx('button', { className: 'am-btn', onClick: e => { e.stopPropagation(); openNativeSession(s.sessionId, s.profile) }, children: tr('openChat', lang) }),
+                                          jsx('button', { className: 'am-btn', onClick: e => { e.stopPropagation(); openSessionModal(s.sessionId, s.profile) }, children: tr('detailBtn', lang) })
                                         ]
                                       })
                                     ]
@@ -3532,8 +3834,8 @@ function AgentMonitorPage({ ctx }) {
                               children: jsxs('div', {
                                 style: { display: 'inline-flex', gap: 4 },
                                 children: [
-                                  jsx('button', { className: 'am-btn', onClick: () => openNativeSession(s.sessionId, s.agent), children: '对话 ↗' }),
-                                  jsx('button', { className: 'am-btn', onClick: () => openSessionModal(s.sessionId, s.agent), children: '明细' })
+                                  jsx('button', { className: 'am-btn', onClick: () => openNativeSession(s.sessionId, s.agent), children: tr('openChat', lang) }),
+                                  jsx('button', { className: 'am-btn', onClick: () => openSessionModal(s.sessionId, s.agent), children: tr('detailBtn', lang) })
                                 ]
                               })
                             })
@@ -3582,7 +3884,7 @@ function AgentMonitorPage({ ctx }) {
                           )
                         ]
                       }),
-                      jsx('button', { className: 'am-btn active', onClick: handleSavePricing, children: pricingSaveMsg })
+                      jsx('button', { className: 'am-btn active', onClick: handleSavePricing, children: pricingSaveMsg || tr('savePricingBtn', lang) })
                     ]
                   }),
                   jsxs('table', {
@@ -3615,10 +3917,13 @@ function AgentMonitorPage({ ctx }) {
                                     type: 'number',
                                     step: field === 'cacheRead' ? '0.001' : '0.01',
                                     value: m[field],
-                                    onChange: e => setPricingCfg(prev => ({
-                                      ...prev,
-                                      models: { ...prev.models, [mk]: { ...prev.models[mk], [field]: e.target.value } }
-                                    }))
+                                    onChange: e => {
+                                      dirtyModelsRef.current.add(mk)
+                                      setPricingCfg(prev => ({
+                                        ...prev,
+                                        models: { ...prev.models, [mk]: { ...prev.models[mk], [field]: e.target.value } }
+                                      }))
+                                    }
                                   })
                                 }, field)
                               ),
@@ -3648,18 +3953,18 @@ function AgentMonitorPage({ ctx }) {
             jsxs('div', {
               style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 10, marginBottom: 10, borderBottom: '1px solid var(--border)' },
               children: [
-                jsx('strong', { className: 'am-mono', children: `Session 明细 · ${sessionModal.sessionId}` }),
+                jsx('strong', { className: 'am-mono', children: `${tr('sessionDetailTitle', lang)} · ${sessionModal.sessionId}` }),
                 jsxs('div', {
                   style: { display: 'flex', gap: 6 },
                   children: [
-                    jsx('button', { className: 'am-btn active', onClick: () => openNativeSession(sessionModal.sessionId, sessionModal.agent), children: '在 Hermes 打开对话 ↗' }),
-                    jsx('button', { className: 'am-btn', onClick: () => setSessionModal(null), children: '✕ 关闭' })
+                    jsx('button', { className: 'am-btn active', onClick: () => openNativeSession(sessionModal.sessionId, sessionModal.agent), children: tr('openInHermes', lang) }),
+                    jsx('button', { className: 'am-btn', onClick: () => setSessionModal(null), children: tr('closeBtn', lang) })
                   ]
                 })
               ]
             }),
             sessionModal.loading
-              ? jsx('div', { className: 'am-mono', children: '加载中...' })
+              ? jsx('div', { className: 'am-mono', children: tr('loading', lang) })
               : sessionModal.error
                 ? jsx('div', { className: 'am-mono am-red', children: sessionModal.error })
                 : jsxs('div', {
@@ -3668,9 +3973,9 @@ function AgentMonitorPage({ ctx }) {
                       jsxs('div', {
                         className: 'am-bar',
                         children: [
-                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: ['本会话直接成本: ', jsx('strong', { className: 'am-orange', children: fmtMoney(sessionModal.data?.totalCostUsd, currency, fx) })] }) }),
-                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: ['总 Token: ', jsx('strong', { children: fmtNum(sessionModal.data?.totalTokens || 0) }), ` (${fmtNum(sessionModal.data?.totalApiCalls || 0)}c · in ${fmtNum(sessionModal.data?.totalInputTokens || 0)} / cache ${fmtNum(sessionModal.data?.totalCacheReadTokens || 0)} / out ${fmtNum(sessionModal.data?.totalOutputTokens || 0)})`] }) }),
-                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: ['缓存节省: ', jsx('strong', { className: 'am-green', children: fmtMoney(sessionModal.data?.totalCacheSavingsUsd, currency, fx) })] }) })
+                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('directCost', lang) + ' ', jsx('strong', { className: 'am-orange', children: fmtMoney(sessionModal.data?.totalCostUsd, currency, fx) })] }) }),
+                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('totalTokens', lang) + ' ', jsx('strong', { children: fmtNum(sessionModal.data?.totalTokens || 0) }), ` (${fmtNum(sessionModal.data?.totalApiCalls || 0)}c · in ${fmtNum(sessionModal.data?.totalInputTokens || 0)} / cache ${fmtNum(sessionModal.data?.totalCacheReadTokens || 0)} / out ${fmtNum(sessionModal.data?.totalOutputTokens || 0)})`] }) }),
+                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('cacheSaved', lang) + ' ', jsx('strong', { className: 'am-green', children: fmtMoney(sessionModal.data?.totalCacheSavingsUsd, currency, fx) })] }) })
                         ]
                       }),
                       jsxs('div', {
@@ -3742,13 +4047,847 @@ function AgentMonitorPage({ ctx }) {
   })
 }
 
+// === module: ui-src/07-surfaces.js ===
+// ---------------------------------------------------------------------------
+// Native Hermes Desktop Surfaces (Statusbar Chip, Kanban Badges, Session Tags)
+// ---------------------------------------------------------------------------
+
+function kanbanCostTone(costUsd) {
+  const c = Number(costUsd) || 0
+  if (c >= 15) return 'red'
+  if (c >= 5) return 'orange'
+  if (c >= 1) return 'yellow'
+  if (c >= 0.2) return 'sky'
+  return 'green'
+}
+
+function buildKanbanCardBadges(card) {
+  if (!card || !card.id) return null
+  const pulse = $pulse.get()
+  if (pulse?.uiPrefs && pulse.uiPrefs.showKanbanBadges === false) return null
+
+  const map = $kanbanBadges.get()
+  const entry = map?.tasks?.[card.id]
+  if (!entry) return null
+
+  const displayCost = entry.isChainRoot ? Number(entry.chainCostUsd || 0) : Number(entry.costUsd || 0)
+  const tokens = Number(entry.tokens || 0)
+  if (displayCost <= 0 && tokens <= 0) return null
+
+  const cur = $currency.get()
+  const fx = Number(map?.usdToCny || pulse?.usdToCny || 7.25)
+  const badges = []
+
+  if (displayCost > 0) {
+    const prefix = entry.isChainRoot ? '⛓ ' : ''
+    const tipParts = [
+      entry.isChainRoot
+        ? `Chain ${fmtMoney(entry.chainCostUsd, cur, fx)} (self ${fmtMoney(entry.costUsd, cur, fx)}, +${entry.childCount} sub)`
+        : `Cost ${fmtMoney(entry.costUsd, cur, fx)}`,
+      `${fmtNum(tokens)} tok`,
+      `${entry.sessions || 1} sess`,
+    ]
+    if (Number(entry.cacheSavingsUsd || 0) > 0) {
+      tipParts.push(`saved ${fmtMoney(entry.cacheSavingsUsd, cur, fx)}`)
+    }
+    badges.push({
+      label: `${prefix}${fmtBadgeMoney(displayCost, cur, fx)}`,
+      tone: kanbanCostTone(displayCost),
+      tooltip: tipParts.join(' · '),
+    })
+  }
+
+  if (tokens >= 10000) {
+    badges.push({
+      label: `${fmtNum(tokens)} tok`,
+      tone: 'neutral',
+      tooltip: `${fmtNum(tokens)} tokens across ${entry.apiCalls || 1} API calls`,
+    })
+  }
+
+  return badges.length > 0 ? badges : null
+}
+
+function AgentMonitorSessionTag({ sessionId }) {
+  const pulse = useValue($pulse)
+  const bag = useValue($sessionBadges)
+  const cur = useValue($currency)
+
+  if (!sessionId) return null
+  if (pulse?.uiPrefs && pulse.uiPrefs.showSessionBadges === false) return null
+
+  const entry = bag?.sessions?.[sessionId]
+  if (!entry) return null
+
+  if (Number(entry.pendingAsk || 0) > 0) {
+    return jsx('span', {
+      title: `Agent Monitor: ${entry.pendingAsk} pending approval`,
+      style: {
+        fontFamily: 'var(--dt-font-mono, ui-monospace, Menlo, monospace)',
+        fontSize: '9px',
+        fontWeight: 700,
+        lineHeight: 1,
+        padding: '2px 4px',
+        borderRadius: '3px',
+        color: 'var(--ui-red, #cf2d56)',
+        background: 'color-mix(in srgb, var(--ui-red, #cf2d56) 14%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--ui-red, #cf2d56) 40%, transparent)',
+        flexShrink: 0,
+      },
+      children: 'ASK',
+    })
+  }
+
+  const costUsd = Number(entry.costUsd || 0)
+  if (costUsd < 0.005) return null
+  const fx = Number(bag?.usdToCny || pulse?.usdToCny || 7.25)
+
+  return jsx('span', {
+    title: `Agent Monitor: ${fmtMoney(costUsd, cur, fx)} · ${fmtNum(entry.tokens || 0)} tok · ${entry.cachePct || 0}% cache`,
+    style: {
+      fontFamily: 'var(--dt-font-mono, ui-monospace, Menlo, monospace)',
+      fontSize: '10px',
+      fontVariantNumeric: 'tabular-nums',
+      color: 'var(--ui-text-tertiary, #7a8390)',
+      padding: '0 3px',
+      flexShrink: 0,
+    },
+    children: fmtBadgeMoney(costUsd, cur, fx),
+  })
+}
+
+function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
+  const pulse = useValue($pulse)
+  const cur = useValue($currency)
+  const lang = useValue($lang)
+  const livePush = useValue($livePushConnected)
+  const [open, setOpen] = useState(false)
+  const [busyId, setBusyId] = useState('')
+  const [syncing, setSyncing] = useState(false)
+  const popRef = useRef(null)
+  const btnRef = useRef(null)
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    const onDown = (e) => {
+      if (popRef.current?.contains(e.target) || btnRef.current?.contains(e.target)) return
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onDown)
+    }
+  }, [open])
+
+  if (pulse?.uiPrefs && pulse.uiPrefs.showStatusbarChip === false) return null
+
+  const fx = Number(pulse?.usdToCny || 7.25)
+  const today = pulse?.today || { costUsd: 0, cacheSavingsUsd: 0, tokens: 0, apiCalls: 0, cacheHitPct: 0, activeSessions: 0 }
+  const sess = pulse?.session || null
+  const pending = Array.isArray(pulse?.pendingApprovals) ? pulse.pendingApprovals : []
+  const hasAsk = pending.length > 0
+  const modeLabel = String(pulse?.uiPrefs?.approvalMode || 'observe').toUpperCase()
+
+  const openRoute = (targetView) => {
+    $requestedView.set(targetView)
+    setOpen(false)
+    if (host && typeof host.navigate === 'function') {
+      host.navigate(ROUTE)
+    }
+  }
+
+  const decideInline = async (taskId, decision) => {
+    if (!taskId || busyId === taskId) return
+    setBusyId(taskId)
+    try {
+      await ctx.rest('/approvals/' + encodeURIComponent(taskId) + '/decision', {
+        method: 'POST',
+        body: { decision },
+      })
+      if (typeof onRefreshAll === 'function') onRefreshAll(true)
+    } catch (err) {
+      if (host && typeof host.notifyError === 'function') {
+        host.notifyError(err, 'Approval submission failed')
+      }
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  const triggerSync = async () => {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      const out = await ctx.rest('/admin/import/hermes', { method: 'POST', body: {} })
+      if (typeof onRefreshAll === 'function') onRefreshAll(true)
+      if (host && typeof host.notify === 'function') {
+        host.notify({
+          kind: out?.ok ? 'success' : 'warning',
+          title: 'Agent Monitor',
+          message: out?.ok ? `Synced ${fmtNum(out.importedApiCalls || 0)} API calls` : 'Sync completed with no new records',
+        })
+      }
+    } catch (err) {
+      if (host && typeof host.notifyError === 'function') {
+        host.notifyError(err, 'Agent Monitor sync failed')
+      }
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const dotColor = hasAsk
+    ? 'var(--ui-red, #cf2d56)'
+    : pulse?.ok
+      ? 'var(--ui-green, #1f8a65)'
+      : 'var(--ui-text-tertiary, #7a8390)'
+
+  const isOnline = Boolean(pulse?.ok)
+
+  return jsxs(React.Fragment, {
+    children: [
+      jsxs('button', {
+        ref: btnRef,
+        type: 'button',
+        onClick: () => setOpen(v => !v),
+        title: !isOnline
+          ? `Agent Monitor: ${tr('statusOffline', lang)}`
+          : hasAsk
+            ? `Agent Monitor: ${pending.length} pending approval(s) · ${tr('statusReady', lang)} ${fmtMoney(today.costUsd, cur, fx)}`
+            : `Agent Monitor · ${tr('statusReady', lang)} ${fmtMoney(today.costUsd, cur, fx)} (${today.cacheHitPct || 0}% cache)`,
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '5px',
+          height: '20px',
+          padding: '0 7px',
+          borderRadius: '4px',
+          border: hasAsk
+            ? '1px solid color-mix(in srgb, var(--ui-red, #cf2d56) 45%, transparent)'
+            : '1px solid transparent',
+          background: hasAsk
+            ? 'color-mix(in srgb, var(--ui-red, #cf2d56) 13%, transparent)'
+            : open
+              ? 'var(--ui-control-active-background, color-mix(in srgb, var(--ui-accent, #4c9aff) 14%, transparent))'
+              : 'transparent',
+          color: hasAsk ? 'var(--ui-red, #cf2d56)' : 'var(--ui-text-secondary, #a8b0bc)',
+          fontFamily: 'var(--dt-font-mono, ui-monospace, Menlo, monospace)',
+          fontSize: '11px',
+          fontVariantNumeric: 'tabular-nums',
+          cursor: 'pointer',
+          whiteSpace: 'nowrap',
+        },
+        children: [
+          jsx('span', {
+            style: {
+              width: '6px',
+              height: '6px',
+              borderRadius: '50%',
+              background: dotColor,
+              flexShrink: 0,
+            },
+          }),
+          !isOnline
+            ? jsx('span', { style: { opacity: 0.72 }, children: 'AM --' })
+            : hasAsk
+              ? jsx('span', { style: { fontWeight: 700 }, children: `AM ASK ${pending.length} · ${fmtBadgeMoney(today.costUsd, cur, fx)}` })
+              : jsxs('span', {
+                  children: [
+                    `AM ${fmtBadgeMoney(today.costUsd, cur, fx)}`,
+                    sess && Number(sess.costUsd || 0) > 0
+                      ? ` · ${tr('statusSession', lang)} ${fmtBadgeMoney(sess.costUsd, cur, fx)}`
+                      : '',
+                  ],
+                }),
+        ],
+      }),
+
+      open ? jsxs('div', {
+        ref: popRef,
+        style: {
+          position: 'fixed',
+          right: '12px',
+          bottom: '34px',
+          width: '320px',
+          zIndex: 9999,
+          background: 'var(--ui-bg-editor, var(--ui-bg-elevated, #12151a))',
+          color: 'var(--ui-text-primary, #e6e8ec)',
+          border: '1px solid var(--ui-stroke-secondary, rgba(128, 138, 152, 0.3))',
+          borderRadius: '8px',
+          boxShadow: '0 10px 30px rgba(0, 0, 0, 0.36)',
+          padding: '10px 12px',
+          fontFamily: 'var(--dt-font-sans, Inter, sans-serif)',
+          fontSize: '12px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '8px',
+        },
+        children: [
+          jsxs('div', {
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' },
+            children: [
+              jsxs('div', {
+                style: { display: 'flex', alignItems: 'center', gap: '6px' },
+                children: [
+                  jsx('span', { style: { width: '7px', height: '7px', borderRadius: '50%', background: dotColor } }),
+                  jsx('strong', { style: { fontSize: '12px' }, children: 'Agent Monitor' }),
+                  jsx('span', {
+                    style: {
+                      fontSize: '9px',
+                      fontFamily: 'var(--dt-font-mono, ui-monospace, monospace)',
+                      padding: '1px 5px',
+                      borderRadius: '3px',
+                      background: 'var(--ui-bg-tertiary, rgba(128,138,152,0.14))',
+                      color: 'var(--ui-text-tertiary, #7a8390)',
+                    },
+                    children: livePush ? `${modeLabel} · LIVE` : modeLabel,
+                  }),
+                ],
+              }),
+              jsxs('div', {
+                style: { display: 'flex', alignItems: 'center', gap: '4px' },
+                children: [
+                  jsx('button', {
+                    type: 'button',
+                    onClick: toggleSharedCurrency,
+                    style: {
+                      fontSize: '10px',
+                      fontFamily: 'var(--dt-font-mono, ui-monospace, monospace)',
+                      padding: '2px 6px',
+                      borderRadius: '4px',
+                      border: '1px solid var(--ui-stroke-tertiary, rgba(128,138,152,0.25))',
+                      background: 'var(--ui-bg-quaternary, transparent)',
+                      color: 'var(--ui-text-secondary, #a8b0bc)',
+                      cursor: 'pointer',
+                    },
+                    children: cur === 'CNY' ? 'CNY ¥' : 'USD $',
+                  }),
+                  jsx('button', {
+                    type: 'button',
+                    onClick: () => setOpen(false),
+                    style: {
+                      fontSize: '11px',
+                      padding: '1px 5px',
+                      borderRadius: '4px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--ui-text-tertiary, #7a8390)',
+                      cursor: 'pointer',
+                    },
+                    children: '✕',
+                  }),
+                ],
+              }),
+            ],
+          }),
+
+          jsxs('div', {
+            style: {
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+              gap: '6px',
+              padding: '7px 8px',
+              borderRadius: '6px',
+              background: 'var(--ui-bg-quinary, color-mix(in srgb, var(--ui-text-primary, #fff) 4%, transparent))',
+              fontFamily: 'var(--dt-font-mono, ui-monospace, monospace)',
+              fontVariantNumeric: 'tabular-nums',
+            },
+            children: [
+              jsxs('div', {
+                children: [
+                  jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: 'TODAY COST' }),
+                  jsx('div', { style: { fontSize: '13px', fontWeight: 700, color: 'var(--ui-accent, #4c9aff)' }, children: fmtMoney(today.costUsd, cur, fx) }),
+                ],
+              }),
+              jsxs('div', {
+                children: [
+                  jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: 'CACHE SAVED' }),
+                  jsx('div', { style: { fontSize: '13px', fontWeight: 700, color: 'var(--ui-green, #1f8a65)' }, children: fmtMoney(today.cacheSavingsUsd, cur, fx) }),
+                ],
+              }),
+              jsxs('div', {
+                children: [
+                  jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: 'CACHE HIT' }),
+                  jsx('div', { style: { fontSize: '13px', fontWeight: 700 }, children: `${Number(today.cacheHitPct || 0).toFixed(0)}%` }),
+                ],
+              }),
+              jsxs('div', {
+                children: [
+                  jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: 'TOKENS' }),
+                  jsx('div', { style: { fontSize: '11px', fontWeight: 600 }, children: fmtNum(today.tokens || 0) }),
+                ],
+              }),
+              jsxs('div', {
+                children: [
+                  jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: 'API CALLS' }),
+                  jsx('div', { style: { fontSize: '11px', fontWeight: 600 }, children: fmtNum(today.apiCalls || 0) }),
+                ],
+              }),
+              jsxs('div', {
+                children: [
+                  jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: 'SESSIONS' }),
+                  jsx('div', { style: { fontSize: '11px', fontWeight: 600 }, children: String(today.activeSessions || 0) }),
+                ],
+              }),
+            ],
+          }),
+
+          sess ? jsxs('div', {
+            style: {
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '5px 8px',
+              borderRadius: '5px',
+              border: '1px solid var(--ui-stroke-tertiary, rgba(128,138,152,0.2))',
+              fontFamily: 'var(--dt-font-mono, ui-monospace, monospace)',
+              fontSize: '10px',
+            },
+            children: [
+              jsx('span', {
+                style: { color: 'var(--ui-text-secondary, #a8b0bc)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                children: `${tr('currentSession', lang)} · ${sess.model || 'active'}`,
+              }),
+              jsx('strong', {
+                style: { color: 'var(--ui-accent, #4c9aff)', flexShrink: 0 },
+                children: `${fmtMoney(sess.costUsd, cur, fx)} · ${fmtNum(sess.tokens || 0)}`,
+              }),
+            ],
+          }) : null,
+
+          hasAsk ? jsxs('div', {
+            style: {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '5px',
+              padding: '7px 8px',
+              borderRadius: '6px',
+              border: '1px solid color-mix(in srgb, var(--ui-red, #cf2d56) 42%, transparent)',
+              background: 'color-mix(in srgb, var(--ui-red, #cf2d56) 10%, transparent)',
+            },
+            children: [
+              jsx('div', {
+                style: { fontSize: '10px', fontWeight: 700, color: 'var(--ui-red, #cf2d56)', fontFamily: 'var(--dt-font-mono, ui-monospace, monospace)' },
+                children: `${tr('pendingApprovalsHeader', lang)} (${pending.length})`,
+              }),
+              ...pending.slice(0, 3).map(item =>
+                jsxs('div', {
+                  style: { display: 'flex', flexDirection: 'column', gap: '4px', paddingTop: '4px', borderTop: '1px solid color-mix(in srgb, var(--ui-red, #cf2d56) 20%, transparent)' },
+                  children: [
+                    jsx('div', {
+                      style: { fontSize: '11px', fontFamily: 'var(--dt-font-mono, ui-monospace, monospace)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                      title: item.title,
+                      children: `[${item.workspace || 'shell'}] ${item.title}`,
+                    }),
+                    jsxs('div', {
+                      style: { display: 'flex', gap: '5px' },
+                      children: [
+                        jsx('button', {
+                          type: 'button',
+                          disabled: busyId === item.id,
+                          onClick: () => decideInline(item.id, 'approve'),
+                          style: {
+                            flex: 1,
+                            fontSize: '10px',
+                            fontWeight: 600,
+                            padding: '3px 6px',
+                            borderRadius: '4px',
+                            border: '1px solid color-mix(in srgb, var(--ui-green, #1f8a65) 50%, transparent)',
+                            background: 'color-mix(in srgb, var(--ui-green, #1f8a65) 16%, transparent)',
+                            color: 'var(--ui-green, #1f8a65)',
+                            cursor: 'pointer',
+                          },
+                          children: busyId === item.id ? tr('submitting', lang) : tr('approvePass', lang),
+                        }),
+                        jsx('button', {
+                          type: 'button',
+                          disabled: busyId === item.id,
+                          onClick: () => decideInline(item.id, 'deny'),
+                          style: {
+                            flex: 1,
+                            fontSize: '10px',
+                            fontWeight: 600,
+                            padding: '3px 6px',
+                            borderRadius: '4px',
+                            border: '1px solid color-mix(in srgb, var(--ui-red, #cf2d56) 50%, transparent)',
+                            background: 'color-mix(in srgb, var(--ui-red, #cf2d56) 14%, transparent)',
+                            color: 'var(--ui-red, #cf2d56)',
+                            cursor: 'pointer',
+                          },
+                          children: busyId === item.id ? tr('submitting', lang) : tr('denyBlock', lang),
+                        }),
+                      ],
+                    }),
+                  ],
+                }, item.id)
+              ),
+            ],
+          }) : null,
+
+          jsxs('div', {
+            style: { display: 'flex', gap: '5px', paddingTop: '2px' },
+            children: [
+              jsx('button', {
+                type: 'button',
+                onClick: () => openRoute('hud'),
+                style: {
+                  flex: 1,
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '5px 8px',
+                  borderRadius: '5px',
+                  border: '1px solid color-mix(in srgb, var(--ui-accent, #4c9aff) 42%, transparent)',
+                  background: 'color-mix(in srgb, var(--ui-accent, #4c9aff) 14%, transparent)',
+                  color: 'var(--ui-text-primary, #e6e8ec)',
+                  cursor: 'pointer',
+                },
+                children: tr('openHudLink', lang),
+              }),
+              jsx('button', {
+                type: 'button',
+                onClick: () => openRoute('cost'),
+                style: {
+                  flex: 1,
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '5px 8px',
+                  borderRadius: '5px',
+                  border: '1px solid var(--ui-stroke-tertiary, rgba(128,138,152,0.25))',
+                  background: 'var(--ui-bg-quaternary, transparent)',
+                  color: 'var(--ui-text-primary, #e6e8ec)',
+                  cursor: 'pointer',
+                },
+                children: tr('openCostLink', lang),
+              }),
+              jsx('button', {
+                type: 'button',
+                disabled: syncing,
+                onClick: triggerSync,
+                style: {
+                  fontSize: '11px',
+                  padding: '5px 8px',
+                  borderRadius: '5px',
+                  border: '1px solid var(--ui-stroke-tertiary, rgba(128,138,152,0.25))',
+                  background: 'var(--ui-bg-quaternary, transparent)',
+                  color: 'var(--ui-text-secondary, #a8b0bc)',
+                  cursor: 'pointer',
+                },
+                children: syncing ? '…' : '↻',
+              }),
+            ],
+          }),
+        ],
+      }) : null,
+    ],
+  })
+}
+
 export default {
   id: 'agent-monitor',
   name: 'Agent Monitor',
   register(ctx) {
-    ctx.registerMany([
+    let disposed = false
+    let pulseTimer = null
+    let badgeTimer = null
+    let lastBadgeFetchAt = 0
+    let kanbanBadgeDisposer = null
+    const notifiedApprovalIds = new Set()
+
+    const getFocusedSessionId = () => {
+      try {
+        const st = host?.state
+        if (!st) return ''
+        return (
+          (st.focusedStoredSessionId && typeof st.focusedStoredSessionId.get === 'function' ? st.focusedStoredSessionId.get() : '') ||
+          (st.focusedSessionId && typeof st.focusedSessionId.get === 'function' ? st.focusedSessionId.get() : '') ||
+          (st.activeSessionId && typeof st.activeSessionId.get === 'function' ? st.activeSessionId.get() : '') ||
+          ''
+        )
+      } catch {
+        return ''
+      }
+    }
+
+    const repaintKanbanBadges = () => {
+      if (disposed || !KANBAN_CARD_AREAS?.badges) return
+      const prev = kanbanBadgeDisposer
+      kanbanBadgeDisposer = ctx.register({
+        id: 'kanban-cost-badges',
+        area: KANBAN_CARD_AREAS.badges,
+        data: { decorate: buildKanbanCardBadges },
+      })
+      // Keep only the latest disposer; same id replaces cleanly in host registry
+      void prev
+    }
+
+    const notifyPendingApprovals = (items) => {
+      if (!Array.isArray(items) || !ctx?.os || typeof ctx.os.notify !== 'function') return
+      for (const item of items) {
+        const id = String(item?.id || item?.taskId || '')
+        if (!id || notifiedApprovalIds.has(id)) continue
+        notifiedApprovalIds.add(id)
+        try {
+          ctx.os.notify({
+            title: tr('notifTitle', $lang.get()),
+            body: `[${item.workspace || 'shell'}] ${item.title || id}`,
+            activate: ROUTE,
+          })
+        } catch {}
+      }
+      if (notifiedApprovalIds.size > 200) {
+        notifiedApprovalIds.clear()
+      }
+    }
+
+    const fetchPulse = async () => {
+      if (disposed) return
+      try {
+        const sid = getFocusedSessionId()
+        const q = sid ? `?sessionId=${encodeURIComponent(sid)}` : ''
+        const res = await ctx.rest('/live-pulse' + q)
+        if (disposed || !res || res.offline) return
+        const prevShowKb = $pulse.get()?.uiPrefs?.showKanbanBadges
+        $pulse.set(res)
+        if (res.pendingApprovals?.length) {
+          notifyPendingApprovals(res.pendingApprovals)
+        }
+        if (prevShowKb !== res?.uiPrefs?.showKanbanBadges) {
+          repaintKanbanBadges()
+        }
+      } catch {
+        // Silent background degradation when backend is off/restarting
+      }
+    }
+
+    const fetchBadges = async (force = false) => {
+      if (disposed) return
+      const now = Date.now()
+      if (!force && (now - lastBadgeFetchAt) < 3500) return
+      lastBadgeFetchAt = now
+      try {
+        const [kb, sess] = await Promise.all([
+          ctx.rest('/badges/kanban'),
+          ctx.rest('/badges/sessions?limit=200'),
+        ])
+        if (disposed) return
+        if (kb && kb.ok && kb.tasks) {
+          $kanbanBadges.set(kb)
+          repaintKanbanBadges()
+        }
+        if (sess && sess.ok && sess.sessions) {
+          $sessionBadges.set(sess)
+        }
+      } catch {
+        // Silent background degradation
+      }
+    }
+
+    const schedulePulseRefresh = (delayMs = 350, includeBadges = false) => {
+      if (disposed) return
+      if (pulseTimer) clearTimeout(pulseTimer)
+      pulseTimer = setTimeout(() => {
+        pulseTimer = null
+        void fetchPulse()
+        $liveEventTick.set($liveEventTick.get() + 1)
+      }, delayMs)
+      if (includeBadges) {
+        if (badgeTimer) clearTimeout(badgeTimer)
+        badgeTimer = setTimeout(() => {
+          badgeTimer = null
+          void fetchBadges(false)
+        }, Math.max(delayMs + 400, 1000))
+      }
+    }
+
+    const refreshAllNow = (forceBadges = true) => {
+      void fetchPulse()
+      void fetchBadges(forceBadges)
+      $liveEventTick.set($liveEventTick.get() + 1)
+    }
+
+    // Core page & sidebar navigation
+    const regs = [
       { id: 'page', area: ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(AgentMonitorPage, { ctx }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: ROUTE, label: 'Agent Monitor', codicon: 'pulse' } }
-    ])
+      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: ROUTE, label: 'Agent Monitor', codicon: 'pulse' } },
+    ]
+
+    // Statusbar live cost & approval chip
+    if (STATUSBAR_AREAS?.right) {
+      regs.push({
+        id: 'statusbar-chip',
+        area: STATUSBAR_AREAS.right,
+        order: 118,
+        render: () => jsx(AgentMonitorStatusChip, { ctx, onRefreshAll: refreshAllNow }),
+      })
+    }
+
+    // Sidebar session row trailing cost tag
+    if (SESSION_ROW_AREAS?.trailing) {
+      regs.push({
+        id: 'session-cost-tag',
+        area: SESSION_ROW_AREAS.trailing,
+        data: {
+          render: ({ sessionId }) => jsx(AgentMonitorSessionTag, { sessionId }),
+        },
+      })
+    }
+
+    // ⌘K Command Palette shortcuts
+    if (PALETTE_AREA) {
+      regs.push(
+        {
+          id: 'cmd-open-hud',
+          area: PALETTE_AREA,
+          data: {
+            id: 'agent-monitor.open-hud',
+            label: 'Agent Monitor: Open Live HUD',
+            keywords: ['agent', 'monitor', 'hud', 'telemetry', 'tokens'],
+            run: () => {
+              $requestedView.set('hud')
+              host?.navigate?.(ROUTE)
+            },
+          },
+        },
+        {
+          id: 'cmd-open-cost',
+          area: PALETTE_AREA,
+          data: {
+            id: 'agent-monitor.open-cost',
+            label: 'Agent Monitor: Open Cost Ledger',
+            keywords: ['agent', 'monitor', 'cost', 'ledger', 'billing', 'kanban'],
+            run: () => {
+              $requestedView.set('cost')
+              host?.navigate?.(ROUTE)
+            },
+          },
+        },
+        {
+          id: 'cmd-toggle-currency',
+          area: PALETTE_AREA,
+          data: {
+            id: 'agent-monitor.toggle-currency',
+            label: 'Agent Monitor: Toggle Currency (USD / CNY)',
+            keywords: ['agent', 'monitor', 'currency', 'usd', 'cny'],
+            run: () => {
+              toggleSharedCurrency()
+              host?.notify?.({ kind: 'info', title: 'Agent Monitor', message: `Currency switched to ${$currency.get()}` })
+            },
+          },
+        },
+        {
+          id: 'cmd-toggle-lang',
+          area: PALETTE_AREA,
+          data: {
+            id: 'agent-monitor.toggle-lang',
+            label: 'Agent Monitor: Switch Language (EN / 中文)',
+            keywords: ['agent', 'monitor', 'language', 'i18n', 'en', 'zh', 'chinese', 'english'],
+            run: () => {
+              toggleSharedLang()
+              host?.notify?.({ kind: 'info', title: 'Agent Monitor', message: `Language switched to ${$lang.get().toUpperCase()}` })
+            },
+          },
+        },
+        {
+          id: 'cmd-sync-hermes',
+          area: PALETTE_AREA,
+          data: {
+            id: 'agent-monitor.sync-hermes',
+            label: 'Agent Monitor: Sync Hermes History & Kanban',
+            keywords: ['agent', 'monitor', 'sync', 'import', 'kanban'],
+            run: async () => {
+              try {
+                const out = await ctx.rest('/admin/import/hermes', { method: 'POST', body: {} })
+                refreshAllNow(true)
+                host?.notify?.({
+                  kind: out?.ok ? 'success' : 'warning',
+                  title: 'Agent Monitor',
+                  message: out?.ok ? `Synced ${fmtNum(out.importedApiCalls || 0)} API calls` : 'Sync finished',
+                })
+              } catch (err) {
+                host?.notifyError?.(err, 'Agent Monitor sync failed')
+              }
+            },
+          },
+        }
+      )
+    }
+
+    ctx.registerMany(regs)
+    repaintKanbanBadges()
+
+    // Re-paint Kanban badges automatically whenever currency changes
+    const unsubCurrency = typeof $currency.listen === 'function'
+      ? $currency.listen(() => repaintKanbanBadges())
+      : null
+
+    // Track focused session switches so Statusbar chip updates session cost live
+    const unsubFocus = [];
+    for (const stAtom of [host?.state?.focusedStoredSessionId, host?.state?.focusedSessionId, host?.state?.activeSessionId]) {
+      if (stAtom && typeof stAtom.listen === 'function') {
+        unsubFocus.push(stAtom.listen(() => schedulePulseRefresh(150, false)))
+      }
+    }
+
+    // Real-time event bridge subscriptions (plugin events + native Hermes turn/tool lifecycle)
+    const onEvt = typeof ctx.onEvent === 'function'
+      ? ctx.onEvent.bind(ctx)
+      : (typeof host?.onEvent === 'function' ? host.onEvent.bind(host) : null)
+
+    const eventDisposers = []
+    if (onEvt) {
+      $livePushConnected.set(true)
+      eventDisposers.push(
+        onEvt('plugin.agent-monitor.telemetry.updated', () => schedulePulseRefresh(300, true)),
+        onEvt('plugin.agent-monitor.approval.pending', (evt) => {
+          const p = evt?.payload || evt || {}
+          if (p.taskId) notifyPendingApprovals([p])
+          schedulePulseRefresh(60, false)
+        }),
+        onEvt('plugin.agent-monitor.approval.decided', () => schedulePulseRefresh(60, false)),
+        onEvt('plugin.agent-monitor.settings.changed', () => refreshAllNow(true)),
+        onEvt('message.complete', () => schedulePulseRefresh(500, true)),
+        onEvt('turn.complete', () => schedulePulseRefresh(500, true)),
+        onEvt('tool.complete', () => schedulePulseRefresh(700, false))
+      )
+    }
+
+    // Initial hydration + calm fallback intervals (tracked via ctx.setInterval when available)
+    void fetchPulse()
+    void fetchBadges(true)
+    const setInt = typeof ctx.setInterval === 'function' ? ctx.setInterval.bind(ctx) : setInterval
+    const pulsePollHandle = setInt(() => void fetchPulse(), PULSE_FALLBACK_MS)
+    const badgePollHandle = setInt(() => void fetchBadges(false), BADGE_FALLBACK_MS)
+
+    if (typeof ctx.onDispose === 'function') {
+      ctx.onDispose(() => {
+        disposed = true
+        if (pulseTimer) clearTimeout(pulseTimer)
+        if (badgeTimer) clearTimeout(badgeTimer)
+        if (typeof ctx.setInterval !== 'function') {
+          clearInterval(pulsePollHandle)
+          clearInterval(badgePollHandle)
+        }
+        if (typeof unsubCurrency === 'function') unsubCurrency()
+        for (const fn of unsubFocus) {
+          if (typeof fn === 'function') fn()
+        }
+        for (const d of eventDisposers) {
+          if (typeof d === 'function') d()
+        }
+        if (typeof kanbanBadgeDisposer === 'function') {
+          kanbanBadgeDisposer()
+          kanbanBadgeDisposer = null
+        }
+        $livePushConnected.set(false)
+        if (typeof document !== 'undefined') {
+          const el = document.getElementById(STYLE_ID)
+          if (el) el.remove()
+        }
+      })
+    }
   }
 }
