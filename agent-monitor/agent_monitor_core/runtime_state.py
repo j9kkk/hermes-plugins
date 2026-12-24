@@ -12,7 +12,6 @@ chains are NEVER copied here; they are read directly from raw Hermes DBs.
 """
 from __future__ import annotations
 
-import math
 import sqlite3
 import threading
 import time
@@ -20,10 +19,34 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+from .paths import safe_float, safe_int
+
 PENDING_APPROVAL_TTL_MS = 15 * 60_000
 _MAX_TRACES = 4000
 _MAX_SANDBOX_LOGS = 4000
 _MAX_LATENCIES = 6000
+_MAX_VALID_LATENCY_MS = 300_000  # 5-minute sanity ceiling for latency stats
+
+CANONICAL_CONNECTORS: tuple[str, ...] = (
+    "SHELL",
+    "FILES",
+    "GITHUB",
+    "WEB",
+    "MEMORY",
+    "KANBAN",
+    "DELEGATE",
+    "VISION",
+    "DESKTOP",
+    "CANVAS",
+    "CONDUIT",
+    "MCP",
+    "CHAT",
+    "GCAL",
+    "GMAIL",
+    "DRIVE",
+    "NOTION",
+    "OTHER",
+)
 
 _CONNECTOR_EXACT: dict[str, str] = {
     "terminal": "SHELL",
@@ -37,15 +60,44 @@ _CONNECTOR_EXACT: dict[str, str] = {
     "write_file": "FILES",
     "patch": "FILES",
     "search_files": "FILES",
+    "edit": "FILES",
+    "edit_file": "FILES",
+    "multi_edit": "FILES",
+    "view_file": "FILES",
+    "list_dir": "FILES",
+    "glob": "FILES",
+    "grep": "FILES",
+    "find_by_name": "FILES",
     "web_search": "WEB",
     "web_extract": "WEB",
     "browser_exec": "WEB",
     "skill_view": "MEMORY",
     "session_search": "MEMORY",
     "memory": "MEMORY",
+    "corkboard": "MEMORY",
     "vision_analyze": "VISION",
+    "media_placeholder": "VISION",
     "work_progress": "KANBAN",
+    "manage_task": "KANBAN",
+    "update_steps": "KANBAN",
     "delegate_task": "DELEGATE",
+    "message_agent": "DELEGATE",
+    "computer_use": "DESKTOP",
+    "desktop_preview": "DESKTOP",
+    "desktop_project": "DESKTOP",
+    "office_status": "DESKTOP",
+    "canvas_draw": "CANVAS",
+    "canvas_get": "CANVAS",
+    "canvas_next": "CANVAS",
+    "canvas_update": "CANVAS",
+    "conduit_call_user": "CONDUIT",
+    "conduit_notify": "CONDUIT",
+    "conduit_show": "CONDUIT",
+    "conduit_user_computer": "CONDUIT",
+    "manage_connections": "MCP",
+    "manage_catalog": "MCP",
+    "clarify": "CHAT",
+    "ask_question": "CHAT",
     "calendar": "GCAL",
     "cal": "GCAL",
     "mail": "GMAIL",
@@ -56,74 +108,100 @@ _CONNECTOR_EXACT: dict[str, str] = {
     "gdrive": "DRIVE",
 }
 
+_PLATFORM_CONNECTOR: dict[str, str] = {
+    "cli": "SHELL",
+    "tui": "SHELL",
+    "shell": "SHELL",
+    "local": "SHELL",
+    "oneshot": "SHELL",
+    "acp": "SHELL",
+    "desktop": "DESKTOP",
+    "gui": "DESKTOP",
+    "kanban": "KANBAN",
+    "subagent": "DELEGATE",
+    "cron": "GCAL",
+    "feishu": "CHAT",
+    "lark": "CHAT",
+    "weixin": "CHAT",
+    "wechat": "CHAT",
+    "slack": "CHAT",
+    "telegram": "CHAT",
+    "discord": "CHAT",
+    "qqbot": "CHAT",
+    "bot_room": "CHAT",
+    "bot-room": "CHAT",
+}
+
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _safe_num(val: Any, default: float = 0.0) -> float:
-    try:
-        n = float(val)
-        return n if math.isfinite(n) else default
-    except (TypeError, ValueError):
-        return default
-
-
-def _safe_int(val: Any, default: int = 0) -> int:
-    return int(round(_safe_num(val, float(default))))
+def _percentile(sorted_vals: list[int], pct: float) -> Optional[int]:
+    if not sorted_vals:
+        return None
+    n = len(sorted_vals)
+    if n == 1:
+        return sorted_vals[0]
+    pos = (n - 1) * pct
+    lo = int(pos)
+    hi = min(n - 1, lo + 1)
+    frac = pos - lo
+    return round(sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac)
 
 
 def classify_connector(tool_name: Any = "", platform: Any = "") -> str:
-    """Single canonical connector classifier shared by live hooks and raw message scans."""
+    """Single canonical bounded connector classifier shared by live hooks and raw message scans.
+
+    Always returns a member of ``CANONICAL_CONNECTORS`` — never leaks raw tool names.
+    """
     raw = str(tool_name or "").strip()
     t = raw.lower()
-    if t in _CONNECTOR_EXACT:
-        return _CONNECTOR_EXACT[t]
-    if t.startswith("mcp_"):
-        parts = t.split("_")
-        if len(parts) >= 2 and parts[1]:
-            return parts[1].upper()[:12]
-        return "MCP"
-    if any(k in t for k in ("slack", "feishu", "lark", "weixin", "wechat", "telegram", "discord", "qq")):
-        for key, label in (
-            ("slack", "SLACK"),
-            ("feishu", "FEISHU"),
-            ("lark", "FEISHU"),
-            ("weixin", "WEIXIN"),
-            ("wechat", "WEIXIN"),
-            ("telegram", "TELEGRAM"),
-            ("discord", "DISCORD"),
-            ("qq", "QQBOT"),
-        ):
-            if key in t:
-                return label
-        return "CHAT"
-    if any(k in t for k in ("github", "git_", "pr_", "issue")):
-        return "GITHUB"
-    if any(k in t for k in ("kanban", "work_progress")):
-        return "KANBAN"
-    if any(k in t for k in ("notion", "todo")):
-        return "NOTION"
-    if any(k in t for k in ("gmail", "email", "mail")):
-        return "GMAIL"
-    if any(k in t for k in ("calendar", "gcal", "cron", "schedule")):
-        return "GCAL"
-    if any(k in t for k in ("drive", "docs", "sheet")):
-        return "DRIVE"
-    if any(k in t for k in ("web_", "browser", "search", "fetch", "url")):
-        return "WEB"
-    if any(k in t for k in ("file", "patch", "read", "write", "grep", "find")):
-        return "FILES"
-    if any(k in t for k in ("memory", "session_search", "skill")):
-        return "MEMORY"
-    if any(k in t for k in ("delegate", "subagent", "spawn")):
-        return "DELEGATE"
-    if any(k in t for k in ("vision", "image", "screenshot")):
-        return "VISION"
-    if raw:
-        return raw.upper()[:12]
-    plat = str(platform or "").strip()
-    return plat.upper()[:12] if plat else "SHELL"
+    if t:
+        if t in _CONNECTOR_EXACT:
+            return _CONNECTOR_EXACT[t]
+        if t.startswith(("mcp_", "mcp.", "mcp:")):
+            return "MCP"
+        if "conduit" in t:
+            return "CONDUIT"
+        if "canvas" in t:
+            return "CANVAS"
+        if any(k in t for k in ("desktop_", "computer_use", "office_", "clipboard", "window")):
+            return "DESKTOP"
+        if any(k in t for k in ("slack", "feishu", "lark", "weixin", "wechat", "telegram", "discord", "qq", "clarify", "chat")):
+            return "CHAT"
+        if any(k in t for k in ("github", "git_", "pr_", "issue")):
+            return "GITHUB"
+        if any(k in t for k in ("kanban", "work_progress", "board", "manage_task")):
+            return "KANBAN"
+        if any(k in t for k in ("notion", "todo")):
+            return "NOTION"
+        if any(k in t for k in ("gmail", "email", "mail")):
+            return "GMAIL"
+        if any(k in t for k in ("calendar", "gcal", "cron", "schedule")):
+            return "GCAL"
+        if any(k in t for k in ("drive", "docs", "sheet")):
+            return "DRIVE"
+        if any(k in t for k in ("web_", "browser", "search", "fetch", "url", "http")):
+            return "WEB"
+        if any(k in t for k in ("file", "patch", "read", "write", "grep", "find", "edit", "diff")):
+            return "FILES"
+        if any(k in t for k in ("memory", "session_search", "skill", "corkboard")):
+            return "MEMORY"
+        if any(k in t for k in ("delegate", "subagent", "spawn", "swarm", "agent")):
+            return "DELEGATE"
+        if any(k in t for k in ("vision", "image", "screenshot", "media")):
+            return "VISION"
+        if any(k in t for k in ("shell", "bash", "terminal", "exec", "command", "process")):
+            return "SHELL"
+        return "OTHER"
+
+    plat = str(platform or "").strip().lower()
+    if plat:
+        if plat in _PLATFORM_CONNECTOR:
+            return _PLATFORM_CONNECTOR[plat]
+        return classify_connector(plat, "")
+    return "SHELL"
 
 
 class RuntimeStateStore:
@@ -276,7 +354,7 @@ class RuntimeStateStore:
 
     def create_approval(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         p = payload or {}
-        ts = int(_safe_num(p.get("ts"), 0)) or _now_ms()
+        ts = int(safe_float(p.get("ts"), 0)) or _now_ms()
         rec_id = str(p.get("id") or f"ask-{ts}-{uuid.uuid4().hex[:8]}")
         status = str(p.get("status") or "ASK").upper()
         mode = str(p.get("mode") or "ASK").upper()
@@ -291,7 +369,7 @@ class RuntimeStateStore:
         title = str(p.get("title") or "High-risk command approval")
         detail = str(p.get("detail") or "")
         source = str(p.get("source") or "hermes")
-        resolved_at = int(_safe_num(p.get("resolvedAt"), 0)) if p.get("resolvedAt") else None
+        resolved_at = int(safe_float(p.get("resolvedAt"), 0)) if p.get("resolvedAt") else None
 
         with self._lock:
             self.conn.execute(
@@ -316,11 +394,13 @@ class RuntimeStateStore:
             return self.format_approval_row(row) or {"id": rec_id, "status": status}
 
     def decide_approval(self, task_id: str, decision: str, note: str = "") -> Optional[dict[str, Any]]:
+        normalized = str(decision or "").strip().lower()
+        if normalized not in ("approve", "deny"):
+            raise ValueError("decision must be 'approve' or 'deny'")
         with self._lock:
             existing = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
             if existing is None:
                 return None
-            normalized = "deny" if str(decision or "").lower() == "deny" else "approve"
             now = _now_ms()
             next_status = "DONE" if normalized == "approve" else "LOCK"
             next_mode = "APPROVED" if normalized == "approve" else "DENIED"
@@ -388,9 +468,16 @@ class RuntimeStateStore:
                     (task_id,),
                 ).fetchone()
             if row is not None and row["status"] != "ASK":
+                st = str(row["status"] or "").upper()
+                if st in ("DENIED", "LOCK"):
+                    dec = "deny"
+                elif st in ("DONE", "APPROVED"):
+                    dec = "approve"
+                else:
+                    dec = "timeout"
                 return {
                     "taskId": task_id,
-                    "decision": "deny" if row["status"] in ("DENIED", "LOCK") else "approve",
+                    "decision": dec,
                     "resolvedAt": row["resolved_at"] or row["ts"],
                 }
             remaining = deadline - time.monotonic()
@@ -448,7 +535,7 @@ class RuntimeStateStore:
 
     def record_trace(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         p = payload or {}
-        ts = int(_safe_num(p.get("ts"), 0)) or _now_ms()
+        ts = int(safe_float(p.get("ts"), 0)) or _now_ms()
         rec_id = str(p.get("id") or f"tr-{ts}-{uuid.uuid4().hex[:8]}")
         agent = str(p.get("agent") or "hermes:default").lower()[:28]
         workspace = str(p.get("workspace") or "default")[:32]
@@ -481,7 +568,7 @@ class RuntimeStateStore:
 
     def record_sandbox(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         p = payload or {}
-        ts = int(_safe_num(p.get("ts"), 0)) or _now_ms()
+        ts = int(safe_float(p.get("ts"), 0)) or _now_ms()
         rec_id = str(p.get("id") or f"sb-{ts}-{uuid.uuid4().hex[:8]}")
         agent = str(p.get("agent") or "hermes:default").lower()[:28]
         workspace = str(p.get("workspace") or "default")[:32]
@@ -516,10 +603,10 @@ class RuntimeStateStore:
 
     def record_latency(self, payload: Optional[dict[str, Any]] = None) -> None:
         p = payload or {}
-        latency_ms = max(0, _safe_int(p.get("latencyMs"), 0))
+        latency_ms = max(0, safe_int(p.get("latencyMs"), 0))
         if latency_ms <= 0:
             return
-        ts = int(_safe_num(p.get("ts"), 0)) or _now_ms()
+        ts = int(safe_float(p.get("ts"), 0)) or _now_ms()
         rec_id = f"lat-{ts}-{uuid.uuid4().hex[:8]}"
         kind = "tool" if str(p.get("kind") or "").lower() == "tool" else "api"
         agent = str(p.get("agent") or "hermes:default").lower()[:28]
@@ -551,7 +638,7 @@ class RuntimeStateStore:
         clauses = ["ts >= ?", "ts <= ?"]
         params: list[Any] = [from_ms, to_ms]
         if workspace:
-            clauses.append("workspace = ?")
+            clauses.append("LOWER(workspace) = LOWER(?)")
             params.append(workspace)
         if agent:
             clauses.append("agent = ?")
@@ -581,7 +668,7 @@ class RuntimeStateStore:
         clauses = ["ts >= ?", "ts <= ?"]
         params: list[Any] = [from_ms, to_ms]
         if workspace:
-            clauses.append("workspace = ?")
+            clauses.append("LOWER(workspace) = LOWER(?)")
             params.append(workspace)
         if agent:
             clauses.append("agent = ?")
@@ -610,41 +697,59 @@ class RuntimeStateStore:
         workspace: str = "",
         agent: str = "",
     ) -> dict[str, Any]:
-        """Return real hook-observed average LLM latency and per-connector average latency (None if unobserved)."""
-        clauses = ["ts >= ?", "ts <= ?", "latency_ms > 0"]
-        params: list[Any] = [from_ms, to_ms]
+        """Return robust P50 (median) observed LLM & tool latencies (immune to stalled outliers)."""
+        clauses = ["ts >= ?", "ts <= ?", "latency_ms > 0", "latency_ms <= ?"]
+        params: list[Any] = [from_ms, to_ms, _MAX_VALID_LATENCY_MS]
         if workspace:
-            clauses.append("workspace = ?")
+            clauses.append("LOWER(workspace) = LOWER(?)")
             params.append(workspace)
         if agent:
             clauses.append("agent = ?")
             params.append(agent)
         where_sql = " AND ".join(clauses)
         with self._lock:
-            api_row = self.conn.execute(
-                f"SELECT COUNT(*) AS cnt, AVG(latency_ms) AS avg_lat FROM live_latencies WHERE {where_sql} AND kind = 'api'",
-                params,
-            ).fetchone()
-            tool_rows = self.conn.execute(
-                f"SELECT connector, COUNT(*) AS cnt, AVG(latency_ms) AS avg_lat FROM live_latencies WHERE {where_sql} AND kind = 'tool' GROUP BY connector",
+            api_rows = self.conn.execute(
+                f"SELECT latency_ms FROM live_latencies WHERE {where_sql} AND kind = 'api' ORDER BY ts DESC LIMIT 2000",
                 params,
             ).fetchall()
-        api_avg = round(float(api_row["avg_lat"])) if (api_row and int(api_row["cnt"] or 0) > 0) else None
-        conn_avgs: dict[str, int] = {}
-        weighted_sum = 0.0
-        weighted_cnt = 0
+            tool_rows = self.conn.execute(
+                f"SELECT connector, latency_ms FROM live_latencies WHERE {where_sql} AND kind = 'tool' ORDER BY ts DESC LIMIT 4000",
+                params,
+            ).fetchall()
+
+        api_vals = sorted(int(r["latency_ms"]) for r in api_rows if int(r["latency_ms"] or 0) > 0)
+        api_p50 = _percentile(api_vals, 0.50)
+        api_p95 = _percentile(api_vals, 0.95)
+        api_mean = round(sum(api_vals) / len(api_vals)) if api_vals else None
+
+        by_conn: dict[str, list[int]] = {}
+        all_tool_vals: list[int] = []
         for r in tool_rows:
-            cnt = int(r["cnt"] or 0)
-            avg = float(r["avg_lat"] or 0.0)
-            if cnt > 0 and r["connector"]:
-                conn_avgs[str(r["connector"])] = round(avg)
-                weighted_sum += cnt * avg
-                weighted_cnt += cnt
-        overall_tool_avg = round(weighted_sum / weighted_cnt) if weighted_cnt > 0 else None
+            ms = int(r["latency_ms"] or 0)
+            if ms <= 0:
+                continue
+            all_tool_vals.append(ms)
+            conn_name = str(r["connector"] or "").strip()
+            if conn_name:
+                by_conn.setdefault(conn_name, []).append(ms)
+
+        conn_p50: dict[str, int] = {}
+        for c_name, vals in by_conn.items():
+            vals.sort()
+            p50 = _percentile(vals, 0.50)
+            if p50 is not None:
+                conn_p50[c_name] = p50
+
+        all_tool_vals.sort()
+        overall_tool_p50 = _percentile(all_tool_vals, 0.50)
         return {
-            "apiAvgMs": api_avg,
-            "connAvgMs": conn_avgs,
-            "overallToolAvgMs": overall_tool_avg,
+            "apiAvgMs": api_p50,
+            "apiP50Ms": api_p50,
+            "apiP95Ms": api_p95,
+            "apiMeanMs": api_mean,
+            "apiSampleCount": len(api_vals),
+            "connAvgMs": conn_p50,
+            "overallToolAvgMs": overall_tool_p50,
         }
 
     def prune_old_records(self, retention_days: int = 90) -> dict[str, int]:

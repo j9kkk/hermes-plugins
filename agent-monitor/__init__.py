@@ -26,6 +26,7 @@ if PLUGIN_DIR not in sys.path:
     sys.path.insert(0, PLUGIN_DIR)
 
 from agent_monitor_core.config import DEFAULT_PLUGIN_CONFIG, load_effective_config  # noqa: E402
+from agent_monitor_core.paths import resolve_data_dir, safe_float, safe_int  # noqa: E402
 from agent_monitor_core.pricing import resolve_vendor  # noqa: E402
 from agent_monitor_core.runtime_state import RuntimeStateStore, classify_connector  # noqa: E402
 
@@ -41,6 +42,7 @@ _plugin_ctx: Any = None
 _send_queue: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue(maxsize=500)
 _worker_started = False
 _worker_lock = threading.Lock()
+_config_lock = threading.Lock()
 _config_cache: tuple[float, dict[str, Any]] = (0.0, dict(DEFAULT_PLUGIN_CONFIG))
 
 _runtime_lock = threading.Lock()
@@ -51,18 +53,18 @@ _runtime_dir: Optional[str] = None
 def _load_config() -> dict[str, Any]:
     global _config_cache
     now = time.monotonic()
-    cached_at, cached = _config_cache
-    if now - cached_at < 3.0:
-        return cached
-    cfg = load_effective_config(PLUGIN_DIR, ctx=_plugin_ctx)
-    _config_cache = (now, cfg)
+    with _config_lock:
+        cached_at, cached = _config_cache
+        if now - cached_at < 3.0:
+            return cached
+    cfg = load_effective_config(ctx=_plugin_ctx)
+    with _config_lock:
+        _config_cache = (now, cfg)
     return cfg
 
 
 def _get_runtime_store(cfg: Optional[dict[str, Any]] = None) -> RuntimeStateStore:
     global _runtime_store, _runtime_dir
-    from agent_monitor_core import resolve_data_dir
-
     data_dir = str(resolve_data_dir((cfg or {}).get("data_dir")))
     with _runtime_lock:
         if _runtime_store is not None and _runtime_dir == data_dir:
@@ -179,18 +181,17 @@ def _emit(kind: str, payload: dict[str, Any]) -> None:
         try:
             _send_queue.get_nowait()
             _send_queue.task_done()
-            _send_queue.put_nowait((kind, payload))
         except queue.Empty:
+            pass
+        try:
+            _send_queue.put_nowait((kind, payload))
+        except queue.Full:
             pass
 
 
 def _short(text: Any, limit: int = 80) -> str:
     s = " ".join(str(text or "").split())
     return s if len(s) <= limit else s[: limit - 1] + "…"
-
-
-def _classify_connector(tool_name: str, platform: str = "") -> str:
-    return classify_connector(tool_name, platform)
 
 
 def _extract_shell_command(tool_name: str, args: dict[str, Any]) -> Optional[str]:
@@ -217,22 +218,22 @@ def _match_high_risk(command: str, cfg: dict[str, Any]) -> Optional[str]:
 def _extract_tokens(usage: Any) -> dict[str, int]:
     if not isinstance(usage, dict):
         return {"total": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning": 0, "cache_total": 0}
-    cache_r = max(0, int(usage.get("cache_read_tokens") or 0))
-    cache_w = max(0, int(usage.get("cache_write_tokens") or 0))
-    reasoning = max(0, int(usage.get("reasoning_tokens") or 0))
+    cache_r = max(0, safe_int(usage.get("cache_read_tokens"), 0))
+    cache_w = max(0, safe_int(usage.get("cache_write_tokens"), 0))
+    reasoning = max(0, safe_int(usage.get("reasoning_tokens"), 0))
     if "input_tokens" in usage and usage.get("input_tokens") is not None:
-        uncached_input = max(0, int(usage.get("input_tokens") or 0))
+        uncached_input = max(0, safe_int(usage.get("input_tokens"), 0))
     elif "prompt_tokens" in usage and usage.get("prompt_tokens") is not None:
-        uncached_input = max(0, int(usage.get("prompt_tokens") or 0) - cache_r - cache_w)
+        uncached_input = max(0, safe_int(usage.get("prompt_tokens"), 0) - cache_r - cache_w)
     else:
         uncached_input = 0
     if "output_tokens" in usage and usage.get("output_tokens") is not None:
-        output = max(0, int(usage.get("output_tokens") or 0))
+        output = max(0, safe_int(usage.get("output_tokens"), 0))
     else:
-        output = max(0, int(usage.get("completion_tokens") or 0))
+        output = max(0, safe_int(usage.get("completion_tokens"), 0))
     cache_total = cache_r + cache_w
     summed = uncached_input + output + cache_total + reasoning
-    explicit_total = max(0, int(usage.get("total_tokens") or 0))
+    explicit_total = max(0, safe_int(usage.get("total_tokens"), 0))
     return {
         "total": max(explicit_total, summed),
         "input": uncached_input,
@@ -399,8 +400,8 @@ def _post_api_request(**kwargs: Any) -> None:
     provider = str(kwargs.get("provider") or "")
     base_url = str(kwargs.get("base_url") or kwargs.get("billing_base_url") or "")
     platform = str(kwargs.get("platform") or "cli")
-    duration_sec = float(kwargs.get("api_duration") or 0.0)
-    latency_ms = int(duration_sec * 1000) if duration_sec > 0 else 0
+    duration_sec = max(0.0, safe_float(kwargs.get("api_duration"), 0.0))
+    latency_ms = int(round(duration_sec * 1000)) if duration_sec > 0 else 0
     tok = _extract_tokens(kwargs.get("usage"))
     tokens = tok["total"]
 
@@ -461,8 +462,8 @@ def _post_auxiliary_call(**kwargs: Any) -> None:
     platform = str(kwargs.get("platform") or "cli")
     tok = _extract_tokens(kwargs.get("usage"))
     tokens = tok["total"]
-    duration_sec = float(kwargs.get("api_duration") or 0.0)
-    latency_ms = int(duration_sec * 1000) if duration_sec > 0 else 0
+    duration_sec = max(0.0, safe_float(kwargs.get("api_duration"), 0.0))
+    latency_ms = int(round(duration_sec * 1000)) if duration_sec > 0 else 0
     agent_tag = _detect_profile_agent()
     meta = _get_session_meta(sid)
     ws = meta.get("workspace") or _detect_workspace(platform)[0]
@@ -662,7 +663,7 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         force=True,
     )
 
-    timeout_ms = max(2000, min(26000, int(cfg.get("approval_timeout_ms") or 25000)))
+    timeout_ms = max(2000, min(26000, safe_int(cfg.get("approval_timeout_ms"), 25000)))
     try:
         rt = _get_runtime_store(cfg)
         wait_resp = rt.wait_for_approval(task_id, timeout_ms=timeout_ms)
@@ -729,7 +730,7 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
 def _post_tool_call(**kwargs: Any) -> None:
     tool_name = str(kwargs.get("tool_name") or "tool")
     args = kwargs.get("args") if isinstance(kwargs.get("args"), dict) else {}
-    duration_ms = int(kwargs.get("duration_ms") or 0)
+    duration_ms = max(0, safe_int(kwargs.get("duration_ms"), 0))
     sid = str(kwargs.get("session_id") or "")
     result = kwargs.get("result")
     ok = not (isinstance(result, str) and result.lstrip().lower().startswith("error"))
@@ -738,7 +739,7 @@ def _post_tool_call(**kwargs: Any) -> None:
     platform = meta.get("platform", "")
     ws = meta.get("workspace") or _detect_workspace(platform)[0]
 
-    connector = _classify_connector(tool_name, platform)
+    connector = classify_connector(tool_name, platform)
     if duration_ms > 0:
         _emit(
             "latency",
@@ -901,6 +902,7 @@ HOOKS = {
 def register(ctx: Any) -> None:
     global _plugin_ctx, _config_cache
     _plugin_ctx = ctx
-    _config_cache = (0.0, dict(DEFAULT_PLUGIN_CONFIG))
+    with _config_lock:
+        _config_cache = (0.0, dict(DEFAULT_PLUGIN_CONFIG))
     for event_name, handler in HOOKS.items():
         ctx.register_hook(event_name, handler)

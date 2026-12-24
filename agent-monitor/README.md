@@ -1,4 +1,4 @@
-# Agent Monitor
+# Agent Monitor (`v1.7.1`)
 
 Real-time AI Agent telemetry HUD and multi-dimensional cost ledger for **Hermes Agent**, **Hermes Web Dashboard**, and **Hermes Desktop**. Observe live LLM calls, five-bucket token accounting, 3D work/token funnels, sandbox command audits, and project/Kanban cost attribution from a single native Hermes pane.
 
@@ -63,7 +63,7 @@ Full native **Hermes Light** theme support with expandable Kanban task chains sh
 
 ## Get Started
 
-No external server or extra packages are required — Agent Monitor ships with a built-in SQLite (WAL) backend and automatically imports your existing Hermes session history and Kanban boards on first open.
+No external server or extra packages are required — Agent Monitor reads your existing Hermes `state.db`, `projects.db`, and Kanban boards directly in read-only mode (`?mode=ro`) on first open, with zero historical ledger duplication.
 
 ### Install via Hermes CLI
 
@@ -110,7 +110,7 @@ Configure defaults via Hermes native plugin settings (`plugin.yaml` `config_sche
 | `approval_mode` | `AGENT_MONITOR_APPROVAL_MODE` | `observe` | High-risk command policy: `observe` (read-only), `gate` (interactive approval), or `block` (deny) |
 | `approval_timeout_ms` | — | `25000` | Wait timeout in `gate` mode (ms); kept strictly below Hermes's 30s hook limit |
 | `on_timeout` | — | `escalate` | Action on `gate` timeout: `escalate` (defer to Hermes native approval), `allow`, or `block` |
-| `retention_days` | — | `90` | Retention window in days for verbose traces, sandbox logs, and connector logs (`0` disables pruning; cost ledger tasks are preserved) |
+| `retention_days` | — | `90` | Retention window in days for live traces, sandbox audit logs, and observed latencies in `runtime.db` (`0` disables age-based pruning while still enforcing bounded ring-buffer caps; raw Hermes history is never modified) |
 | `high_risk_patterns` | — | Built-in defaults | Regular expressions matching destructive shell commands (recursive force deletes, force pushes, unsafe permission changes, piped remote shell scripts, etc.) |
 | `show_statusbar_chip` | — | `true` | Show the live cost/approval chip and quick popover in the Hermes Desktop status bar |
 | `show_kanban_badges` | — | `true` | Paint per-card and chain cost/token badges on native Hermes Kanban board cards |

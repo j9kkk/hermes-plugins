@@ -2,7 +2,7 @@ manifest_version: 2
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: "1.7.0"
+version: "1.7.1"
 author: j9kkk
 license: MIT
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
@@ -65,7 +65,7 @@ config_schema:
     type: integer
     default: 90
     label: "Log retention (days)"
-    description: "Retention window in days for verbose trace, sandbox, and connector logs (0 disables pruning; cost ledger tasks are always preserved)."
+    description: "Retention window in days for live traces, sandbox audit logs, and observed latencies in runtime.db (0 disables age-based pruning while still enforcing bounded ring-buffer caps; raw Hermes history is never modified)."
   project_aliases:
     type: dict
     default: {}

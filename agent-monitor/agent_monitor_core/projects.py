@@ -12,108 +12,28 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
-NON_PROJECT_NAMES: frozenset[str] = frozenset(
-    {
-        "",
-        "default",
-        "~home",
-        "~tmp",
-        ".hermes",
-        "hermes",
-        "desktop",
-        "local",
-        "cli",
-        "tui",
-        "gui",
-        "cron",
-        "bot_room",
-        "bot-room",
-        "oneshot",
-        "subagent",
-        "gateway",
-        "feishu",
-        "weixin",
-        "wechat",
-        "slack",
-        "telegram",
-        "discord",
-        "qqbot",
-        "agent",
-        "unknown",
-        "project",
-        "projects",
-        "work",
-        "workspace",
-        "workspaces",
-        "repo",
-        "repos",
-        "code",
-        "dev",
-        "src",
-        "git",
-        "github",
-        "gitlab",
-    }
+from .paths import (
+    DRIVE_ROOT_RE,
+    KANBAN_PATH_RE,
+    NON_PROJECT_NAMES,
+    PROJ_PATH_RE,
+    WT_PATH_RE,
+    canonicalize_kebab,
+    clean_posix_path,
+    is_non_project_path,
 )
-
-_CAMEL_1 = re.compile(r"([a-z0-9])([A-Z])")
-_CAMEL_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
-_SEP_RE = re.compile(r"[\s_]+")
-_DASH_RE = re.compile(r"-+")
-_TMP_RE = re.compile(
-    r"^(?:(?:[a-zA-Z]:)?/(?:private/)?tmp(?:/|$)|/var/folders(?:/|$)|[a-zA-Z]:/(?:Windows/)?Temp(?:/|$)|.*/AppData/Local/Temp(?:/|$))",
-    re.IGNORECASE,
-)
-_HOME_RE = re.compile(r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+$", re.IGNORECASE)
-_PROJ_ROOT_RE = re.compile(
-    r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)$",
-    re.IGNORECASE,
-)
-_HERMES_DIR_RE = re.compile(r"/\.hermes(/profiles/[^/]+)?(/cache/.*)?$", re.IGNORECASE)
-_HERMES_PROFILE_RE = re.compile(r"/\.hermes/profiles/[^/]+(/.*)?$", re.IGNORECASE)
-_KANBAN_PATH_RE = re.compile(r"/kanban/boards/([^/]+)(?:/|$)", re.IGNORECASE)
-_PROJ_PATH_RE = re.compile(
-    r"/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)/([^/]+)(?:/.*)?$",
-    re.IGNORECASE,
-)
-_WT_PATH_RE = re.compile(r"/([^/]+)/\.?worktrees/[^/]+(?:/.*)?$", re.IGNORECASE)
-_DRIVE_ROOT_RE = re.compile(r"^[a-zA-Z]:/?$")
 
 
 def canonicalize_project_key(raw: Any, aliases: Optional[dict[str, str]] = None) -> str:
-    s = str(raw or "").strip()
-    if not s:
+    kebab = canonicalize_kebab(raw, max_len=48)
+    if not kebab:
         return ""
-    if s.startswith("~"):
-        return s.lower()
-    kebab = _CAMEL_1.sub(r"\1-\2", s)
-    kebab = _CAMEL_2.sub(r"\1-\2", kebab)
-    kebab = _SEP_RE.sub("-", kebab)
-    kebab = _DASH_RE.sub("-", kebab).strip("-").lower()
+    if kebab.startswith("~"):
+        return kebab
     compact = kebab.replace("-", "")
     if aliases and compact in aliases:
         return str(aliases[compact])[:48]
-    return (kebab or "")[:48]
-
-
-def clean_posix_path(raw_path: Any = "") -> str:
-    return str(raw_path or "").strip().replace("\\", "/").rstrip("/")
-
-
-def is_non_project_path(clean: str) -> bool:
-    if not clean or clean == "/" or _DRIVE_ROOT_RE.match(clean):
-        return True
-    if _TMP_RE.search(clean):
-        return True
-    if _HOME_RE.search(clean):
-        return True
-    if _PROJ_ROOT_RE.search(clean):
-        return True
-    if _HERMES_DIR_RE.search(clean):
-        return True
-    if _HERMES_PROFILE_RE.search(clean):
-        return True
-    return False
+    return kebab
 
 
 def extract_project_from_path(
@@ -123,10 +43,10 @@ def extract_project_from_path(
     ignored_names: Optional[set[str]] = None,
 ) -> str:
     clean = clean_posix_path(raw_path)
-    if not clean or clean == "/" or _DRIVE_ROOT_RE.match(clean):
+    if not clean or clean == "/" or DRIVE_ROOT_RE.match(clean):
         return ""
 
-    km = _KANBAN_PATH_RE.search(clean)
+    km = KANBAN_PATH_RE.search(clean)
     if km:
         key = canonicalize_project_key(km.group(1), aliases=aliases)
         return "" if (key in NON_PROJECT_NAMES or (ignored_names and key in ignored_names)) else key
@@ -134,12 +54,12 @@ def extract_project_from_path(
     if is_non_project_path(clean):
         return ""
 
-    wm = _WT_PATH_RE.search(clean)
+    wm = WT_PATH_RE.search(clean)
     if wm:
         key = canonicalize_project_key(wm.group(1), aliases=aliases)
         return "" if (key in NON_PROJECT_NAMES or (ignored_names and key in ignored_names)) else key
 
-    pm = _PROJ_PATH_RE.search(clean)
+    pm = PROJ_PATH_RE.search(clean)
     if pm:
         key = canonicalize_project_key(pm.group(1), aliases=aliases)
         return "" if (key in NON_PROJECT_NAMES or (ignored_names and key in ignored_names)) else key

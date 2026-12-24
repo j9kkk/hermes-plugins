@@ -246,15 +246,15 @@ def _create_synthetic_hermes_home(root: Path) -> None:
 def test_embedded_core_import_queries_and_approvals(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore, sync_all_hermes_data
+    from agent_monitor_core import TelemetryStore
 
     hermes_home = tmp_path / "hermes_home"
     data_dir = tmp_path / "monitor_data"
     _create_synthetic_hermes_home(hermes_home)
 
-    store = TelemetryStore(data_dir)
+    store = TelemetryStore(data_dir, hermes_home=hermes_home)
     try:
-        res = sync_all_hermes_data(store, hermes_home=hermes_home)
+        res = store.refresh_sources(force_full=True)
         assert res["ok"] is True
         assert res["importedTasks"] == 1
         assert res["importedApiCalls"] == 3
@@ -293,12 +293,12 @@ def test_embedded_core_import_queries_and_approvals(tmp_path: Path):
         assert detail["totalApiCalls"] == 3
 
         # Cross-thread / cross-process approval gate via lightweight runtime.db
-        ask_rec = store.create_approval({"status": "ASK", "title": "rm -rf /tmp/demo", "model": "claude-sonnet-4", "provider": "ANTHROPIC"})
+        ask_rec = store.runtime.create_approval({"status": "ASK", "title": "rm -rf /tmp/demo", "model": "claude-sonnet-4", "provider": "ANTHROPIC"})
         tid = ask_rec["id"]
         result_holder: dict = {}
 
         def _waiter():
-            result_holder["out"] = store.wait_for_approval(tid, timeout_ms=3000, poll_interval=0.05)
+            result_holder["out"] = store.runtime.wait_for_approval(tid, timeout_ms=3000, poll_interval=0.05)
 
         t = threading.Thread(target=_waiter)
         t.start()
@@ -403,7 +403,7 @@ def test_embedded_dashboard_api_works_without_external_server(tmp_path: Path, mo
 def test_facets_and_top_workspaces_only_include_projects(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore, sync_all_hermes_data
+    from agent_monitor_core import TelemetryStore
 
     hermes_home = tmp_path / "hermes_home"
     data_dir = tmp_path / "monitor_data"
@@ -451,7 +451,7 @@ def test_facets_and_top_workspaces_only_include_projects(tmp_path: Path):
 def test_project_resolution_arbitrary_git_repo_and_windows_paths(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore, normalize_workspace, sync_all_hermes_data
+    from agent_monitor_core import TelemetryStore, normalize_workspace
     from agent_monitor_core.projects import extract_project_from_git_root, is_non_project_path
 
     # Windows home & temp paths must not be classified as projects
@@ -503,9 +503,9 @@ def test_project_resolution_arbitrary_git_repo_and_windows_paths(tmp_path: Path)
     sdb.commit()
     sdb.close()
 
-    store = TelemetryStore(tmp_path / "ext_data")
+    store = TelemetryStore(tmp_path / "ext_data", hermes_home=hermes_home)
     try:
-        res = sync_all_hermes_data(store, hermes_home=hermes_home)
+        res = store.refresh_sources(force_full=True)
         assert res["ok"] is True
         facets = store.get_facets({"range": "all"})
         proj_keys = {p["value"] for p in facets["projects"]}
@@ -533,12 +533,13 @@ def test_config_precedence_env_over_hermes_settings_and_no_config_json(tmp_path:
         def get_config(self, key: str, default=None):
             return self._values.get(key, default)
 
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
     monkeypatch.delenv("AGENT_MONITOR_APPROVAL_MODE", raising=False)
     monkeypatch.delenv("AGENT_MONITOR_DATA_DIR", raising=False)
 
     # Hermes native settings override built-in defaults
     ctx = FakeCtx({"approval_mode": "gate", "approval_timeout_ms": 18000, "retention_days": 60})
-    cfg = load_effective_config(tmp_path, ctx=ctx)
+    cfg = load_effective_config(ctx=ctx)
     assert "endpoint" not in cfg
     assert cfg["approval_mode"] == "gate"
     assert cfg["approval_timeout_ms"] == 18000
@@ -547,7 +548,7 @@ def test_config_precedence_env_over_hermes_settings_and_no_config_json(tmp_path:
     # Env vars override Hermes native settings
     monkeypatch.setenv("AGENT_MONITOR_APPROVAL_MODE", "block")
     monkeypatch.setenv("AGENT_MONITOR_DATA_DIR", str(tmp_path / "custom_dir"))
-    cfg_env = load_effective_config(tmp_path, ctx=ctx)
+    cfg_env = load_effective_config(ctx=ctx)
     assert cfg_env["approval_mode"] == "block"
     assert cfg_env["data_dir"] == str(tmp_path / "custom_dir")
 
@@ -790,7 +791,13 @@ def test_event_bridge_throttling_and_immediate_approvals(monkeypatch):
 def test_v170_dynamic_vendors_and_zero_telemetry_db(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore, normalize_provider, resolve_vendor
+    import agent_monitor_core
+    from agent_monitor_core import TelemetryStore, resolve_vendor
+
+    # Deprecated legacy modules/aliases must stay removed
+    assert not (PLUGIN_DIR / "agent_monitor_core" / "importers.py").exists()
+    assert not hasattr(agent_monitor_core, "sync_all_hermes_data")
+    assert not hasattr(agent_monitor_core, "normalize_provider")
 
     # Dynamic original vendor resolution (proxy names never hijack model vendor; local base_url wins)
     assert resolve_vendor("deepseek-v3", "deepseek") == "DEEPSEEK"
@@ -802,17 +809,17 @@ def test_v170_dynamic_vendors_and_zero_telemetry_db(tmp_path: Path):
     assert resolve_vendor("mimo-v2.6-pro", "custom") == "XIAOMI"
     assert resolve_vendor("gemma-3-27b", "ollama", "http://127.0.0.1:11434/v1") == "LOCAL"
     assert resolve_vendor("llama3.2", "ollama") == "LOCAL"
-    assert normalize_provider("claude-sonnet-4-5", "anthropic") == "ANTHROPIC"
-    assert normalize_provider("gpt-5", "openai") == "OPENAI"
-    assert normalize_provider("gemini-2.5-pro", "google") == "GOOGLE"
+    assert resolve_vendor("claude-sonnet-4-5", "anthropic") == "ANTHROPIC"
+    assert resolve_vendor("gpt-5", "openai") == "OPENAI"
+    assert resolve_vendor("gemini-2.5-pro", "google") == "GOOGLE"
 
     # Two independent store instances writing approvals concurrently to runtime.db never collide
     data_dir = tmp_path / "mp_data"
     s1 = TelemetryStore(data_dir, hermes_home=tmp_path / "empty_hermes")
     s2 = TelemetryStore(data_dir, hermes_home=tmp_path / "empty_hermes")
     try:
-        r1 = s1.create_approval({"title": "proc-1 cmd", "model": "gpt-5", "provider": "OPENAI"})
-        r2 = s2.create_approval({"title": "proc-2 cmd", "model": "gpt-5", "provider": "OPENAI"})
+        r1 = s1.runtime.create_approval({"title": "proc-1 cmd", "model": "gpt-5", "provider": "OPENAI"})
+        r2 = s2.runtime.create_approval({"title": "proc-2 cmd", "model": "gpt-5", "provider": "OPENAI"})
         assert r1["id"] != r2["id"]
         assert not (data_dir / "telemetry.db").exists()
         assert (data_dir / "runtime.db").is_file()
@@ -893,13 +900,13 @@ def test_v161_expire_approval_ttl_cache_and_pruning(tmp_path: Path):
     store = TelemetryStore(tmp_path / "ttl_data", hermes_home=hermes_home)
     try:
         # 1. Active ASK resolves cleanly via expire_approval()
-        a1 = store.create_approval({"status": "ASK", "title": "rm -rf /tmp/a1", "model": "gpt-5", "provider": "OPENAI"})
-        expired = store.expire_approval(a1["id"], outcome="escalate", note="timeout")
+        a1 = store.runtime.create_approval({"status": "ASK", "title": "rm -rf /tmp/a1", "model": "gpt-5", "provider": "OPENAI"})
+        expired = store.runtime.expire_approval(a1["id"], outcome="escalate", note="timeout")
         assert expired is not None and expired["status"] == "TIMEOUT"
 
         # 2. Stale ASK older than 15m TTL must NOT appear in live pulse pendingApprovals
         old_ts = int(time.time() * 1000) - 30 * 60_000
-        store.create_approval({"status": "ASK", "ts": old_ts, "title": "stale ask", "model": "gpt-5", "provider": "OPENAI"})
+        store.runtime.create_approval({"status": "ASK", "ts": old_ts, "title": "stale ask", "model": "gpt-5", "provider": "OPENAI"})
         pulse = store.get_live_pulse()
         assert pulse["pendingApprovals"] == []
 
@@ -907,16 +914,19 @@ def test_v161_expire_approval_ttl_cache_and_pruning(tmp_path: Path):
         b1 = store.get_session_row_badges(limit=50)
         b2 = store.get_session_row_badges(limit=50)
         assert b1 is b2
+        kb1 = store.get_kanban_card_badges()
+        kb2 = store.get_kanban_card_badges()
+        assert kb1 is kb2
         k1 = store.get_kanban_chain_costs({"range": "7d"})
         k2 = store.get_kanban_chain_costs({"range": "7d"})
-        assert k1 is k2
-        store.create_approval({"status": "ASK", "sessionId": "s-new-cache", "model": "gpt-5", "provider": "OPENAI"})
+        assert k1["chains"] == k2["chains"] and k1["totalChainCostUsd"] == k2["totalChainCostUsd"]
+        store.runtime.create_approval({"status": "ASK", "sessionId": "s-new-cache", "model": "gpt-5", "provider": "OPENAI"})
         b3 = store.get_session_row_badges(limit=50)
         assert b3 is not b1 and "s-new-cache" in b3["sessions"]
 
         # 4. Retention pruning deletes old runtime traces without touching raw Hermes history
         very_old = int(time.time() * 1000) - 120 * 86_400_000
-        store.ingest_trace({"id": "old-trace", "ts": very_old, "action": "done", "message": "old"})
+        store.runtime.record_trace({"id": "old-trace", "ts": very_old, "action": "done", "message": "old"})
         pruned = store.prune_old_records(retention_days=90)
         assert pruned["pruned"]["traces"] == 1
         assert store.query({"range": "all"})["kpis"]["totalTasks"] == 3
@@ -970,3 +980,311 @@ def test_zero_network_and_zero_os_hardware_probes(tmp_path: Path):
         assert set(q["host"].keys()) == {"hostname"}
     finally:
         store.close()
+
+
+def test_v171_pricing_local_zero_and_edge_models(tmp_path: Path):
+    if str(PLUGIN_DIR) not in sys.path:
+        sys.path.insert(0, str(PLUGIN_DIR))
+    from agent_monitor_core.pricing import PricingEngine, resolve_vendor
+
+    engine = PricingEngine(tmp_path / "pricing_v171")
+
+    # 1. LOCAL endpoints must always resolve to LOCAL and $0.00 cost + $0.00 cache savings
+    local_cases = [
+        ("claude-sonnet-4-5", "custom", "http://localhost:11434/v1"),
+        ("gpt-5", "custom", "http://127.0.0.1:8000/v1"),
+        ("deepseek-v3", "custom", "http://[::1]:1234/v1"),
+        ("qwen3-coder", "custom", "http://host.docker.internal:11434/v1"),
+        ("gemini-2.5-pro", "custom", "http://workstation.local:8080/v1"),
+        ("ollama/qwen3-coder:32b", "custom", ""),
+        ("llama3.2", "lmstudio", ""),
+    ]
+    for model_id, bprov, burl in local_cases:
+        assert resolve_vendor(model_id, bprov, burl) == "LOCAL", f"Expected LOCAL for {model_id} @ {burl}"
+        cost = engine.calculate_cost(
+            model=model_id,
+            billing_provider=bprov,
+            billing_base_url=burl,
+            input_tokens=1_000_000,
+            output_tokens=500_000,
+            cache_read_tokens=2_000_000,
+        )
+        assert cost["isLocal"] is True
+        assert cost["costUsd"] == 0.0
+        assert cost["cacheSavingsUsd"] == 0.0
+
+    # 2. grok-4-fast must not be hijacked by grok-4
+    grok_fast = engine.resolve_rate("grok-4-fast")
+    assert grok_fast["matched"] is True
+    assert grok_fast["canonical"] == "grok-4-fast"
+    assert grok_fast["input"] == 0.20 and grok_fast["output"] == 0.50
+    grok_cost = engine.calculate_cost(model="grok-4-fast", input_tokens=1_000_000, output_tokens=1_000_000)
+    assert abs(grok_cost["costUsd"] - 0.70) < 1e-6
+
+    # 3. Colon tags (:32b, :free) strip cleanly to base catalog models
+    qwen_tag = engine.resolve_rate("qwen3-coder:32b")
+    assert qwen_tag["matched"] is True
+    assert qwen_tag["canonical"] == "qwen3-coder"
+    assert abs((qwen_tag["input"] + qwen_tag["output"]) - 1.50) < 1e-6
+
+    ds_free = engine.resolve_rate("deepseek-r1:free")
+    assert ds_free["matched"] is True
+    assert ds_free["canonical"] == "deepseek-r1"
+    assert abs((ds_free["input"] + ds_free["output"]) - 2.74) < 1e-6
+
+
+def test_v171_bounded_connectors_zero_smu_and_cross_profile_sid_isolation(tmp_path: Path):
+    if str(PLUGIN_DIR) not in sys.path:
+        sys.path.insert(0, str(PLUGIN_DIR))
+    from agent_monitor_core import CANONICAL_CONNECTORS, TelemetryStore, classify_connector
+
+    # 1. classify_connector is strictly bounded to the 18 canonical connectors
+    assert len(CANONICAL_CONNECTORS) == 18
+    for tool_name in (
+        "terminal",
+        "read_file",
+        "web_search",
+        "memory",
+        "delegate_task",
+        "mcp_custom_xyz_tool",
+        "completely_unknown_plugin_tool_999",
+        "random_vendor_api_v2",
+        "",
+    ):
+        c = classify_connector(tool_name)
+        assert c in CANONICAL_CONNECTORS, f"{tool_name!r} mapped outside canonical set: {c!r}"
+
+    # 2. Synthetic multi-profile Hermes home:
+    #    - 0-token/0-call/0-cost SMU ghost row must be filtered
+    #    - LOCAL billing_base_url overrides stale raw actual_cost_usd to $0.00
+    #    - Same sid ('dup-1') in 'default' (project alpha) and 'research' (project beta) must stay isolated
+    #    - Child session in 'research' referencing parent 'only-in-alpha' inherits 'alpha' across profiles
+    hermes_home = tmp_path / "hermes_v171"
+    hermes_home.mkdir(parents=True, exist_ok=True)
+    now_sec = time.time()
+
+    pdb = sqlite3.connect(hermes_home / "projects.db")
+    pdb.executescript(
+        """
+        CREATE TABLE projects (
+          id TEXT PRIMARY KEY, slug TEXT, name TEXT, board_slug TEXT, primary_path TEXT, archived INTEGER
+        );
+        CREATE TABLE project_folders (project_id TEXT, path TEXT);
+        CREATE TABLE project_agents (project_id TEXT, profile TEXT);
+        """
+    )
+    pdb.execute("INSERT INTO projects VALUES ('p_a', 'alpha', 'Alpha', 'alpha', '/work/alpha', 0)")
+    pdb.execute("INSERT INTO projects VALUES ('p_b', 'beta', 'Beta', 'beta', '/work/beta', 0)")
+    pdb.commit()
+    pdb.close()
+
+    schema = """
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, display_name TEXT, title TEXT,
+          model TEXT, billing_provider TEXT, billing_base_url TEXT, billing_mode TEXT,
+          started_at REAL, ended_at REAL, last_activity_at REAL, end_reason TEXT,
+          message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER, reasoning_tokens INTEGER, cwd TEXT, git_repo_root TEXT,
+          git_branch TEXT, estimated_cost_usd REAL, actual_cost_usd REAL, project_id TEXT
+        );
+        CREATE TABLE session_model_usage (
+          session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+          billing_mode TEXT, task TEXT, api_call_count INTEGER,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          cache_write_tokens INTEGER, reasoning_tokens INTEGER, estimated_cost_usd REAL,
+          actual_cost_usd REAL, first_seen REAL, last_seen REAL
+        );
+        CREATE TABLE messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, tool_name TEXT,
+          timestamp REAL, effect_disposition TEXT
+        );
+    """
+
+    # default profile state.db
+    sdb_def = sqlite3.connect(hermes_home / "state.db")
+    sdb_def.executescript(schema)
+    sdb_def.execute(
+        "INSERT INTO sessions VALUES ('dup-1','','cli','','Alpha Dup','gpt-5','openai','','',?,?,?,'stop',4,2,1,10000,1000,0,0,0,'/work/alpha','','',0,0,'p_a')",
+        (now_sec - 120, now_sec - 20, now_sec - 20),
+    )
+    sdb_def.execute(
+        "INSERT INTO sessions VALUES ('only-in-alpha','','cli','','Alpha Root','gpt-5','openai','','',?,?,?,'stop',2,1,1,5000,500,0,0,0,'/work/alpha','','',0,0,'p_a')",
+        (now_sec - 110, now_sec - 15, now_sec - 15),
+    )
+    # Valid SMU row for dup-1 + 0-token/0-call/0-cost ghost SMU row + LOCAL row with stale actual_cost_usd=9.99
+    sdb_def.execute(
+        "INSERT INTO session_model_usage VALUES ('dup-1','gpt-5','openai','','','',1,10000,1000,0,0,0,0,0,?,?)",
+        (now_sec - 100, now_sec - 20),
+    )
+    sdb_def.execute(
+        "INSERT INTO session_model_usage VALUES ('dup-1','gpt-5-mini','openai','','','ghost',0,0,0,0,0,0,0,0,?,?)",
+        (now_sec - 90, now_sec - 80),
+    )
+    sdb_def.execute(
+        "INSERT INTO session_model_usage VALUES ('dup-1','gpt-5','custom','http://127.0.0.1:11434/v1','','local',1,20000,5000,0,0,0,9.99,9.99,?,?)",
+        (now_sec - 70, now_sec - 25),
+    )
+    sdb_def.execute(
+        "INSERT INTO session_model_usage VALUES ('only-in-alpha','gpt-5','openai','','','',1,5000,500,0,0,0,0,0,?,?)",
+        (now_sec - 105, now_sec - 15),
+    )
+    for tname in ("terminal", "read_file", "unknown_exotic_tool_abc"):
+        sdb_def.execute(
+            "INSERT INTO messages (session_id, tool_name, timestamp, effect_disposition) VALUES ('dup-1', ?, ?, 'allowed')",
+            (tname, now_sec - 30),
+        )
+    sdb_def.commit()
+    sdb_def.close()
+
+    # research profile state.db with colliding 'dup-1' (project beta) + cross-profile child of 'only-in-alpha'
+    prof_dir = hermes_home / "profiles" / "research"
+    prof_dir.mkdir(parents=True, exist_ok=True)
+    sdb_res = sqlite3.connect(prof_dir / "state.db")
+    sdb_res.executescript(schema)
+    sdb_res.execute(
+        "INSERT INTO sessions VALUES ('dup-1','','cli','','Beta Dup','gpt-5','openai','','',?,?,?,'stop',2,0,1,8000,800,0,0,0,'/work/beta','','',0,0,'p_b')",
+        (now_sec - 95, now_sec - 12, now_sec - 12),
+    )
+    sdb_res.execute(
+        "INSERT INTO sessions VALUES ('child-of-a','only-in-alpha','subagent','','Child Inherit','gpt-5','openai','','',?,?,?,'stop',2,0,1,4000,400,0,0,0,'','','',0,0,'')",
+        (now_sec - 85, now_sec - 10, now_sec - 10),
+    )
+    sdb_res.execute(
+        "INSERT INTO session_model_usage VALUES ('dup-1','gpt-5','openai','','','',1,8000,800,0,0,0,0,0,?,?)",
+        (now_sec - 90, now_sec - 12),
+    )
+    sdb_res.execute(
+        "INSERT INTO session_model_usage VALUES ('child-of-a','gpt-5','openai','','','',1,4000,400,0,0,0,0,0,?,?)",
+        (now_sec - 80, now_sec - 10),
+    )
+    sdb_res.commit()
+    sdb_res.close()
+
+    store = TelemetryStore(tmp_path / "data_v171", hermes_home=hermes_home)
+    try:
+        snap = store.reader.get_snapshot()
+        records = snap["usageRecords"]
+        # Ghost 0-call/0-token SMU row must be filtered out (6 raw rows -> 5 real records)
+        assert len(records) == 5
+        assert all(not (r["apiCalls"] == 0 and r["tokens"] == 0 and r["costUsd"] == 0.0) for r in records)
+
+        # LOCAL record must have $0.00 cost despite raw actual_cost_usd=9.99
+        local_recs = [r for r in records if r["provider"] == "LOCAL"]
+        assert len(local_recs) == 1
+        assert local_recs[0]["costUsd"] == 0.0
+        assert local_recs[0]["cacheSavingsUsd"] == 0.0
+
+        # Cross-profile same-sid isolation & ancestor inheritance
+        proj_by_prof_sid = {(r["profile"], r["sessionId"]): r["project"] for r in records}
+        assert proj_by_prof_sid[("default", "dup-1")] == "alpha"
+        assert proj_by_prof_sid[("research", "dup-1")] == "beta"
+        assert proj_by_prof_sid[("research", "child-of-a")] == "alpha"
+
+        # Bounded connector KPIs
+        q = store.query({"range": "all"})
+        assert q["kpis"]["totalConnectors"] == 18
+        assert q["kpis"]["activeApps"] == 3
+        assert q["kpis"]["activeApps"] <= q["kpis"]["totalConnectors"]
+    finally:
+        store.close()
+
+
+def test_v171_approval_safety_and_api_version_handshake(tmp_path: Path, monkeypatch):
+    if str(PLUGIN_DIR) not in sys.path:
+        sys.path.insert(0, str(PLUGIN_DIR))
+    import pytest
+    from agent_monitor_core import API_VERSION, PLUGIN_VERSION, TelemetryStore
+
+    assert API_VERSION == 2
+    assert PLUGIN_VERSION == "1.7.1"
+
+    hermes_home = tmp_path / "hermes_handshake"
+    data_dir = tmp_path / "data_handshake"
+    _create_synthetic_hermes_home(hermes_home)
+
+    # 1. Store-level approval safety: invalid decision raises ValueError; timeout never approves
+    store = TelemetryStore(data_dir, hermes_home=hermes_home)
+    try:
+        ask = store.runtime.create_approval({"status": "ASK", "title": "rm -rf /tmp/z", "model": "gpt-5", "provider": "OPENAI"})
+        tid = ask["id"]
+        with pytest.raises(ValueError):
+            store.decide_approval(tid, "maybe")
+
+        # Waiting past deadline returns 'timeout', never 'approve'
+        waited = store.runtime.wait_for_approval(tid, timeout_ms=200, poll_interval=0.05)
+        assert waited["decision"] == "timeout"
+
+        # Expired TIMEOUT status also returns 'timeout' from wait_for_approval
+        store.runtime.expire_approval(tid, outcome="escalate", note="expired")
+        waited_after_expire = store.runtime.wait_for_approval(tid, timeout_ms=500, poll_interval=0.05)
+        assert waited_after_expire["decision"] == "timeout"
+    finally:
+        store.close()
+
+    # 2. HTTP-level handshake (apiVersion: 2 / pluginVersion: "1.7.1") & 400 on invalid approval decision
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.setenv("AGENT_MONITOR_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("AGENT_MONITOR_URL", raising=False)
+
+    api = _load_module("agent_monitor_v171_api_test", PLUGIN_DIR / "dashboard" / "plugin_api.py")
+    app = FastAPI()
+    app.include_router(api.router)
+
+    async def _call(method: str, path: str, query: str = "", body: bytes = b"") -> tuple[int, dict]:
+        status_holder: list[int] = []
+        chunks: list[bytes] = []
+
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                status_holder.append(message["status"])
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("utf-8"),
+            "query_string": query.encode("utf-8"),
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 9119),
+        }
+        await app(scope, receive, send)
+        raw = b"".join(chunks).decode("utf-8")
+        return status_holder[0], json.loads(raw) if raw else {}
+
+    async def _run():
+        for ep, query in (
+            ("/health", ""),
+            ("/query", "range=all"),
+            ("/live-pulse", ""),
+            ("/settings", ""),
+        ):
+            code, data = await _call("GET", ep, query)
+            assert code == 200, f"{ep} returned {code}: {data}"
+            assert data.get("apiVersion") == 2, f"{ep} missing apiVersion=2"
+            assert data.get("pluginVersion") == "1.7.1", f"{ep} pluginVersion mismatch: {data.get('pluginVersion')}"
+
+        code, put_res = await _call("PUT", "/settings", body=json.dumps({"approval_mode": "observe"}).encode("utf-8"))
+        assert code == 200
+        assert put_res.get("apiVersion") == 2
+        assert put_res.get("pluginVersion") == "1.7.1"
+
+        # Invalid approval decision returns HTTP 400
+        code, bad_dec = await _call(
+            "POST",
+            "/approvals/nonexistent-task/decision",
+            body=json.dumps({"decision": "auto_yes"}).encode("utf-8"),
+        )
+        assert code == 400
+        assert bad_dec.get("ok") is False
+
+    asyncio.run(_run())

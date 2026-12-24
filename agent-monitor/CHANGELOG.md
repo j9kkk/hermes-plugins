@@ -2,6 +2,30 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.7.1] - 2026-12-24
+
+### Architecture & Contract Hardening
+- **Shared Core Primitives (`agent_monitor_core/paths.py`)**: Consolidated `PLUGIN_VERSION`, `API_VERSION = 2`, path resolution (`resolve_hermes_root` / `resolve_data_dir`), finite numeric coercion (`safe_float` / `safe_int`), unified workspace normalization, and session title sanitization into a single module shared across all backend components.
+- **API Handshake & Strict Validation (`dashboard/plugin_api.py`, `config.py`, `pricing.py`)**: Exposed top-level `pluginVersion` and `apiVersion: 2` on `/health`, `/query`, `/live-pulse`, and `GET/PUT /settings` for frontend drift detection; added strict 400 validation for non-object JSON, negative/NaN/Inf values, invalid regexes, and illegal approval decisions; switched settings and pricing persistence to `RLock`-guarded PID+UUID atomic writes.
+- **Bounded 18-Connector Catalog (`runtime_state.py`)**: Replaced unbounded tool-name connector expansion with a canonical 18-connector taxonomy (`CANONICAL_CONNECTORS`) so `activeApps / totalConnectors` stays bounded and meaningful.
+- **Decoupled Frontend State Machine & Lean Web Bundle (`ui-src/`, `scripts/build-ui.mjs`)**: Replaced shared `offlineMsg` with per-resource request states (`idle`/`loading`/`ready`/`error` + `reqId` race guard) using `Promise.allSettled` across Settings, Cost Ledger, and native badges; stripped Desktop-only surface components (`07-surfaces.js`) from the Web Dashboard IIFE build.
+
+### Fixed (Security, Pricing & Data Fidelity)
+- **Strict Zero-Cost `LOCAL` Inference**: Forced `LOCAL` endpoints (`localhost`, `127.0.0.1`, `127.0.1.1`, `[::1]`, `host.docker.internal`, `.local`, `ollama/`, `lmstudio`) to resolve to `$0.00` cost and `$0.00` cache savings in both `PricingEngine` and `RawHermesReader` (overriding stale raw `actual_cost_usd`).
+- **Model Pricing Edge Cases**: Fixed canonicalization and rate matching for `grok-4-fast`, Ollama/OpenRouter colon tags (`:32b`, `:free`, `:0`), Bedrock dot+colon IDs, and out-of-order `tiers` (`effectiveFrom` sorting); returned accurate `recalc.unmatched` counts on `PUT /pricing`.
+- **Approval State Machine Safety**: Restricted `decide_approval` / `POST /approvals/{id}/decision` strictly to `'approve'` and `'deny'` (400 on invalid values) and ensured `wait_for_approval` returns `'timeout'` on both deadline expiration and `TIMEOUT` status (never auto-approving).
+- **Raw Reader Isolation & Resilience (`raw_reader.py`)**: Filtered 0-call/0-token/0-cost SMU ghost rows and `ts <= 0` records; isolated cross-profile sessions sharing identical `session_id` via `(profile, sid)` keys while preserving cross-profile `parent_session_id` ancestor inheritance; preserved prior cache snapshots on transient `sqlite3.Error`; aligned long-range first-bucket boundaries and reset incremental watermarks when `db_max_id < last_id`.
+- **Latency & Metric Accuracy**: Switched observed latency aggregation to outlier-resistant P50 median with a 5-minute ceiling, cleaned noisy `[ASYNC DELEGATION...]` / `@file:` / `(~home)` session titles, and ensured `retention_days = 0` still maintains bounded `runtime.db` ring-buffer caps.
+
+### Fixed (Frontend UX, Charts, Layout & Bilingual Polish)
+- **Isolated Settings & Statusbar Recovery**: Prevented `/settings` 404 from cascading onto `/pricing` or being wiped by concurrent `/query` 200 responses; protected unsaved Settings drafts with `isDirty` against live push refreshes; disabled Save buttons until valid/dirty; wired Retry to reload Settings; added `/live-pulse` 404 fallback to `/query?range=24h` and explicit offline diagnostics in the Statusbar popover.
+- **Charts, Funnel & Responsive Layout**: Removed the hardcoded 34% red top band on `ThroughputChart` in favor of highlighting real `asked`/`blocked` hazard buckets; added `totalChannels` and Top-4 + `Other` channel aggregation with nowrap headers in `Funnel3D`; added `scrollbar-gutter: stable` and KPI range badges to eliminate topbar layout shift and cross-view confusion; unified `formatMoney` / `formatCount` / `sanitizeDisplayTitle`.
+- **Complete EN/ZH Bilingual Parity**: Consolidated 276 aligned EN/ZH i18n keys with placeholder parity, updated Settings terminology and 404 troubleshooting paths, and fixed static child arrays in `06-page.js` to use `jsxs()`.
+
+### Removed
+- Deleted obsolete `agent_monitor_core/importers.py` (`sync_all_hermes_data`) and the deprecated `normalize_provider` alias.
+- Removed unused legacy short CSS variable aliases (`--bg`, `--orange`, etc.), legacy `CLAUDE`/`GPT`/`GEMINI` bucket keys, dead `hostThemeTick` and `providerColors` state/props, and fixed `repaintKanbanBadges` disposer leaks.
+
 ## [1.7.0] - 2026-12-24
 
 ### Architecture & Raw Source-of-Truth Fidelity

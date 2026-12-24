@@ -30,41 +30,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import re
 import sqlite3
 import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
 
+from .paths import normalize_workspace, safe_float, safe_int, sanitize_session_title
 from .pricing import PricingEngine, resolve_vendor
 from .projects import (
     ProjectRegistry,
-    canonicalize_project_key,
     load_hermes_project_registry,
 )
 from .runtime_state import classify_connector
-
-_CAMEL_1 = re.compile(r"([a-z0-9])([A-Z])")
-_CAMEL_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
-_SEP_RE = re.compile(r"[\s_]+")
-_DASH_RE = re.compile(r"-+")
-_TMP_RE = re.compile(
-    r"^(?:(?:[a-zA-Z]:)?/(?:private/)?tmp(?:/|$)|/var/folders(?:/|$)|[a-zA-Z]:/(?:Windows/)?Temp(?:/|$)|.*/AppData/Local/Temp(?:/|$))",
-    re.IGNORECASE,
-)
-_HOME_RE = re.compile(r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+$", re.IGNORECASE)
-_KANBAN_WS_RE = re.compile(r"/kanban/boards/([^/]+)/workspaces(?:/|$)", re.IGNORECASE)
-_PROFILE_PATH_RE = re.compile(r"/\.hermes/profiles/([^/]+)(?:/.*)?$", re.IGNORECASE)
-_HERMES_ROOT_RE = re.compile(r"/\.hermes$", re.IGNORECASE)
-_PROJ_PATH_RE = re.compile(
-    r"/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)/([^/]+)(?:/.*)?$",
-    re.IGNORECASE,
-)
-_WT_PATH_RE = re.compile(r"/([^/]+)/\.?worktrees/[^/]+(?:/.*)?$", re.IGNORECASE)
-_TASK_DIR_RE = re.compile(r"^t_[0-9a-f]{6,}$", re.IGNORECASE)
-_WS_WRAPPER_RE = re.compile(r"^(workspaces|worktrees|\.worktrees)$", re.IGNORECASE)
 
 
 def _now_ms() -> int:
@@ -76,18 +54,10 @@ def _stable_hash(text: str) -> str:
 
 
 def _to_ms(val: Any, fallback: int = 0) -> int:
-    try:
-        n = float(val or 0)
-    except (TypeError, ValueError):
-        return fallback
+    n = safe_float(val, 0.0)
     if n <= 0:
         return fallback
     return int(n) if n > 1e12 else int(n * 1000)
-
-
-def _short_text(val: Any, limit: int = 88) -> str:
-    s = " ".join(str(val or "").split())
-    return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
 def _open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
@@ -112,62 +82,6 @@ def _stat_sqlite_pair(db_path: Path) -> tuple[int, int]:
         except OSError:
             pass
     return max_mtime, total_size
-
-
-def _canonicalize_workspace_name(name: Any) -> str:
-    s = str(name or "").strip()
-    if not s:
-        return "default"
-    if s.startswith("~"):
-        return s.lower()
-    kebab = _CAMEL_1.sub(r"\1-\2", s)
-    kebab = _CAMEL_2.sub(r"\1-\2", kebab)
-    kebab = _SEP_RE.sub("-", kebab)
-    kebab = _DASH_RE.sub("-", kebab).strip("-").lower()
-    return (kebab or "default")[:32]
-
-
-def normalize_workspace(raw_path: Any = "", fallback: Any = "default") -> str:
-    raw = str(raw_path or "").strip()
-    fb = _canonicalize_workspace_name(fallback or "default")
-    if not raw or raw in ("/", "\\"):
-        return fb
-
-    clean = raw.replace("\\", "/").rstrip("/")
-    if not clean or clean == "/":
-        return fb
-
-    if _TMP_RE.search(clean):
-        return "~tmp"
-    if _HOME_RE.search(clean):
-        return "~home"
-
-    km = _KANBAN_WS_RE.search(clean)
-    if km:
-        return _canonicalize_workspace_name(km.group(1))
-
-    pm_prof = _PROFILE_PATH_RE.search(clean)
-    if pm_prof:
-        return f"~profile:{pm_prof.group(1).lower()}"
-    if _HERMES_ROOT_RE.search(clean):
-        return "~hermes"
-
-    wt_m = _WT_PATH_RE.search(clean)
-    if wt_m:
-        return _canonicalize_workspace_name(wt_m.group(1))
-
-    proj_m = _PROJ_PATH_RE.search(clean)
-    if proj_m:
-        return _canonicalize_workspace_name(proj_m.group(1))
-
-    parts = [p for p in clean.split("/") if p and not re.fullmatch(r"[a-zA-Z]:", p)]
-    while len(parts) > 1 and _TASK_DIR_RE.match(parts[-1]):
-        parts.pop()
-        if len(parts) > 1 and _WS_WRAPPER_RE.match(parts[-1]):
-            parts.pop()
-
-    base = parts[-1] if parts else clean
-    return _canonicalize_workspace_name(base)
 
 
 def discover_hermes_state_dbs(hermes_home: Path) -> list[tuple[str, Path]]:
@@ -250,8 +164,27 @@ class RawHermesReader:
 
         # Incremental messages tool-call watermark cache per profile (for 30d/all queries)
         self._msg_tool_cache: dict[str, dict[str, Any]] = {}
+        self._msg_profile_locks: dict[str, threading.Lock] = {}
         # Short-window indexed messages cache
         self._short_tool_cache: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+
+    def _get_profile_msg_lock(self, profile: str) -> threading.Lock:
+        with self._lock:
+            lk = self._msg_profile_locks.get(profile)
+            if lk is None:
+                lk = threading.Lock()
+                self._msg_profile_locks[profile] = lk
+            return lk
+
+    def get_seen_connectors(self) -> set[str]:
+        """Return connectors already observed in warm message watermark caches (zero SQL cost)."""
+        seen: set[str] = set()
+        with self._lock:
+            for entry in self._msg_tool_cache.values():
+                for c_name, _ in entry.get("connBuckets", {}):
+                    if c_name:
+                        seen.add(c_name)
+        return seen
 
     def invalidate(self) -> None:
         with self._lock:
@@ -271,6 +204,7 @@ class RawHermesReader:
 
         sessions: list[dict[str, Any]] = []
         usage_rows: list[dict[str, Any]] = []
+        read_ok = False
         conn = _open_readonly_sqlite(db_path)
         if conn is not None:
             try:
@@ -350,10 +284,22 @@ class RawHermesReader:
                             """
                         ).fetchall()
                     ]
+                read_ok = True
             except sqlite3.Error:
-                pass
+                read_ok = False
             finally:
                 conn.close()
+
+        if not read_ok:
+            if cached is not None:
+                return cached
+            return {
+                "profile": profile,
+                "path": str(db_path),
+                "stamp": (-1, -1),
+                "sessions": [],
+                "usageRows": [],
+            }
 
         entry = {
             "profile": profile,
@@ -375,6 +321,7 @@ class RawHermesReader:
         links: list[dict[str, Any]] = []
         run_sessions: list[dict[str, Any]] = []
         ws = normalize_workspace("", board)
+        read_ok = False
 
         conn = _open_readonly_sqlite(db_path)
         if conn is not None:
@@ -432,17 +379,30 @@ class RawHermesReader:
                                 {
                                     "board": board,
                                     "task_id": str(r["task_id"]),
-                                    "run_id": int(r["id"] or 0),
+                                    "run_id": safe_int(r["id"], 0),
                                     "profile": str(r["profile"] or "default").lower(),
                                     "step_key": str(r["step_key"] or ""),
                                     "session_id": sid,
                                     "status": str(r["status"] or ""),
                                 }
                             )
+                read_ok = True
             except sqlite3.Error:
-                pass
+                read_ok = False
             finally:
                 conn.close()
+
+        if not read_ok:
+            if cached is not None:
+                return cached
+            return {
+                "board": board,
+                "path": str(db_path),
+                "stamp": (-1, -1),
+                "tasks": [],
+                "links": [],
+                "runSessions": [],
+            }
 
         entry = {
             "board": board,
@@ -516,10 +476,8 @@ class RawHermesReader:
             state_stamps = tuple((p, str(path), _stat_sqlite_pair(path)) for p, path in state_dbs)
             kanban_stamps = tuple((b, str(path), _stat_sqlite_pair(path)) for b, path in kanban_dbs)
 
-            self.pricing._reload_if_changed()
-            pricing_cfg = self.pricing.config
+            pricing_mtime, pricing_cfg = self.pricing.get_state_snapshot()
             pricing_models = pricing_cfg.get("models") or {}
-            pricing_mtime = int(self.pricing._mtime_ns)
             alias_key = tuple(sorted((project_aliases or {}).items()))
             ignored_key = tuple(sorted(ignored_workspaces or ()))
 
@@ -556,15 +514,20 @@ class RawHermesReader:
                 sid: next(iter(bset)) for sid, bset in boards_by_sid.items() if len(bset) == 1
             }
 
+            parent_by_prof_sid: dict[tuple[str, str], str] = {}
             global_parent_by_sid: dict[str, str] = {}
+            direct_project_by_prof_sid: dict[tuple[str, str], str] = {}
             direct_project_by_sid: dict[str, str] = {}
             for st in loaded_states:
+                prof = st["profile"]
                 for s in st["sessions"]:
                     sid = str(s.get("id") or "")
                     if not sid:
                         continue
                     if s.get("parent_session_id"):
-                        global_parent_by_sid[sid] = str(s["parent_session_id"])
+                        psid = str(s["parent_session_id"])
+                        parent_by_prof_sid[(prof, sid)] = psid
+                        global_parent_by_sid[sid] = psid
                     git_root = str(s.get("git_repo_root") or "")
                     ws_path = git_root or str(s.get("cwd") or "")
                     resolved = registry.resolve_project(
@@ -574,17 +537,25 @@ class RawHermesReader:
                         board=single_board_by_sid.get(sid, ""),
                     )
                     if resolved:
+                        direct_project_by_prof_sid[(prof, sid)] = resolved
                         direct_project_by_sid[sid] = resolved
 
-            def resolve_session_project(sid: str) -> str:
+            def resolve_session_project(profile: str, sid: str) -> str:
                 cur = sid
                 seen: set[str] = set()
+                depth = 0
                 while cur and cur not in seen:
                     seen.add(cur)
-                    hit = direct_project_by_sid.get(cur)
+                    hit = direct_project_by_prof_sid.get((profile, cur))
                     if hit:
                         return hit
-                    cur = global_parent_by_sid.get(cur, "")
+                    # Only fall back across profiles when walking ancestor parent_session_id
+                    if depth > 0:
+                        cross_hit = direct_project_by_sid.get(cur)
+                        if cross_hit:
+                            return cross_hit
+                    cur = parent_by_prof_sid.get((profile, cur)) or global_parent_by_sid.get(cur, "")
+                    depth += 1
                 return ""
 
             usage_records: list[dict[str, Any]] = []
@@ -598,6 +569,7 @@ class RawHermesReader:
                 profile = st["profile"]
                 agent_tag = f"hermes:{profile}"
                 session_map: dict[str, dict[str, Any]] = {}
+                profile_srec_map: dict[str, dict[str, Any]] = {}
 
                 for s in st["sessions"]:
                     sid = str(s.get("id") or "")
@@ -609,12 +581,18 @@ class RawHermesReader:
                         children_by_parent.setdefault(parent_sid, set()).add(sid)
 
                     ws_path = str(s.get("git_repo_root") or s.get("cwd") or "")
-                    proj = resolve_session_project(sid)
+                    proj = resolve_session_project(profile, sid)
                     ws = proj or normalize_workspace(ws_path, s.get("source") or profile)
                     started_ms = _to_ms(s.get("started_at"))
                     last_ms = _to_ms(s.get("last_activity_at") or s.get("ended_at") or s.get("started_at"))
-                    title = _short_text(s.get("title") or s.get("display_name") or f"Hermes {profile} ({ws})", 100)
                     channel = str(s.get("source") or "cli").lower()
+                    title = sanitize_session_title(
+                        s.get("title") or s.get("display_name") or "",
+                        profile=profile,
+                        workspace=ws,
+                        channel=channel,
+                        limit=100,
+                    )
                     srec = {
                         "profile": profile,
                         "agent": agent_tag,
@@ -627,13 +605,14 @@ class RawHermesReader:
                         "channel": channel,
                         "startedAt": started_ms,
                         "lastActivityAt": last_ms,
-                        "toolCallCount": max(0, int(s.get("tool_call_count") or 0)),
-                        "apiCallCount": max(0, int(s.get("api_call_count") or 0)),
-                        "messageCount": max(0, int(s.get("message_count") or 0)),
+                        "toolCallCount": max(0, safe_int(s.get("tool_call_count"), 0)),
+                        "apiCallCount": max(0, safe_int(s.get("api_call_count"), 0)),
+                        "messageCount": max(0, safe_int(s.get("message_count"), 0)),
                         "dbPath": st["path"],
                     }
                     session_records.append(srec)
-                    # Keep highest-activity entry per sid for metadata lookup
+                    profile_srec_map[sid] = srec
+                    # Keep highest-activity entry per sid for cross-profile metadata lookup
                     prev_meta = sessions_by_sid.get(sid)
                     if prev_meta is None or last_ms >= prev_meta["lastActivityAt"]:
                         sessions_by_sid[sid] = srec
@@ -644,27 +623,22 @@ class RawHermesReader:
                     s = session_map.get(sid)
                     if s is None:
                         continue
-                    sessions_with_smu.add(sid)
-
-                    srec = sessions_by_sid[sid]
+                    srec = profile_srec_map[sid]
                     task_tag = str(u.get("task") or "").strip()
                     is_aux = bool(task_tag)
                     ts = _to_ms(
                         u.get("last_seen") or u.get("first_seen") or s.get("last_activity_at") or s.get("started_at"),
                         fallback=srec["lastActivityAt"],
                     )
-                    if ts > 0:
-                        if min_ts is None or ts < min_ts:
-                            min_ts = ts
-                        if max_ts is None or ts > max_ts:
-                            max_ts = ts
+                    if ts <= 0:
+                        continue
 
-                    api_calls = max(0, int(u.get("api_call_count") or 0))
-                    inp = max(0, int(u.get("input_tokens") or 0))
-                    outp = max(0, int(u.get("output_tokens") or 0))
-                    cache_r = max(0, int(u.get("cache_read_tokens") or 0))
-                    cache_w = max(0, int(u.get("cache_write_tokens") or 0))
-                    reas = max(0, int(u.get("reasoning_tokens") or 0))
+                    api_calls = max(0, safe_int(u.get("api_call_count"), 0))
+                    inp = max(0, safe_int(u.get("input_tokens"), 0))
+                    outp = max(0, safe_int(u.get("output_tokens"), 0))
+                    cache_r = max(0, safe_int(u.get("cache_read_tokens"), 0))
+                    cache_w = max(0, safe_int(u.get("cache_write_tokens"), 0))
+                    reas = max(0, safe_int(u.get("reasoning_tokens"), 0))
                     total_tokens = inp + outp + cache_r + cache_w + reas
                     cache_tokens = cache_r + cache_w
 
@@ -678,6 +652,8 @@ class RawHermesReader:
                         model=model,
                         ts=ts or None,
                         billing_provider=bp,
+                        billing_base_url=base_url,
+                        vendor=provider,
                         input_tokens=inp,
                         output_tokens=outp,
                         cache_read_tokens=cache_r,
@@ -686,16 +662,31 @@ class RawHermesReader:
                         fallback_total_tokens=total_tokens,
                         skip_reload=True,
                     )
-                    raw_actual = float(u.get("actual_cost_usd") or 0.0)
-                    raw_est = float(u.get("estimated_cost_usd") or 0.0)
-                    if raw_actual > 0:
+                    raw_actual = max(0.0, safe_float(u.get("actual_cost_usd"), 0.0))
+                    raw_est = max(0.0, safe_float(u.get("estimated_cost_usd"), 0.0))
+                    if provider == "LOCAL":
+                        cost_usd = 0.0
+                        cache_savings_usd = 0.0
+                    elif raw_actual > 0:
                         cost_usd = round(raw_actual, 6)
+                        cache_savings_usd = calc["cacheSavingsUsd"]
                     elif calc["matched"]:
                         cost_usd = calc["costUsd"]
+                        cache_savings_usd = calc["cacheSavingsUsd"]
                     else:
-                        cost_usd = max(0.0, raw_est)
-                    cache_savings_usd = calc["cacheSavingsUsd"]
+                        cost_usd = round(raw_est, 6)
+                        cache_savings_usd = 0.0
                     canonical_model = calc["canonicalModel"]
+
+                    # Skip empty 0-call, 0-token, 0-cost SMU rows so ghost rows never pollute tasks/KPIs
+                    if api_calls == 0 and total_tokens == 0 and cost_usd <= 0.0:
+                        continue
+
+                    sessions_with_smu.add(sid)
+                    if min_ts is None or ts < min_ts:
+                        min_ts = ts
+                    if max_ts is None or ts > max_ts:
+                        max_ts = ts
 
                     title = f"[aux:{task_tag}] {srec['title']}" if is_aux else srec["title"]
                     detail_parts = [model, f"{api_calls} calls"]
@@ -729,6 +720,7 @@ class RawHermesReader:
                             "billingBaseUrl": base_url,
                             "model": model,
                             "canonicalModel": canonical_model,
+                            "pricingMatched": bool(calc["matched"]),
                             "channel": srec["channel"],
                             "connector": classify_connector("", srec["channel"]),
                             "title": title,
@@ -755,26 +747,18 @@ class RawHermesReader:
                     sid = str(s.get("id") or "")
                     if not sid or sid in sessions_with_smu:
                         continue
-                    srec = sessions_by_sid[sid]
+                    srec = profile_srec_map[sid]
                     ts = srec["lastActivityAt"] or srec["startedAt"]
-                    api_calls = max(0, int(s.get("api_call_count") or 0))
-                    inp = max(0, int(s.get("input_tokens") or 0))
-                    outp = max(0, int(s.get("output_tokens") or 0))
-                    cache_r = max(0, int(s.get("cache_read_tokens") or 0))
-                    cache_w = max(0, int(s.get("cache_write_tokens") or 0))
-                    reas = max(0, int(s.get("reasoning_tokens") or 0))
+                    if ts <= 0:
+                        continue
+                    api_calls = max(0, safe_int(s.get("api_call_count"), 0))
+                    inp = max(0, safe_int(s.get("input_tokens"), 0))
+                    outp = max(0, safe_int(s.get("output_tokens"), 0))
+                    cache_r = max(0, safe_int(s.get("cache_read_tokens"), 0))
+                    cache_w = max(0, safe_int(s.get("cache_write_tokens"), 0))
+                    reas = max(0, safe_int(s.get("reasoning_tokens"), 0))
                     total_tokens = inp + outp + cache_r + cache_w + reas
                     cache_tokens = cache_r + cache_w
-
-                    # Skip empty 0-call, 0-token sessions from usage ledger (preserve raw truth!)
-                    if api_calls == 0 and total_tokens == 0:
-                        continue
-
-                    if ts > 0:
-                        if min_ts is None or ts < min_ts:
-                            min_ts = ts
-                        if max_ts is None or ts > max_ts:
-                            max_ts = ts
 
                     model = str(s.get("model") or "unknown")
                     bp = str(s.get("billing_provider") or "")
@@ -785,6 +769,8 @@ class RawHermesReader:
                         model=model,
                         ts=ts or None,
                         billing_provider=bp,
+                        billing_base_url=base_url,
+                        vendor=provider,
                         input_tokens=inp,
                         output_tokens=outp,
                         cache_read_tokens=cache_r,
@@ -793,16 +779,30 @@ class RawHermesReader:
                         fallback_total_tokens=total_tokens,
                         skip_reload=True,
                     )
-                    raw_actual = float(s.get("actual_cost_usd") or 0.0)
-                    raw_est = float(s.get("estimated_cost_usd") or 0.0)
-                    if raw_actual > 0:
+                    raw_actual = max(0.0, safe_float(s.get("actual_cost_usd"), 0.0))
+                    raw_est = max(0.0, safe_float(s.get("estimated_cost_usd"), 0.0))
+                    if provider == "LOCAL":
+                        cost_usd = 0.0
+                        cache_savings_usd = 0.0
+                    elif raw_actual > 0:
                         cost_usd = round(raw_actual, 6)
+                        cache_savings_usd = calc["cacheSavingsUsd"]
                     elif calc["matched"]:
                         cost_usd = calc["costUsd"]
+                        cache_savings_usd = calc["cacheSavingsUsd"]
                     else:
-                        cost_usd = max(0.0, raw_est)
-                    cache_savings_usd = calc["cacheSavingsUsd"]
+                        cost_usd = round(raw_est, 6)
+                        cache_savings_usd = 0.0
                     canonical_model = calc["canonicalModel"]
+
+                    # Skip empty 0-call, 0-token, 0-cost sessions from usage ledger
+                    if api_calls == 0 and total_tokens == 0 and cost_usd <= 0.0:
+                        continue
+
+                    if min_ts is None or ts < min_ts:
+                        min_ts = ts
+                    if max_ts is None or ts > max_ts:
+                        max_ts = ts
 
                     usage_records.append(
                         {
@@ -823,6 +823,7 @@ class RawHermesReader:
                             "billingBaseUrl": base_url,
                             "model": model,
                             "canonicalModel": canonical_model,
+                            "pricingMatched": bool(calc["matched"]),
                             "channel": srec["channel"],
                             "connector": classify_connector("", srec["channel"]),
                             "title": srec["title"],
@@ -860,6 +861,7 @@ class RawHermesReader:
             )
 
             snapshot = {
+                "snapshotKey": snap_key,
                 "usageRecords": usage_records,
                 "sessionRecords": session_records,
                 "sessionsBySid": sessions_by_sid,
@@ -991,60 +993,70 @@ class RawHermesReader:
             agent_tag = f"hermes:{prof}"
             if agent and agent != agent_tag:
                 continue
-            with self._lock:
-                entry = self._msg_tool_cache.get(prof)
-            if entry is None or entry["stamp"] != stamp:
-                last_id = int(entry["maxId"]) if entry else 0
-                buckets: dict[tuple[str, str, int], int] = dict(entry["buckets"]) if entry else {}
-                conn = _open_readonly_sqlite(Path(path_str))
-                if conn is not None:
-                    try:
-                        tables = {
-                            r["name"]
-                            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-                        }
-                        if "messages" in tables:
-                            max_row = conn.execute("SELECT COALESCE(MAX(id), 0) AS mid FROM messages").fetchone()
-                            new_max_id = max(last_id, int((max_row["mid"] if max_row else 0) or 0))
-                            if new_max_id > last_id or entry is None:
-                                where_clause = "AND id > ?" if last_id > 0 else ""
-                                params: tuple[Any, ...] = (last_id,) if last_id > 0 else ()
-                                for r in conn.execute(
-                                    f"""
-                                    SELECT session_id, tool_name,
-                                           CAST(timestamp / 600 AS INTEGER) * 600 AS bucket_sec,
-                                           COUNT(*) AS cnt
-                                    FROM messages
-                                    WHERE tool_name IS NOT NULL AND tool_name != '' AND timestamp IS NOT NULL {where_clause}
-                                    GROUP BY session_id, tool_name, bucket_sec
-                                    """,
-                                    params,
-                                ).fetchall():
-                                    # Pre-classify connector once on ingest so warm all-time reads avoid 36k re-classifications
-                                    bk = (
-                                        str(r["session_id"] or ""),
-                                        classify_connector(r["tool_name"]),
-                                        int(r["bucket_sec"] or 0),
-                                    )
-                                    buckets[bk] = buckets.get(bk, 0) + int(r["cnt"] or 0)
-                                last_id = new_max_id
-                    except sqlite3.Error:
-                        pass
-                    finally:
-                        conn.close()
-                # Also pre-aggregate unfiltered (connector, bucket_sec) -> cnt for instant range=all/30d queries
-                conn_buckets: dict[tuple[str, int], int] = {}
-                for (_, c_name, b_sec), cnt in buckets.items():
-                    ck = (c_name, b_sec)
-                    conn_buckets[ck] = conn_buckets.get(ck, 0) + cnt
-                entry = {"stamp": stamp, "maxId": last_id, "buckets": buckets, "connBuckets": conn_buckets}
+            prof_lock = self._get_profile_msg_lock(prof)
+            with prof_lock:
                 with self._lock:
-                    self._msg_tool_cache[prof] = entry
+                    entry = self._msg_tool_cache.get(prof)
+                if entry is None or entry["stamp"] != stamp:
+                    last_id = int(entry["maxId"]) if entry else 0
+                    buckets: dict[tuple[str, str, int], int] = dict(entry["buckets"]) if entry else {}
+                    read_ok = False
+                    conn = _open_readonly_sqlite(Path(path_str))
+                    if conn is not None:
+                        try:
+                            tables = {
+                                r["name"]
+                                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                            }
+                            if "messages" in tables:
+                                max_row = conn.execute("SELECT COALESCE(MAX(id), 0) AS mid FROM messages").fetchone()
+                                db_max_id = safe_int(max_row["mid"] if max_row else 0, 0)
+                                # If DB was truncated or recreated with smaller IDs, reset watermark & rescan cleanly
+                                if db_max_id < last_id:
+                                    last_id = 0
+                                    buckets = {}
+                                if db_max_id > last_id or entry is None or last_id == 0:
+                                    where_clause = "AND id > ?" if last_id > 0 else ""
+                                    params: tuple[Any, ...] = (last_id,) if last_id > 0 else ()
+                                    for r in conn.execute(
+                                        f"""
+                                        SELECT session_id, tool_name,
+                                               CAST(timestamp / 600 AS INTEGER) * 600 AS bucket_sec,
+                                               COUNT(*) AS cnt
+                                        FROM messages
+                                        WHERE tool_name IS NOT NULL AND tool_name != '' AND timestamp IS NOT NULL {where_clause}
+                                        GROUP BY session_id, tool_name, bucket_sec
+                                        """,
+                                        params,
+                                    ).fetchall():
+                                        bk = (
+                                            str(r["session_id"] or ""),
+                                            classify_connector(r["tool_name"]),
+                                            safe_int(r["bucket_sec"], 0),
+                                        )
+                                        buckets[bk] = buckets.get(bk, 0) + safe_int(r["cnt"], 0)
+                                    last_id = db_max_id
+                            read_ok = True
+                        except sqlite3.Error:
+                            read_ok = False
+                        finally:
+                            conn.close()
+                    if read_ok:
+                        conn_buckets: dict[tuple[str, int], int] = {}
+                        for (_, c_name, b_sec), cnt in buckets.items():
+                            ck = (c_name, b_sec)
+                            conn_buckets[ck] = conn_buckets.get(ck, 0) + cnt
+                        entry = {"stamp": stamp, "maxId": last_id, "buckets": buckets, "connBuckets": conn_buckets}
+                        with self._lock:
+                            self._msg_tool_cache[prof] = entry
+                    elif entry is None:
+                        continue
 
             if not workspace:
                 for (c_name, b_sec), cnt in entry["connBuckets"].items():
-                    ts_ms = b_sec * 1000
-                    if ts_ms < from_ms or ts_ms > to_ms:
+                    bucket_start_ms = b_sec * 1000
+                    bucket_end_ms = (b_sec + 600) * 1000
+                    if bucket_end_ms <= from_ms or bucket_start_ms > to_ms:
                         continue
                     out.append(
                         {
@@ -1052,14 +1064,15 @@ class RawHermesReader:
                             "agent": agent_tag,
                             "connector": c_name,
                             "toolName": c_name,
-                            "ts": ts_ms,
+                            "ts": max(from_ms, bucket_start_ms),
                             "calls": cnt,
                         }
                     )
             else:
                 for (sid, c_name, b_sec), cnt in entry["buckets"].items():
-                    ts_ms = b_sec * 1000
-                    if ts_ms < from_ms or ts_ms > to_ms:
+                    bucket_start_ms = b_sec * 1000
+                    bucket_end_ms = (b_sec + 600) * 1000
+                    if bucket_end_ms <= from_ms or bucket_start_ms > to_ms:
                         continue
                     if not _matches_session(sessions_by_sid.get(sid), agent_tag):
                         continue
@@ -1069,7 +1082,7 @@ class RawHermesReader:
                             "agent": agent_tag,
                             "connector": c_name,
                             "toolName": c_name,
-                            "ts": ts_ms,
+                            "ts": max(from_ms, bucket_start_ms),
                             "calls": cnt,
                         }
                     )

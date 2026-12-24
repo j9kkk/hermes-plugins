@@ -8,11 +8,16 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
+import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
+
+from .paths import safe_float
 
 DEFAULT_PRICING_CONFIG: dict[str, Any] = {
     "version": "2026-12-official-v2",
@@ -484,7 +489,8 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
     },
 }
 
-_SUFFIX_RE_1 = re.compile(r"-(high|medium|low|thinking|fast|pay|sg|cn|us|eu|n|w|d)$")
+_SUFFIX_RE_1 = re.compile(r"-(high|medium|low|thinking|pay|sg|cn|us|eu|n|w|d)$")
+_SUFFIX_RE_FAST = re.compile(r"-fast$")
 _SUFFIX_RE_DATE = re.compile(r"-(1017|1214|20\d{6})$")
 _SUFFIX_RE_2 = re.compile(r"-(high|medium|low|pay|sg)$")
 _O_MODEL_RE = re.compile(r"\bo[134](-|\b)")
@@ -593,7 +599,29 @@ def _is_local_base_url(base_url: Any) -> bool:
     host = m.group(1).strip("[]").lower()
     if not host:
         return False
-    return host in _LOCAL_HOSTS or host.endswith(".local")
+    return (
+        host in _LOCAL_HOSTS
+        or host.startswith("127.")
+        or host.endswith(".local")
+        or host == "host.docker.internal"
+    )
+
+
+def _extract_bare_model(m_low: str) -> str:
+    """Strip provider/proxy namespaces and trailing quantization/variant tags without losing the model ID."""
+    bare = m_low.rsplit("/", 1)[-1] if "/" in m_low else m_low
+    if ":" in bare:
+        parts = bare.split(":")
+        head = parts[0].strip()
+        if head in _VENDOR_ALIASES or head in _LOCAL_ENGINES or head in _PROXY_PREFIXES:
+            bare = parts[1].strip() if len(parts) > 1 else head
+        else:
+            bare = head
+    if "." in bare:
+        dot_head, dot_tail = bare.split(".", 1)
+        if dot_head in _VENDOR_ALIASES and dot_tail:
+            bare = dot_tail
+    return bare
 
 
 def _normalize_vendor_label(raw: Any) -> str:
@@ -638,11 +666,13 @@ def resolve_vendor(
         prefix = m_low.split("/", 1)[0].strip()
         if prefix in _LOCAL_ENGINES:
             return "LOCAL"
+    if ":" in m_low:
+        colon_prefix = m_low.split(":", 1)[0].strip()
+        if colon_prefix in _LOCAL_ENGINES:
+            return "LOCAL"
 
-    # Strip proxy/region prefixes when analyzing the bare model identifier
-    bare = m_low.rsplit("/", 1)[-1]
-    if ":" in bare:
-        bare = bare.rsplit(":", 1)[-1]
+    # Strip proxy/region prefixes and trailing tags (e.g. :32b, :free, :0) safely
+    bare = _extract_bare_model(m_low)
 
     # 2. Authoritative pricing catalog mapping (covers user custom models too)
     canonical = canonicalize_model(raw_model)
@@ -691,7 +721,7 @@ def resolve_vendor(
     if bare.startswith("step-"):
         return "STEPFUN"
 
-    # 4. Vendor namespace prefix before '/' in model (excluding proxy/region tags)
+    # 4. Vendor namespace prefix before '/' or ':' in model (excluding proxy/region tags)
     if "/" in m_low:
         ns = m_low.split("/", 1)[0].strip()
         if ns and ns not in _PROXY_PREFIXES:
@@ -700,6 +730,10 @@ def resolve_vendor(
             v = _normalize_vendor_label(ns)
             if v:
                 return v
+    elif ":" in m_low:
+        ns = m_low.split(":", 1)[0].strip()
+        if ns and ns in _VENDOR_ALIASES:
+            return _VENDOR_ALIASES[ns]
 
     # 5. Fallback to billing_provider ONLY if it is a known direct model vendor
     if bp_low and bp_low not in _PROXY_PREFIXES and bp_low in _VENDOR_ALIASES:
@@ -709,19 +743,20 @@ def resolve_vendor(
 
 
 def canonicalize_model(raw_model: Any = "") -> str:
-    """Normalize proxy/provider/dated model IDs to canonical pricing keys."""
+    """Normalize proxy/provider/dated/tagged model IDs to canonical pricing keys."""
     s = str(raw_model or "").strip().lower()
     if not s:
         return "unknown"
 
-    if "/" in s:
-        s = s.rsplit("/", 1)[-1]
-    if ":" in s:
-        s = s.rsplit(":", 1)[-1]
+    s = _extract_bare_model(s)
+    if not s:
+        return "unknown"
 
     s = _SUFFIX_RE_1.sub("", s)
     s = _SUFFIX_RE_DATE.sub("", s)
     s = _SUFFIX_RE_2.sub("", s)
+    if not s.startswith("grok-"):
+        s = _SUFFIX_RE_FAST.sub("", s)
 
     if (
         s in ("deepseek-flash", "deepseek-v4-flash")
@@ -864,19 +899,44 @@ def _parse_iso_ms(val: Any) -> Optional[float]:
         return None
 
 
-def _safe_float(val: Any, default: float = 0.0) -> float:
+def _parse_strict_rate(val: Any, field: str, *, allow_zero: bool = True, max_val: float = 100000.0) -> float:
+    if isinstance(val, bool):
+        raise ValueError(f"{field} must be a valid number")
     try:
         num = float(val)
-        return num if math.isfinite(num) else default
-    except (TypeError, ValueError):
-        return default
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be a valid number") from exc
+    if not math.isfinite(num):
+        raise ValueError(f"{field} must be finite")
+    if allow_zero:
+        if num < 0 or num > max_val:
+            raise ValueError(f"{field} must be between 0 and {max_val}")
+    else:
+        if num <= 0 or num > max_val:
+            raise ValueError(f"{field} must be > 0 and <= {max_val}")
+    return num
 
 
 class PricingEngine:
     def __init__(self, data_dir: str | Path) -> None:
         self.file_path = Path(data_dir) / "pricing.json"
+        self._lock = threading.RLock()
         self._mtime_ns: int = -1
         self.config: dict[str, Any] = self._load()
+
+    def _atomic_write_config(self, cfg: dict[str, Any]) -> None:
+        self.file_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.file_path.parent / f".pricing.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            tmp_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            os.replace(tmp_path, self.file_path)
+            self._mtime_ns = self.file_path.stat().st_mtime_ns
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
 
     def _load(self) -> dict[str, Any]:
         base = copy.deepcopy(DEFAULT_PRICING_CONFIG)
@@ -886,12 +946,15 @@ class PricingEngine:
                 self._mtime_ns = st.st_mtime_ns
                 parsed = json.loads(self.file_path.read_text(encoding="utf-8"))
                 if isinstance(parsed, dict):
-                    fx = _safe_float(parsed.get("usdToCny"), 0.0)
+                    fx = safe_float(parsed.get("usdToCny"), 0.0)
                     if fx > 0:
                         base["usdToCny"] = fx
                     cm = parsed.get("channelMultipliers")
                     if isinstance(cm, dict):
-                        base["channelMultipliers"].update(cm)
+                        for ch, val in cm.items():
+                            num = safe_float(val, -1.0)
+                            if num >= 0:
+                                base["channelMultipliers"][str(ch)] = num
                     models = parsed.get("models")
                     if isinstance(models, dict):
                         for k, v in models.items():
@@ -900,147 +963,205 @@ class PricingEngine:
                                 merged.update(v)
                                 base["models"][k] = merged
             else:
-                self.file_path.parent.mkdir(parents=True, exist_ok=True)
-                self.file_path.write_text(json.dumps(base, indent=2) + "\n", encoding="utf-8")
-                self._mtime_ns = self.file_path.stat().st_mtime_ns
+                self._atomic_write_config(base)
         except (OSError, ValueError):
             pass
         return base
 
     def _reload_if_changed(self) -> None:
-        try:
-            if self.file_path.is_file():
-                mtime_ns = self.file_path.stat().st_mtime_ns
-                if mtime_ns != self._mtime_ns:
-                    self.config = self._load()
-        except OSError:
-            pass
+        with self._lock:
+            try:
+                if self.file_path.is_file():
+                    mtime_ns = self.file_path.stat().st_mtime_ns
+                    if mtime_ns != self._mtime_ns:
+                        self.config = self._load()
+                elif self._mtime_ns != -1:
+                    self._mtime_ns = -1
+                    self.config = copy.deepcopy(DEFAULT_PRICING_CONFIG)
+            except OSError:
+                pass
 
     def get_config(self) -> dict[str, Any]:
-        self._reload_if_changed()
-        return self.config
+        with self._lock:
+            self._reload_if_changed()
+            return copy.deepcopy(self.config)
 
-    def update_config(self, patch: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-        self._reload_if_changed()
-        patch = patch or {}
-        if "usdToCny" in patch:
-            fx = _safe_float(patch.get("usdToCny"), -1.0)
-            if fx > 0:
-                self.config["usdToCny"] = fx
-        cm = patch.get("channelMultipliers")
-        if isinstance(cm, dict):
-            for ch, val in cm.items():
-                num = _safe_float(val, -1.0)
-                if num >= 0:
-                    self.config["channelMultipliers"][str(ch)] = num
-        models = patch.get("models")
-        if isinstance(models, dict):
-            for model_key, entry in models.items():
-                if not isinstance(entry, dict):
-                    continue
-                cur = self.config["models"].get(model_key) or {
-                    "provider": "Custom",
-                    "input": 0.0,
-                    "output": 0.0,
-                    "cacheRead": 0.0,
-                    "cacheWrite": 0.0,
-                }
-                nxt = dict(cur)
-                for field in ("input", "output", "cacheRead", "cacheWrite"):
-                    if field in entry and entry[field] is not None:
-                        num = _safe_float(entry[field], -1.0)
-                        if num >= 0:
-                            nxt[field] = num
-                if isinstance(entry.get("provider"), str):
-                    nxt["provider"] = entry["provider"]
-                if isinstance(entry.get("note"), str):
-                    nxt["note"] = entry["note"]
-                if entry.get("clearTiers") is not False and (
-                    "input" in entry or "output" in entry
-                ):
-                    nxt.pop("tiers", None)
-                self.config["models"][str(model_key)] = nxt
+    def get_state_snapshot(self) -> tuple[int, dict[str, Any]]:
+        """Thread-safe snapshot of (mtime_ns, deep-copied config) for raw_reader."""
+        with self._lock:
+            self._reload_if_changed()
+            return int(self._mtime_ns), copy.deepcopy(self.config)
 
-        self.file_path.parent.mkdir(parents=True, exist_ok=True)
-        self.file_path.write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
-        try:
-            self._mtime_ns = self.file_path.stat().st_mtime_ns
-        except OSError:
-            pass
-        return self.config
+    def update_config(self, patch: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+        if patch is not None and not isinstance(patch, Mapping):
+            raise ValueError("Pricing payload must be a JSON object")
+        patch_map = patch or {}
+
+        with self._lock:
+            self._reload_if_changed()
+            next_cfg = copy.deepcopy(self.config)
+
+            if "usdToCny" in patch_map and patch_map["usdToCny"] is not None:
+                next_cfg["usdToCny"] = _parse_strict_rate(
+                    patch_map["usdToCny"], "usdToCny", allow_zero=False, max_val=1000.0
+                )
+
+            if "channelMultipliers" in patch_map and patch_map["channelMultipliers"] is not None:
+                cm = patch_map["channelMultipliers"]
+                if not isinstance(cm, Mapping):
+                    raise ValueError("channelMultipliers must be a JSON object")
+                for ch, val in cm.items():
+                    ch_key = str(ch or "").strip()
+                    if not ch_key:
+                        raise ValueError("channelMultipliers keys must be non-empty")
+                    next_cfg["channelMultipliers"][ch_key] = _parse_strict_rate(
+                        val, f"channelMultipliers.{ch_key}", allow_zero=True, max_val=100.0
+                    )
+
+            if "models" in patch_map and patch_map["models"] is not None:
+                models = patch_map["models"]
+                if not isinstance(models, Mapping):
+                    raise ValueError("models must be a JSON object")
+                for model_key, entry in models.items():
+                    mk = str(model_key or "").strip()
+                    if not mk:
+                        raise ValueError("Model key must be non-empty")
+                    if not isinstance(entry, Mapping):
+                        raise ValueError(f"Model entry '{mk}' must be a JSON object")
+                    cur = next_cfg["models"].get(mk) or {
+                        "provider": "Custom",
+                        "input": 0.0,
+                        "output": 0.0,
+                        "cacheRead": 0.0,
+                        "cacheWrite": 0.0,
+                    }
+                    nxt = dict(cur)
+                    for field in ("input", "output", "cacheRead", "cacheWrite"):
+                        if field in entry and entry[field] is not None:
+                            nxt[field] = _parse_strict_rate(
+                                entry[field], f"models.{mk}.{field}", allow_zero=True, max_val=100000.0
+                            )
+                    if "provider" in entry and entry["provider"] is not None:
+                        if not isinstance(entry["provider"], str):
+                            raise ValueError(f"models.{mk}.provider must be a string")
+                        nxt["provider"] = entry["provider"].strip() or "Custom"
+                    if "note" in entry and entry["note"] is not None:
+                        if not isinstance(entry["note"], str):
+                            raise ValueError(f"models.{mk}.note must be a string")
+                        nxt["note"] = entry["note"]
+                    if entry.get("clearTiers") is not False and (
+                        "input" in entry or "output" in entry
+                    ):
+                        nxt.pop("tiers", None)
+                    next_cfg["models"][mk] = nxt
+
+            self._atomic_write_config(next_cfg)
+            self.config = next_cfg
+            return copy.deepcopy(self.config)
 
     def resolve_rate(
         self,
         raw_model: Any,
         ts_ms: Optional[float] = None,
         billing_provider: str = "",
+        billing_base_url: str = "",
         *,
+        vendor: str = "",
         skip_reload: bool = False,
     ) -> dict[str, Any]:
-        if not skip_reload:
-            self._reload_if_changed()
-        canonical = canonicalize_model(raw_model)
-        entry = self.config["models"].get(canonical)
-        if not entry:
-            return {
-                "canonical": canonical,
-                "matched": False,
-                "input": 0.0,
-                "output": 0.0,
-                "cacheRead": 0.0,
-                "cacheWrite": 0.0,
-                "multiplier": 1.0,
+        with self._lock:
+            if not skip_reload:
+                self._reload_if_changed()
+            cfg = self.config
+            models_catalog = cfg.get("models") or {}
+            canonical = canonicalize_model(raw_model)
+
+            resolved_vendor = (
+                str(vendor).strip().upper()
+                if vendor
+                else resolve_vendor(raw_model, billing_provider, billing_base_url, models_catalog)
+            )
+            if resolved_vendor == "LOCAL":
+                return {
+                    "canonical": canonical,
+                    "matched": True,
+                    "isLocal": True,
+                    "provider": "LOCAL",
+                    "input": 0.0,
+                    "output": 0.0,
+                    "cacheRead": 0.0,
+                    "cacheWrite": 0.0,
+                    "multiplier": 0.0,
+                }
+
+            entry = models_catalog.get(canonical)
+            if not entry:
+                return {
+                    "canonical": canonical,
+                    "matched": False,
+                    "isLocal": False,
+                    "input": 0.0,
+                    "output": 0.0,
+                    "cacheRead": 0.0,
+                    "cacheWrite": 0.0,
+                    "multiplier": 1.0,
+                }
+
+            inp_default = safe_float(entry.get("input"), 0.0)
+            rate = {
+                "input": inp_default,
+                "output": safe_float(entry.get("output"), 0.0),
+                "cacheRead": safe_float(entry.get("cacheRead"), inp_default * 0.1)
+                if entry.get("cacheRead") is not None
+                else inp_default * 0.1,
+                "cacheWrite": safe_float(entry.get("cacheWrite"), inp_default)
+                if entry.get("cacheWrite") is not None
+                else inp_default,
             }
 
-        inp_default = _safe_float(entry.get("input"), 0.0)
-        rate = {
-            "input": inp_default,
-            "output": _safe_float(entry.get("output"), 0.0),
-            "cacheRead": _safe_float(entry.get("cacheRead"), inp_default * 0.1)
-            if entry.get("cacheRead") is not None
-            else inp_default * 0.1,
-            "cacheWrite": _safe_float(entry.get("cacheWrite"), inp_default)
-            if entry.get("cacheWrite") is not None
-            else inp_default,
-        }
+            effective_ts = ts_ms if ts_ms else time.time() * 1000.0
+            tiers = entry.get("tiers")
+            if isinstance(tiers, list) and tiers and effective_ts:
+                parsed_tiers: list[tuple[float, dict[str, Any]]] = []
+                for tier in tiers:
+                    if not isinstance(tier, dict):
+                        continue
+                    eff = _parse_iso_ms(tier.get("effectiveFrom"))
+                    if eff is not None:
+                        parsed_tiers.append((eff, tier))
+                parsed_tiers.sort(key=lambda item: item[0])
+                for eff, tier in parsed_tiers:
+                    if effective_ts >= eff:
+                        rate = {
+                            "input": safe_float(tier.get("input"), rate["input"])
+                            if tier.get("input") is not None
+                            else rate["input"],
+                            "output": safe_float(tier.get("output"), rate["output"])
+                            if tier.get("output") is not None
+                            else rate["output"],
+                            "cacheRead": safe_float(tier.get("cacheRead"), rate["cacheRead"])
+                            if tier.get("cacheRead") is not None
+                            else rate["cacheRead"],
+                            "cacheWrite": safe_float(tier.get("cacheWrite"), rate["cacheWrite"])
+                            if tier.get("cacheWrite") is not None
+                            else rate["cacheWrite"],
+                        }
 
-        effective_ts = ts_ms if ts_ms else time.time() * 1000.0
-        tiers = entry.get("tiers")
-        if isinstance(tiers, list) and tiers and effective_ts:
-            for tier in tiers:
-                if not isinstance(tier, dict):
-                    continue
-                eff = _parse_iso_ms(tier.get("effectiveFrom"))
-                if eff is not None and effective_ts >= eff:
-                    rate = {
-                        "input": _safe_float(tier.get("input"), rate["input"])
-                        if tier.get("input") is not None
-                        else rate["input"],
-                        "output": _safe_float(tier.get("output"), rate["output"])
-                        if tier.get("output") is not None
-                        else rate["output"],
-                        "cacheRead": _safe_float(tier.get("cacheRead"), rate["cacheRead"])
-                        if tier.get("cacheRead") is not None
-                        else rate["cacheRead"],
-                        "cacheWrite": _safe_float(tier.get("cacheWrite"), rate["cacheWrite"])
-                        if tier.get("cacheWrite") is not None
-                        else rate["cacheWrite"],
-                    }
+            ch_key = str(billing_provider or "official").strip().lower()
+            cm = cfg.get("channelMultipliers") or {}
+            mult = safe_float(cm.get(ch_key), 1.0) if ch_key in cm else 1.0
 
-        ch_key = str(billing_provider or "official").strip().lower()
-        cm = self.config.get("channelMultipliers") or {}
-        mult = _safe_float(cm.get(ch_key), 1.0) if ch_key in cm else 1.0
-
-        return {
-            "canonical": canonical,
-            "matched": True,
-            "provider": entry.get("provider") or "Other",
-            "input": rate["input"],
-            "output": rate["output"],
-            "cacheRead": rate["cacheRead"],
-            "cacheWrite": rate["cacheWrite"],
-            "multiplier": mult,
-        }
+            return {
+                "canonical": canonical,
+                "matched": True,
+                "isLocal": False,
+                "provider": entry.get("provider") or "Other",
+                "input": rate["input"],
+                "output": rate["output"],
+                "cacheRead": rate["cacheRead"],
+                "cacheWrite": rate["cacheWrite"],
+                "multiplier": mult,
+            }
 
     def calculate_cost(
         self,
@@ -1048,6 +1169,8 @@ class PricingEngine:
         model: Any,
         ts: Optional[float] = None,
         billing_provider: str = "",
+        billing_base_url: str = "",
+        vendor: str = "",
         input_tokens: int = 0,
         output_tokens: int = 0,
         cache_read_tokens: int = 0,
@@ -1056,21 +1179,37 @@ class PricingEngine:
         fallback_total_tokens: int = 0,
         skip_reload: bool = False,
     ) -> dict[str, Any]:
-        r = self.resolve_rate(model, ts, billing_provider, skip_reload=skip_reload)
+        r = self.resolve_rate(
+            model,
+            ts,
+            billing_provider,
+            billing_base_url,
+            vendor=vendor,
+            skip_reload=skip_reload,
+        )
+        if r.get("isLocal"):
+            return {
+                "canonicalModel": r["canonical"],
+                "matched": True,
+                "isLocal": True,
+                "costUsd": 0.0,
+                "cacheSavingsUsd": 0.0,
+            }
         if not r["matched"]:
             return {
                 "canonicalModel": r["canonical"],
                 "matched": False,
+                "isLocal": False,
                 "costUsd": 0.0,
                 "cacheSavingsUsd": 0.0,
             }
 
-        inp = max(0.0, _safe_float(input_tokens, 0.0))
-        outp = max(0.0, _safe_float(output_tokens, 0.0))
-        cr = max(0.0, _safe_float(cache_read_tokens, 0.0))
-        cw = max(0.0, _safe_float(cache_write_tokens, 0.0))
-        reas = max(0.0, _safe_float(reasoning_tokens, 0.0))
-        fb = max(0.0, _safe_float(fallback_total_tokens, 0.0))
+        inp = max(0.0, safe_float(input_tokens, 0.0))
+        outp = max(0.0, safe_float(output_tokens, 0.0))
+        cr = max(0.0, safe_float(cache_read_tokens, 0.0))
+        cw = max(0.0, safe_float(cache_write_tokens, 0.0))
+        reas = max(0.0, safe_float(reasoning_tokens, 0.0))
+        fb = max(0.0, safe_float(fallback_total_tokens, 0.0))
 
         if inp == 0 and outp == 0 and cr == 0 and cw == 0 and reas == 0 and fb > 0:
             inp = round(fb * 0.8)
@@ -1090,6 +1229,7 @@ class PricingEngine:
         return {
             "canonicalModel": r["canonical"],
             "matched": True,
+            "isLocal": False,
             "costUsd": cost_usd,
             "cacheSavingsUsd": cache_savings_usd,
         }

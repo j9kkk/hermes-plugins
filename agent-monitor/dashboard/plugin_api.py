@@ -30,8 +30,10 @@ if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
 from agent_monitor_core import (  # noqa: E402
+    API_VERSION,
     DEFAULT_HIGH_RISK_PATTERNS,
     DEFAULT_PLUGIN_CONFIG,
+    PLUGIN_VERSION,
     TelemetryStore,
     emit_plugin_event,
     get_env_overrides,
@@ -49,12 +51,13 @@ _store_instance: Optional[TelemetryStore] = None
 _store_data_dir: Optional[Path] = None
 _store_hermes_root: Optional[Path] = None
 
+_prune_lock = threading.Lock()
 _last_prune_at = 0.0
 _PRUNE_INTERVAL_SEC = 6 * 3600.0
 
 
 def _load_plugin_config() -> dict[str, Any]:
-    return load_effective_config(_PLUGIN_DIR)
+    return load_effective_config()
 
 
 def _get_store() -> tuple[TelemetryStore, dict[str, Any]]:
@@ -79,14 +82,14 @@ def _get_store() -> tuple[TelemetryStore, dict[str, Any]]:
 
 def _maybe_prune(store: TelemetryStore, cfg: dict[str, Any]) -> None:
     global _last_prune_at
-    retention_days = int(cfg.get("retention_days") or 0)
-    if retention_days <= 0:
-        return
+    retention_days = max(0, int(cfg.get("retention_days") or 0))
     now = time.monotonic()
-    if (now - _last_prune_at) < _PRUNE_INTERVAL_SEC:
-        return
-    _last_prune_at = now
+    with _prune_lock:
+        if (now - _last_prune_at) < _PRUNE_INTERVAL_SEC:
+            return
+        _last_prune_at = now
     try:
+        # Even when retention_days == 0 (no age pruning), enforce ring-buffer caps in runtime.db
         store.prune_old_records(retention_days)
     except Exception as exc:
         log.debug("Agent Monitor runtime log pruning skipped: %s", exc)
@@ -123,7 +126,9 @@ async def _read_json_body(request: Request) -> dict[str, Any]:
     if not raw:
         return {}
     parsed = json.loads(raw.decode("utf-8"))
-    return parsed if isinstance(parsed, dict) else {}
+    if not isinstance(parsed, dict):
+        raise ValueError("JSON body must be an object")
+    return parsed
 
 
 @router.get("/health")
@@ -132,6 +137,8 @@ async def get_health() -> JSONResponse:
         store, _ = _get_store()
         return 200, {
             "ok": True,
+            "pluginVersion": PLUGIN_VERSION,
+            "apiVersion": API_VERSION,
             "mode": "direct-raw-readonly",
             "uptimeSec": int((time.time() * 1000 - store.started_at) / 1000),
             "dbPath": str(store.db_path),
@@ -330,6 +337,8 @@ async def get_settings() -> JSONResponse:
         store, cfg = _get_store()
         return 200, {
             "ok": True,
+            "pluginVersion": PLUGIN_VERSION,
+            "apiVersion": API_VERSION,
             "config": cfg,
             "defaults": {
                 **DEFAULT_PLUGIN_CONFIG,
@@ -367,6 +376,8 @@ async def put_settings(request: Request) -> JSONResponse:
         )
         return 200, {
             "ok": True,
+            "pluginVersion": PLUGIN_VERSION,
+            "apiVersion": API_VERSION,
             "config": updated,
             "envOverrides": get_env_overrides(),
             "diagnostics": store.get_diagnostics(
@@ -395,9 +406,15 @@ async def put_pricing(request: Request) -> JSONResponse:
         return JSONResponse(content={"ok": False, "error": f"Invalid JSON: {exc}"}, status_code=400)
 
     def _run() -> tuple[int, Any]:
-        store, _ = _get_store()
-        updated = store.pricing.update_config(patch)
-        recalc = store.recalculate_all_costs()
+        store, cfg = _get_store()
+        try:
+            updated = store.pricing.update_config(patch)
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        recalc = store.recalculate_all_costs(
+            project_aliases=cfg.get("project_aliases"),
+            ignored_workspaces=cfg.get("ignored_workspaces"),
+        )
         emit_plugin_event(
             "telemetry.updated",
             {"reason": "pricing_updated", "updated": recalc.get("updated", 0)},
@@ -417,12 +434,18 @@ async def post_approval(task_id: str, request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, _ = _get_store()
-        decision_val = str(body_obj.get("decision") or "approve")
-        updated = store.decide_approval(
-            task_id,
-            decision_val,
-            str(body_obj.get("note") or ""),
-        )
+        raw_decision = body_obj.get("decision")
+        decision_val = str(raw_decision or "").strip().lower()
+        if decision_val not in ("approve", "deny"):
+            return 400, {"ok": False, "error": "decision must be 'approve' or 'deny'"}
+        try:
+            updated = store.decide_approval(
+                task_id,
+                decision_val,
+                str(body_obj.get("note") or ""),
+            )
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc)}
         if updated is None:
             return 404, {"ok": False, "error": f"Approval {task_id} not found"}
         emit_plugin_event(

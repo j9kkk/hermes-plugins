@@ -17,18 +17,22 @@ import re
 import socket
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from .pricing import PricingEngine, resolve_vendor
+from .paths import API_VERSION, PLUGIN_VERSION, resolve_hermes_root, safe_float, safe_int
+from .pricing import PricingEngine
 from .projects import canonicalize_project_key
-from .raw_reader import RawHermesReader, normalize_workspace
-from .runtime_state import PENDING_APPROVAL_TTL_MS, RuntimeStateStore, classify_connector
+from .raw_reader import RawHermesReader
+from .runtime_state import CANONICAL_CONNECTORS, RuntimeStateStore
 
 DEFAULT_CONNECTORS: tuple[str, ...] = ("SHELL", "FILES", "GITHUB", "WEB", "MEMORY", "KANBAN", "DELEGATE")
 HEATMAP_COLS = 18
 SERIES_POINTS = 36
+_MAX_HUD_CACHE = 32
+_MAX_SESSION_BADGE_CACHE = 8
 
 _KANBAN_TASK_WS_RE = re.compile(r"/kanban/boards/([^/]+)/workspaces/(t_[0-9a-f]+)", re.IGNORECASE)
 
@@ -37,29 +41,14 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _safe_num(val: Any, default: float = 0.0) -> float:
-    try:
-        n = float(val)
-        return n if math.isfinite(n) else default
-    except (TypeError, ValueError):
-        return default
-
-
-def _safe_int(val: Any, default: int = 0) -> int:
-    return int(round(_safe_num(val, float(default))))
-
-
-def normalize_provider(
-    raw: Any = "",
-    billing_provider: Any = "",
-    billing_base_url: Any = "",
-) -> str:
-    """Resolve the true original model vendor from raw Hermes fields."""
-    return resolve_vendor(raw, billing_provider, billing_base_url)
-
-
-def normalize_connector(raw: Any = "") -> str:
-    return classify_connector(raw)
+def _compute_z_risk(total_calls: int, asked_count: int, blocked_count: int) -> float:
+    """Normalized [0.00, 0.99] risk score: 0.00 when idle/clean, >= 0.55 when ask/block share is high."""
+    if total_calls <= 0 and asked_count <= 0 and blocked_count <= 0:
+        return 0.0
+    events = max(1, total_calls + asked_count + blocked_count)
+    ask_ratio = asked_count / events
+    block_ratio = blocked_count / events
+    return round(min(0.99, ask_ratio * 0.75 + block_ratio * 1.25), 2)
 
 
 def parse_time_range(
@@ -69,8 +58,8 @@ def parse_time_range(
     db_bounds: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     now = _now_ms()
-    parsed_from = _safe_num(from_param, float("nan")) if from_param not in (None, "") else float("nan")
-    parsed_to = _safe_num(to_param, float("nan")) if to_param not in (None, "") else float("nan")
+    parsed_from = safe_float(from_param, float("nan")) if from_param not in (None, "") else float("nan")
+    parsed_to = safe_float(to_param, float("nan")) if to_param not in (None, "") else float("nan")
 
     if math.isfinite(parsed_from) and math.isfinite(parsed_to) and parsed_to > parsed_from:
         return {
@@ -121,29 +110,18 @@ class TelemetryStore:
     ) -> None:
         self.data_dir = Path(data_dir).expanduser()
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.hermes_home = Path(hermes_home).expanduser() if hermes_home else self._default_hermes_root()
-        self.db_path = self.data_dir / "runtime.db"
+        self.hermes_home = Path(hermes_home).expanduser() if hermes_home else resolve_hermes_root()
         self.started_at = _now_ms()
         self._lock = threading.RLock()
         self._query_cache: dict[str, tuple[Any, Any]] = {}
+        self._hud_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
+        self._session_badge_cache: OrderedDict[int, tuple[Any, dict[str, Any]]] = OrderedDict()
         self.host_info = {"hostname": socket.gethostname()}
 
         self.pricing = PricingEngine(self.data_dir)
         self.runtime = RuntimeStateStore(self.data_dir)
+        self.db_path = self.runtime.db_path
         self.reader = RawHermesReader(self.hermes_home, self.pricing)
-
-    @staticmethod
-    def _default_hermes_root() -> Path:
-        import os
-
-        raw = (os.getenv("HERMES_HOME") or "").strip()
-        if raw:
-            clean = raw.replace("\\", "/").rstrip("/")
-            m = re.match(r"^(.*)/profiles/[^/]+$", clean)
-            if m and m.group(1):
-                return Path(m.group(1)).expanduser()
-            return Path(raw).expanduser()
-        return Path.home() / ".hermes"
 
     def close(self) -> None:
         self.runtime.close()
@@ -151,6 +129,8 @@ class TelemetryStore:
     def clear_cache(self) -> None:
         with self._lock:
             self._query_cache.clear()
+            self._hud_cache.clear()
+            self._session_badge_cache.clear()
             self.reader.invalidate()
 
     def _get_snapshot(
@@ -209,53 +189,41 @@ class TelemetryStore:
         }
 
     # -----------------------------------------------------------------------
-    # Runtime Control Plane Delegates (Approvals, Traces, Sandbox, Latencies)
+    # Runtime Control Plane Delegates
     # -----------------------------------------------------------------------
-    def create_approval(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-        rec = self.runtime.create_approval(payload)
-        with self._lock:
-            self._query_cache.clear()
-        return rec
-
     def decide_approval(self, task_id: str, decision: str, note: str = "") -> Optional[dict[str, Any]]:
         rec = self.runtime.decide_approval(task_id, decision, note)
         with self._lock:
             self._query_cache.clear()
+            self._hud_cache.clear()
+            self._session_badge_cache.clear()
         return rec
-
-    def expire_approval(self, task_id: str, outcome: str = "escalate", note: str = "") -> Optional[dict[str, Any]]:
-        rec = self.runtime.expire_approval(task_id, outcome, note)
-        with self._lock:
-            self._query_cache.clear()
-        return rec
-
-    def wait_for_approval(self, task_id: str, timeout_ms: int = 25_000, poll_interval: float = 0.2) -> dict[str, Any]:
-        return self.runtime.wait_for_approval(task_id, timeout_ms=timeout_ms, poll_interval=poll_interval)
-
-    def ingest_trace(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-        return self.runtime.record_trace(payload)
-
-    def ingest_sandbox(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-        return self.runtime.record_sandbox(payload)
-
-    def record_latency(self, payload: Optional[dict[str, Any]] = None) -> None:
-        self.runtime.record_latency(payload)
 
     def prune_old_records(self, retention_days: int = 90) -> dict[str, Any]:
         pruned = self.runtime.prune_old_records(retention_days)
         return {"ok": True, "pruned": pruned}
 
-    def recalculate_all_costs(self) -> dict[str, Any]:
-        """Pricing is evaluated dynamically from raw DBs — just refresh the in-memory view."""
+    def recalculate_all_costs(
+        self,
+        *,
+        project_aliases: Optional[dict[str, str]] = None,
+        ignored_workspaces: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        """Pricing is evaluated dynamically from raw DBs — refresh cache with active attribution config."""
         t0 = time.perf_counter()
         self.clear_cache()
-        snap = self._get_snapshot()
-        total_cost = sum(r["costUsd"] for r in snap["usageRecords"])
-        total_sav = sum(r["cacheSavingsUsd"] for r in snap["usageRecords"])
+        snap = self._get_snapshot(
+            project_aliases=project_aliases,
+            ignored_workspaces=ignored_workspaces,
+        )
+        records = snap["usageRecords"]
+        total_cost = sum(r["costUsd"] for r in records)
+        total_sav = sum(r["cacheSavingsUsd"] for r in records)
+        unmatched = sum(1 for r in records if not r.get("pricingMatched", True))
         return {
             "ok": True,
-            "updated": len(snap["usageRecords"]),
-            "unmatched": 0,
+            "updated": len(records),
+            "unmatched": unmatched,
             "durationMs": round((time.perf_counter() - t0) * 1000.0, 2),
             "totalCostUsd": round(total_cost, 4),
             "totalCacheSavingsUsd": round(total_sav, 4),
@@ -283,8 +251,8 @@ class TelemetryStore:
             "model": str(rf.get("model") or "").strip(),
             "status": str(rf.get("status") or "").strip().upper(),
             "q": str(rf.get("q") or "").strip(),
-            "limit": min(200, max(10, _safe_int(rf.get("limit"), 40) if rf.get("limit") not in (None, "") else 40)),
-            "offset": max(0, _safe_int(rf.get("offset"), 0) if rf.get("offset") not in (None, "") else 0),
+            "limit": min(200, max(10, safe_int(rf.get("limit"), 40) if rf.get("limit") not in (None, "") else 40)),
+            "offset": max(0, safe_int(rf.get("offset"), 0) if rf.get("offset") not in (None, "") else 0),
         }
 
     @staticmethod
@@ -775,19 +743,14 @@ class TelemetryStore:
             "profiles": profiles,
         }
 
-    def get_kanban_chain_costs(
+    def _compute_kanban_chains_full(
         self,
-        raw_filters: Optional[dict[str, Any]] = None,
+        snap: dict[str, Any],
+        filters: dict[str, Any],
         *,
         project_aliases: Optional[dict[str, str]] = None,
-        ignored_workspaces: Optional[list[str]] = None,
     ) -> dict[str, Any]:
-        snap = self._get_snapshot(
-            project_aliases=project_aliases,
-            ignored_workspaces=ignored_workspaces,
-        )
-        filters = self._resolve_filters(raw_filters, "all", snap["bounds"])
-
+        snap_key = snap["snapshotKey"]
         with self._lock:
             time_bucket: tuple[Any, ...] = (
                 ("all", 0)
@@ -795,8 +758,8 @@ class TelemetryStore:
                 else (("custom", filters["from"], filters["to"]) if filters["range"] == "custom" else (filters["range"], int(time.monotonic() // 2)))
             )
             cache_key = (
-                "kanban_chains",
-                self.reader._snapshot_key,
+                "kanban_chains_full",
+                snap_key,
                 time_bucket,
                 filters["workspace"],
                 filters["agent"],
@@ -805,20 +768,27 @@ class TelemetryStore:
                 filters["status"],
                 filters["q"],
             )
-            cached = self._query_cache.get("kanban_chains")
+            cached = self._query_cache.get("kanban_chains_full")
             if cached and cached[0] == cache_key:
                 return cached[1]
 
         rows = self._filter_usage(snap["usageRecords"], filters)
         graph = self._build_session_cost_graph(snap, rows)
 
+        ws_filter = filters["workspace"]
         k_tasks = (
-            [t for t in snap["kanbanTasks"] if t["workspace"] == filters["workspace"]]
-            if filters["workspace"]
+            [
+                t
+                for t in snap["kanbanTasks"]
+                if t["workspace"] == ws_filter
+                or canonicalize_project_key(t["workspace"], aliases=project_aliases) == ws_filter
+                or canonicalize_project_key(t["board"], aliases=project_aliases) == ws_filter
+            ]
+            if ws_filter
             else snap["kanbanTasks"]
         )
         if not k_tasks:
-            empty_result = {
+            return {
                 "filters": filters,
                 "usdToCny": self.pricing.get_config()["usdToCny"],
                 "totalChainCostUsd": 0.0,
@@ -827,7 +797,6 @@ class TelemetryStore:
                 "matchedChains": 0,
                 "chains": [],
             }
-            return empty_result
 
         task_map: dict[tuple[str, str], dict[str, Any]] = {}
         for t in k_tasks:
@@ -1037,11 +1006,26 @@ class TelemetryStore:
             "totalChainCacheSavingsUsd": dedup_global["cacheSavingsUsd"],
             "totalChainSessions": dedup_global["sessionCount"],
             "matchedChains": len(chains),
-            "chains": chains[:120],
+            "chains": chains,
         }
         with self._lock:
-            self._query_cache["kanban_chains"] = (cache_key, result)
+            self._query_cache["kanban_chains_full"] = (cache_key, result)
         return result
+
+    def get_kanban_chain_costs(
+        self,
+        raw_filters: Optional[dict[str, Any]] = None,
+        *,
+        project_aliases: Optional[dict[str, str]] = None,
+        ignored_workspaces: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        snap = self._get_snapshot(
+            project_aliases=project_aliases,
+            ignored_workspaces=ignored_workspaces,
+        )
+        filters = self._resolve_filters(raw_filters, "all", snap["bounds"])
+        full = self._compute_kanban_chains_full(snap, filters, project_aliases=project_aliases)
+        return {**full, "chains": full["chains"][:120]}
 
     def get_project_costs(
         self,
@@ -1107,10 +1091,10 @@ class TelemetryStore:
             mc = model_cost_by_proj.setdefault(proj, {})
             mc[m_key] = mc.get(m_key, 0.0) + r["costUsd"]
 
-        kanban_data = self.get_kanban_chain_costs(
-            raw_filters,
+        kanban_data = self._compute_kanban_chains_full(
+            snap,
+            filters,
             project_aliases=project_aliases,
-            ignored_workspaces=ignored_workspaces,
         )
         kb_by_proj: dict[str, dict[str, Any]] = {}
         for c in kanban_data["chains"]:
@@ -1277,6 +1261,35 @@ class TelemetryStore:
             ignored_workspaces=ignored_workspaces,
         )
         filters = self._resolve_filters(raw_filters, "live", snap["bounds"])
+        rv = self.runtime.data_version()
+        hud_time_bucket: tuple[Any, ...] = (
+            ("all", 0)
+            if filters["range"] == "all"
+            else (
+                ("custom", filters["from"], filters["to"])
+                if filters["range"] == "custom"
+                else (filters["range"], int(time.monotonic() // 3))
+            )
+        )
+        hud_ck = (
+            snap["snapshotKey"],
+            rv,
+            hud_time_bucket,
+            filters["workspace"],
+            filters["agent"],
+            filters["provider"],
+            filters["model"],
+            filters["status"],
+            filters["q"],
+            filters["limit"],
+            filters["offset"],
+        )
+        with self._lock:
+            cached_hud = self._hud_cache.get(hud_ck)
+            if cached_hud is not None:
+                self._hud_cache.move_to_end(hud_ck)
+                return {**cached_hud, "ts": now, "uptimeSec": int((now - self.started_at) / 1000)}
+
         rows = self._filter_usage(snap["usageRecords"], filters)
 
         span_ms = max(60_000, filters["to"] - filters["from"])
@@ -1438,9 +1451,19 @@ class TelemetryStore:
         for b in series:
             b["costUsd"] = round(b["costUsd"], 4)
 
-        # True session-level tool_call_count summed ONCE per distinct active session (no 3.1x duplication!)
+        # True session-level tool_call_count & clamped active wall time summed ONCE per distinct active session
         sess_tool_lookup = {(s["profile"], s["sessionId"]): s["toolCallCount"] for s in snap["sessionRecords"]}
+        sess_span_lookup = {
+            (s["profile"], s["sessionId"]): max(
+                0.0,
+                min(1800.0, (s["lastActivityAt"] - s["startedAt"]) / 1000.0),
+            )
+            if (s["startedAt"] > 0 and s["lastActivityAt"] > s["startedAt"])
+            else 0.0
+            for s in snap["sessionRecords"]
+        }
         total_session_tools = sum(sess_tool_lookup.get(k, 0) for k in active_session_keys)
+        active_wall_sec = sum(sess_span_lookup.get(k, 0.0) for k in active_session_keys)
 
         # Connector heatmap directly from raw messages (indexed for <=14d, watermark-cached for 30d/all)
         tool_buckets = self.reader.query_tool_buckets(
@@ -1534,12 +1557,12 @@ class TelemetryStore:
             if (total_tasks + asked_count) == 0
             else max(0.0, min(100.0, round(((denom - denied_or_locked) / denom) * 100.0, 2)))
         )
-        z_risk = (
-            0.08
-            if (total_tasks + asked_count) == 0
-            else round(min(0.99, (asked_count * 0.14 + blocked_sandbox * 0.25) / max(1.0, denom * 0.45)), 2)
-        )
-        hours_saved = round(((completed_tasks * 18) + (effective_tools * 12)) / 3600.0, 2)
+        z_risk = _compute_z_risk(total_tasks, asked_count, denied_or_locked + blocked_sandbox)
+        # Grounded conservative estimate: prefer bounded active session wall time (capped 30m/session),
+        # falling back to conservative per-call/tool heuristic when timestamps are collapsed.
+        est_sec = active_wall_sec if active_wall_sec > 0 else (completed_tasks * 3.0 + effective_tools * 1.5)
+        hours_saved = round(est_sec / 3600.0, 2)
+        active_hours = round(active_wall_sec / 3600.0, 2)
 
         prompt_total_tokens = inp_tok + cr_tok + cw_tok
         if prompt_total_tokens > 0:
@@ -1555,7 +1578,48 @@ class TelemetryStore:
         effective_usd_per_mtok = round((total_cost_usd / total_tokens) * 1_000_000.0, 3) if total_tokens > 0 else 0.0
         auto_passed = max(0, total_tasks - denied_or_locked)
 
-        channel_rows = sorted(channel_map.values(), key=lambda x: (x["calls"], x["costUsd"]), reverse=True)[:6]
+        all_channels_sorted = sorted(channel_map.values(), key=lambda x: (x["calls"], x["costUsd"]), reverse=True)
+        total_channels = len(all_channels_sorted)
+        formatted_channels: list[dict[str, Any]] = []
+        if total_channels > 4:
+            top4 = all_channels_sorted[:4]
+            rest = all_channels_sorted[4:]
+            for c in top4:
+                formatted_channels.append(
+                    {
+                        "name": c["name"],
+                        "calls": c["calls"],
+                        "pct": round((c["calls"] / total_tasks) * 100) if total_tasks > 0 else 0,
+                        "tokens": c["tokens"],
+                        "costUsd": round(c["costUsd"], 4),
+                    }
+                )
+            rest_calls = sum(c["calls"] for c in rest)
+            rest_tokens = sum(c["tokens"] for c in rest)
+            rest_cost = sum(c["costUsd"] for c in rest)
+            formatted_channels.append(
+                {
+                    "name": "other",
+                    "isOther": True,
+                    "mergedCount": len(rest),
+                    "calls": rest_calls,
+                    "pct": round((rest_calls / total_tasks) * 100) if total_tasks > 0 else 0,
+                    "tokens": rest_tokens,
+                    "costUsd": round(rest_cost, 4),
+                }
+            )
+        else:
+            for c in all_channels_sorted:
+                formatted_channels.append(
+                    {
+                        "name": c["name"],
+                        "calls": c["calls"],
+                        "pct": round((c["calls"] / total_tasks) * 100) if total_tasks > 0 else 0,
+                        "tokens": c["tokens"],
+                        "costUsd": round(c["costUsd"], 4),
+                    }
+                )
+
         proj_meta = snap["projectMetaMap"]
         ws_rows = sorted(proj_map.values(), key=lambda x: (x["costUsd"], x["calls"]), reverse=True)[:5]
         top_model_rows = sorted(model_map.values(), key=lambda x: (x["costUsd"], x["tokens"]), reverse=True)[:4]
@@ -1566,16 +1630,8 @@ class TelemetryStore:
             "avgCostPerCallUsd": avg_cost_per_call_usd,
             "avgCostPerSessionUsd": avg_cost_per_session_usd,
             "effectiveUsdPerMTok": effective_usd_per_mtok,
-            "channels": [
-                {
-                    "name": c["name"],
-                    "calls": c["calls"],
-                    "pct": round((c["calls"] / total_tasks) * 100) if total_tasks > 0 else 0,
-                    "tokens": c["tokens"],
-                    "costUsd": round(c["costUsd"], 4),
-                }
-                for c in channel_rows
-            ],
+            "totalChannels": total_channels,
+            "channels": formatted_channels,
             "topWorkspaces": [
                 {
                     "name": w["name"],
@@ -1623,7 +1679,12 @@ class TelemetryStore:
             },
         }
 
-        return {
+        seen_conns = self.reader.get_seen_connectors() | set(conn_totals.keys())
+        total_connectors = max(len(CANONICAL_CONNECTORS), len(seen_conns), len(conn_totals))
+
+        payload = {
+            "pluginVersion": PLUGIN_VERSION,
+            "apiVersion": API_VERSION,
             "ts": now,
             "uptimeSec": int((now - self.started_at) / 1000),
             "usdToCny": self.pricing.get_config()["usdToCny"],
@@ -1639,16 +1700,19 @@ class TelemetryStore:
                 "totalCostUsd": total_cost_usd,
                 "totalCacheSavingsUsd": total_cache_savings_usd,
                 "activeApps": len(conn_totals),
-                "totalConnectors": max(7, len(conn_totals)),
+                "totalConnectors": total_connectors,
                 "approvedPct": approved_pct,
                 "autoRate": auto_rate,
                 "askRate": ask_rate,
                 "askedCount": asked_count,
                 "blockedSandbox": blocked_sandbox,
                 "hoursSaved": hours_saved,
+                "activeHours": active_hours,
                 "tasksPerHour": tasks_per_hour,
                 "recentTasksPerMin": recent_tasks_per_min,
-                "avgLatencyMs": observed_lat["apiAvgMs"],  # None when unobserved (never fabricated!)
+                "avgLatencyMs": observed_lat["apiAvgMs"],
+                "p50LatencyMs": observed_lat["apiP50Ms"],
+                "p95LatencyMs": observed_lat["apiP95Ms"],
                 "zRisk": z_risk,
                 "zone": "ASK ZONE" if z_risk >= 0.55 else "AUTO ZONE",
                 "inboundItems": total_tasks + effective_tools,
@@ -1670,6 +1734,12 @@ class TelemetryStore:
             },
             "series": series,
         }
+        with self._lock:
+            self._hud_cache[hud_ck] = payload
+            self._hud_cache.move_to_end(hud_ck)
+            while len(self._hud_cache) > _MAX_HUD_CACHE:
+                self._hud_cache.popitem(last=False)
+        return payload
 
     # -----------------------------------------------------------------------
     # Native Desktop Surface Endpoints (Statusbar Chip, Kanban, Session Tags)
@@ -1682,8 +1752,7 @@ class TelemetryStore:
         ignored_workspaces: Optional[list[str]] = None,
     ) -> dict[str, Any]:
         now = _now_ms()
-        lt = time.localtime(now / 1000.0)
-        day_start_ms = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, lt.tm_wday, lt.tm_yday, lt.tm_isdst)) * 1000)
+        day_start_ms = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
         recent_start_ms = now - 15 * 60_000
 
         snap = self._get_snapshot(
@@ -1739,11 +1808,7 @@ class TelemetryStore:
         t_cache_pct = round((t_cr / t_prompt) * 100.0, 1) if t_prompt > 0 else 0.0
 
         r_asked = len(recent_approvals)
-        z_risk = (
-            0.08
-            if (r_calls + r_asked) == 0
-            else round(min(0.99, (r_asked * 0.14 + recent_blk * 0.25) / max(1.0, (r_calls + r_asked) * 0.45)), 2)
-        )
+        z_risk = _compute_z_risk(r_calls, r_asked, recent_blk)
 
         session_summary: Optional[dict[str, Any]] = None
         if sid and (s_calls > 0 or s_tok > 0):
@@ -1762,6 +1827,8 @@ class TelemetryStore:
 
         return {
             "ok": True,
+            "pluginVersion": PLUGIN_VERSION,
+            "apiVersion": API_VERSION,
             "ts": now,
             "usdToCny": self.pricing.get_config()["usdToCny"],
             "today": {
@@ -1799,16 +1866,17 @@ class TelemetryStore:
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
         )
-        ck = (self.reader._snapshot_key,)
+        ck = (snap["snapshotKey"],)
         with self._lock:
             cached = self._query_cache.get("kanban_badges")
             if cached and cached[0] == ck:
                 return cached[1]
 
-        chain_data = self.get_kanban_chain_costs(
-            {"range": "all"},
+        filters = self._resolve_filters({"range": "all"}, "all", snap["bounds"])
+        chain_data = self._compute_kanban_chains_full(
+            snap,
+            filters,
             project_aliases=project_aliases,
-            ignored_workspaces=ignored_workspaces,
         )
         tasks_map: dict[str, dict[str, Any]] = {}
         for chain in chain_data.get("chains") or []:
@@ -1867,11 +1935,11 @@ class TelemetryStore:
             ignored_workspaces=ignored_workspaces,
         )
         rv = self.runtime.data_version()
-        ck = (self.reader._snapshot_key, rv, cap)
-        cache_name = f"session_badges:{cap}"
+        ck = (snap["snapshotKey"], rv, cap)
         with self._lock:
-            cached = self._query_cache.get(cache_name)
+            cached = self._session_badge_cache.get(cap)
             if cached and cached[0] == ck:
+                self._session_badge_cache.move_to_end(cap)
                 return cached[1]
 
         pending_map = self.runtime.pending_counts_by_session()
@@ -1918,5 +1986,8 @@ class TelemetryStore:
             "sessions": sessions_map,
         }
         with self._lock:
-            self._query_cache[cache_name] = (ck, result)
+            self._session_badge_cache[cap] = (ck, result)
+            self._session_badge_cache.move_to_end(cap)
+            while len(self._session_badge_cache) > _MAX_SESSION_BADGE_CACHE:
+                self._session_badge_cache.popitem(last=False)
         return result

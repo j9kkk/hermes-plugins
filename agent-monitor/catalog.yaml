@@ -3,7 +3,7 @@ title: Agent Monitor
 repo: https://github.com/j9kkk/hermes-plugins
 subdir: agent-monitor
 sha: "0000000000000000000000000000000000000000"
-version: "1.7.0"
+version: "1.7.1"
 maintainer: j9kkk
 tier: community
 category: desktop
