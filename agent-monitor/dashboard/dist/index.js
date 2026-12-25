@@ -11,7 +11,9 @@
   }
 
   const React = SDK.React
+  const memo = React.memo || (c => c)
   const { useCallback, useEffect, useMemo, useRef, useState } = SDK.hooks
+  const useLayoutEffect = SDK.hooks.useLayoutEffect || useEffect
   const rawBasePath = typeof window !== 'undefined' && window.__HERMES_BASE_PATH__ ? String(window.__HERMES_BASE_PATH__) : ''
   const normalizedBasePath = rawBasePath ? (rawBasePath.startsWith('/') ? rawBasePath : '/' + rawBasePath).replace(/\/+$/, '') : ''
   const API_PREFIX = normalizedBasePath + '/api/plugins/agent-monitor'
@@ -72,13 +74,19 @@
       const clean = String(reqPath || '').startsWith('/') ? String(reqPath) : '/' + String(reqPath || '')
       const url = API_PREFIX + clean
       if (!opts) return SDK.fetchJSON(url)
-      const init = { method: opts.method || 'GET' }
-      if (opts.body !== undefined) {
-        init.headers = { 'Content-Type': 'application/json' }
-        init.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body)
+      const method = String(opts.method || 'GET').toUpperCase()
+      const init = { method }
+      if (method !== 'GET' && method !== 'HEAD') {
+        init.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {})
+        init.body = opts.body === undefined
+          ? '{}'
+          : (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body))
+      } else if (opts.headers) {
+        init.headers = opts.headers
       }
       return SDK.fetchJSON(url, init)
-    }
+    },
+    onEvent: typeof SDK.onEvent === 'function' ? SDK.onEvent.bind(SDK) : undefined,
   }
 
 // === module: ui-src/01-i18n.js ===
@@ -113,24 +121,58 @@ function toggleSharedLang() {
 
 const I18N = {
   en: {
-    subtitle: 'HERMES NATIVE · DIRECT RAW-DB TELEMETRY & COST LEDGER',
+    rawDbTag: 'Raw DB',
     viewHud: 'LIVE HUD',
     viewCost: 'COST LEDGER',
-    viewSettings: 'SETTINGS',
-    themeNative: '◐ Theme',
-    themeHud: '◈ Classic HUD',
+    viewSettings: 'Settings',
+    backToView: '← Back to {view}',
+    settingsPageTitle: 'Plugin Settings',
+    prefsBtnTitle: 'Display preferences (Theme · Currency · Language)',
+    prefsPopoverTitle: 'DISPLAY PREFERENCES',
+    prefsThemeLabel: 'Theme',
+    prefsThemeNative: 'Follow Host',
+    prefsThemeHud: 'Classic HUD',
+    prefsCurrencyLabel: 'Currency',
+    prefsLangLabel: 'Language',
+    settingsBtnTitle: 'Plugin Settings',
+    settingsBtnCloseTitle: 'Exit Settings',
+    settingsUnsavedTip: 'Unsaved changes in Settings',
+    versionBadgeTip: '{summary} · Click for version & build diagnostics',
+    brandHomeTip: 'Return to {view}',
+    refreshTooltip: 'Refresh raw Hermes DB cache',
     syncBtn: '↻ Refresh',
     syncing: '↻ Refreshing...',
     syncFailed: 'Refresh failed',
-    statusLive: 'RAW DB · LIVE',
-    statusHistory: 'RAW DB · {range}',
     statusApi404: 'API 404',
     statusVersionOld: 'BACKEND OUTDATED',
+    statusUiUpdate: 'UI UPDATE',
     statusOfflineShort: 'OFFLINE',
     statusDegraded: 'DEGRADED',
+    syncSyncedBadge: 'SYNCED',
+    hotReloadToast: 'Backend hot-reloaded ({build})',
+    reloadPageBtn: 'Reload Page',
+    syncWebStale: 'Server plugin updated to v{serverVer} ({serverUiBuild}), while this page is running v{uiVer} ({uiBuild}). Click Reload Page to load the latest UI.',
+    syncDesktopStaleRelease: 'Server is running v{serverVer} ({serverUiBuild}), while this Desktop copy is v{uiVer} ({uiBuild}). On the same machine, click "Use v{serverVer} in the app" or run Ctrl+K → Reload desktop plugins; on a remote Desktop, update the local plugin copy.',
+    syncDesktopStaleDev: 'Server UI build ({serverUiBuild}) differs from this Desktop copy ({uiBuild}) on v{uiVer}. Wait 1–2s for auto-reload, run Ctrl+K → Reload desktop plugins, or sync your remote Desktop copy.',
+    syncBackendBehind: 'Backend plugin ({serverVer}, API v{actual}) is older than this UI (v{uiVer}, API v{expected}). Update Agent Monitor in Hermes Plugins (hot-reloads automatically without restarting Hermes Gateway), then click Retry.',
+    buildIdentityTitle: 'PLUGIN VERSION & BUILD SYNC',
+    uiBuildLabel: 'UI BUILD',
+    apiBuildLabel: 'BACKEND BUILD',
+    backendLoadedAtLabel: 'BACKEND LOADED',
+    syncStatusLabel: 'SYNC STATUS',
     kpiScopeTip: 'Metrics reflect selected range ({range})',
-    kpiFiltered: 'FILTERED',
+    kpiCalls: 'CALLS',
+    kpiTokens: 'TOKENS',
+    kpiEstCost: 'EST. COST',
+    kpiApproved: 'APPROVED',
     costKpiTooltip: 'Switch to multi-dimensional Cost Ledger',
+    workerLabel: 'WORKER',
+    liveBadge: '● LIVE',
+    autoZoneBadge: 'AUTO ZONE',
+    callsPerMinShort: 'calls/m',
+    avgLatShort: 'avg lat',
+    blockedCountBadge: '{n} BLK',
+    untitledSession: 'Untitled session',
     projectAll: 'Project: All',
     providerAll: 'Vendor: All',
     modelAll: 'Model: All',
@@ -139,9 +181,11 @@ const I18N = {
     resetFilters: 'Reset',
     retryConnect: 'Retry',
     dismissBtn: 'Dismiss',
-    err404: 'Backend route {endpoint} returned 404. The Agent Monitor backend may be disabled or running an older version — enable/update the plugin and restart Hermes Gateway, then click Retry.',
-    errVersionDrift: 'Backend plugin API version (v{actual}) is older than this UI expects (v{expected}). Update the Agent Monitor backend plugin and restart Hermes Gateway to unlock all features.',
-    errGeneric: 'Monitor backend request failed ({endpoint}). Verify the Agent Monitor plugin is running and restart Hermes Gateway if needed.',
+    err404: 'Backend route {endpoint} returned 404. Agent Monitor may be disabled or not yet mounted — enable or update the plugin in Hermes Plugins (hot-reloads automatically, no Gateway restart required), then click Retry.',
+    err409: 'Request conflict on {endpoint}: resource state has already changed.',
+    err413: 'Request payload to {endpoint} exceeds the 2 MiB size limit.',
+    err415: 'Unsupported media type on {endpoint} (expected application/json).',
+    errGeneric: 'Monitor backend request failed ({endpoint}). Verify Agent Monitor is enabled in Hermes Plugins and the Dashboard API is reachable, then click Retry.',
     emptyGuide: 'Agent Monitor is ready (direct read-only raw Hermes DBs · zero duplication). Start any Hermes conversation or adjust the time range to inspect telemetry and costs.',
     gotIt: 'Dismiss',
     savedLabel: 'saved',
@@ -163,6 +207,7 @@ const I18N = {
     submitting: 'Sending...',
     approvalWaiting: 'APPROVAL · WAITING FOR DECISION',
     approvalFailed: 'Approval submission failed',
+    approvalAlreadyResolved: 'This approval was already resolved. List refreshed.',
     liveTasksTitle: 'LIVE TASKS & APPROVALS',
     modelMixTitle: 'MODEL MIX · VENDOR',
     tokensAndCost: 'TOKENS & COST',
@@ -180,14 +225,12 @@ const I18N = {
     settingsTabGuard: 'Guard & Approvals',
     settingsTabPricing: 'Model Pricing & FX',
     settingsTabSurfaces: 'UI Surfaces & Data Sources',
-    savePricingBtn: 'Save Pricing',
-    saveSettingsBtn: 'Save Settings',
+    saveBtn: 'Save',
     saving: 'Saving...',
     savedOk: '✓ Saved',
     recalculating: 'Applying...',
     saveFailed: 'Save failed',
     resetPatternsBtn: 'Reset Defaults',
-    addModelBtn: '+ Add Model',
     settingsStaleNotice: 'Backend settings changed while you were editing. Your unsaved edits were preserved.',
     reloadNow: 'Reload Latest',
     errInvalidNumber: 'Please enter valid non-negative numbers for all rate and FX fields.',
@@ -206,8 +249,8 @@ const I18N = {
     noToolCalls: 'No tool calls recorded for this session',
     currentSession: 'Focused session',
     pendingApprovalsHeader: 'Pending High-Risk Approvals',
-    statusOffline: 'Backend offline · Enable plugin & restart Gateway',
-    statusLegacyFallback: 'Legacy backend (no /live-pulse) · Showing 24h fallback',
+    statusOffline: 'Backend offline · Enable Agent Monitor in Plugins',
+    statusLegacyFallback: 'Older backend (no /live-pulse) · Showing 24h fallback',
     statusReady: 'Today',
     statusSession: 'Sess',
     openHudLink: 'LIVE HUD ↗',
@@ -295,6 +338,19 @@ const I18N = {
     openOriginalChat: 'Open original chat',
     noDeliverables: 'No deliverables in window',
     funnelDragHint: 'IN {inCount} → OUT {outCount} · Drag to rotate 3D funnel',
+    funnelCacheShort: 'Cache {pct}%',
+    funnelInShort: 'In {pct}%',
+    funnelOutShort: 'Out {pct}%',
+    funnelSessUnit: 'SESS',
+    funnelSpinReadout: 'SPIN {deg}°',
+    funnelSummaryLine: '{sess} SESS · {pct}% CACHE · {tools} TOOLS/CALL',
+    cacheHitFormulaTip: 'Prompt cache hit ratio: cacheRead / (input + cacheRead + cacheWrite)',
+    promptCacheBadge: 'PROMPT CACHE',
+    sessUnitShort: 'sess',
+    subUnitShort: 'sub',
+    sessionsPageRange: 'Showing {from}–{to} of {total}',
+    prevPageBtn: '← Prev',
+    nextPageBtn: 'Next →',
     // Cost Ledger (06-page.js)
     costTotalTitle: 'TOTAL COST',
     pricedSuffix: '{pct}% PRICED',
@@ -355,14 +411,153 @@ const I18N = {
     timeoutBlock: 'block — Block command on timeout',
     retentionLabel: 'Live Trace & Sandbox Retention (days, raw ledger unaffected)',
     regexPatternsTitle: 'HIGH-RISK REGEX PATTERNS (ONE PER LINE)',
-    fxRateLabel: 'FX USD→CNY:',
     thCanonicalModel: 'Canonical Model',
     thVendor: 'Vendor',
+    thUsage: 'History Usage',
     thInputRate: 'Input ($/1M)',
     thOutputRate: 'Output ($/1M)',
     thCacheRead: 'Cache Read',
     thCacheWrite: 'Cache Write',
     thNote: 'Note',
+    thRowActions: 'Actions',
+    // Pricing v2 UI
+    prSaveCountBtn: 'Save Pricing ({n})',
+    prNoPendingChanges: 'No Unsaved Changes',
+    prDiscardChanges: 'Discard',
+    prFxCardTitle: 'EXCHANGE RATE (USD → CNY)',
+    prFxPreviewHint: '$1 / 1M tok ≈ ¥{cny} / 1M tok',
+    prFxFetchBtn: '↻ Fetch Live FX',
+    prFxFetching: 'Fetching FX...',
+    prFxFetchedBanner: 'Live rate: 1 USD = ¥{rate} ({source})',
+    prFxApplyNow: 'Apply Now',
+    prFxStageToDraft: 'Stage in Draft',
+    prFxResetBtn: 'Reset',
+    prFxSrcBuiltin: 'Built-in Default',
+    prFxSrcManual: 'Manual',
+    prChCardTitle: 'CHANNEL MULTIPLIERS',
+    prChHelpText: 'Billing factor (1.0 = list price, 0.5 = 50% off, 0 = free; matched by billing_provider)',
+    prChExpandAll: 'Show All ({n})',
+    prChCollapse: 'Compact',
+    prChAddBtn: '+ Channel',
+    prChResetAll: 'Reset 1.0',
+    prChNamePh: 'channel (e.g. oneapi)',
+    prChObservedTip: 'Observed in Hermes history',
+    prUnmatchedBanner: 'Found {n} model(s) used in history with no pricing (currently $0):',
+    prUnmatchedSugTag: 'cache hint',
+    prSearchPh: 'Search model / vendor / note (press /)...',
+    prVendorAll: 'All Vendors ({n})',
+    prFilterAll: 'All ({n})',
+    prFilterUsed: 'Used ({n})',
+    prFilterCustom: 'Modified / Custom ({n})',
+    prFilterTiered: 'Tiered ({n})',
+    prSortUsage: 'Sort: Usage / Spend',
+    prSortModel: 'Sort: Model (A–Z)',
+    prSortVendor: 'Sort: Vendor',
+    prSortInput: 'Sort: Input Rate',
+    prSortOutput: 'Sort: Output Rate',
+    prSortCacheRead: 'Sort: Cache Read',
+    prSortCacheWrite: 'Sort: Cache Write',
+    prShowCnySub: '¥ Preview',
+    prAddModelToggle: '+ Add Model',
+    prSyncCatalogBtn: '↻ Sync Catalog',
+    prExportBtn: 'Export',
+    prImportBtn: 'Import',
+    prResetAllBtn: 'Reset All',
+    prResetAllConfirm: 'Confirm Reset All?',
+    prCancelBtn: 'Cancel',
+    prAddCardTitle: 'ADD / OVERRIDE CUSTOM MODEL',
+    prAddHint: 'Added models join your unsaved draft — click Save Pricing in the top-right to persist and recalculate history.',
+    prFieldModelKey: 'Canonical Model Key',
+    prFieldVendor: 'Vendor',
+    prFieldNote: 'Note',
+    prFieldInput: 'Input ($/1M)',
+    prFieldOutput: 'Output ($/1M)',
+    prFieldCacheRead: 'Cache Read ($/1M)',
+    prFieldCacheWrite: 'Cache Write ($/1M)',
+    prAddConfirmBtn: 'Add to Catalog',
+    prBadgeOverride: 'Modified',
+    prBadgeCustom: 'Custom',
+    prBadgeSynced: 'Synced',
+    prBadgeTiered: 'Tiered',
+    prBadgeDirty: 'Unsaved',
+    prTieredTip: 'Date-tiered official pricing ({tiers}). Editing rates converts this model to flat pricing.',
+    prOfficialLinkTip: 'Open official pricing documentation',
+    prRowResetTip: 'Reset this model to built-in default',
+    prRowDeleteTip: 'Delete custom/synced model',
+    prEmptyMatch: 'No models match your search or filter criteria.',
+    prFooterSummary: 'Showing {shown} of {total} models · Base unit: USD / 1M tokens',
+    prSyncModalTitle: 'Sync Model Pricing Catalog',
+    prSyncSourceLabel: 'Select Pricing Data Source',
+    prSrcHermesCache: 'Hermes Local Cache (Recommended · Zero Network)',
+    prSrcHermesCacheAvail: 'Local cache ready ({ts})',
+    prSrcHermesCacheMissing: 'Local cache file not found',
+    prSrcModelsDev: 'Models.dev API (Official List · Online)',
+    prSrcOpenRouter: 'OpenRouter API (Fastest New Models · Online)',
+    prSrcLiteLLM: 'LiteLLM Catalog (Widest Coverage · Online)',
+    prSrcCustomUrl: 'Custom HTTPS JSON URL (Online)',
+    prCustomUrlPh: 'https://example.com/pricing.json',
+    prSyncPreviewBtn: 'Fetch & Preview Diff',
+    prSyncPreviewing: 'Fetching & comparing...',
+    prSyncSummary: 'Fetched {fetched} · Price updates {updated} · New {added} · Locked {locked} · Unchanged {unchanged}',
+    prSyncTabUpdated: 'Updates ({n})',
+    prSyncTabAdded: 'New Models ({n})',
+    prSyncTabLocked: 'User Locked ({n})',
+    prSyncSearchPh: 'Filter diff by model or vendor...',
+    prSyncSelectVisible: 'Select Visible',
+    prSyncClearSelection: 'Clear Selection',
+    prSyncOverwriteLocked: 'Also overwrite user-locked models',
+    prSyncLockedDisabledTip: 'Enable "Also overwrite user-locked models" below to select locked entries',
+    prSyncDirtyWarn: 'You have {n} unsaved edit(s) in the pricing table. Save or discard them before applying a catalog sync so nothing is lost.',
+    prSyncApplyBtn: 'Apply Selected ({n})',
+    prSyncApplying: 'Applying...',
+    prSyncNoItems: 'No items in this category.',
+    prSyncDoneMsg: 'Synced {applied} model(s) (skipped {skipped} locked)',
+    prSyncUsedBadge: 'Used',
+    prSyncUnmatchedBadge: 'Unpriced',
+    prSyncShowMore: 'Show +{n} more ({remaining} left)',
+    prSyncShowAll: 'Show all ({total})',
+    prSyncNewBadge: 'NEW',
+    prSyncMetaLabel: 'Sync: {source} ({count}) · {date}',
+    diagSourceOfTruth: 'SOURCE OF TRUTH · ZERO TELEMETRY.DB',
+    diagProfiles: 'PROFILES (state.db)',
+    diagKanbanBoards: 'KANBAN BOARDS',
+    diagUsageRows: '{n} usage rows',
+    diagRawDbSize: 'RAW HERMES DB SIZE',
+    diagBuildMs: 'build {ms} ms',
+    diagRuntimeDb: 'RUNTIME.DB (CONTROL)',
+    diagRuntimeCounts: 'ask:{ask} tr:{tr} sb:{sb}',
+    sessTokenBreakdown: 'in {inTok} / cache {cacheTok} / out {outTok}',
+    unsavedNavTitle: 'Unsaved Changes in Settings',
+    unsavedNavMsg: 'You have unsaved edits in Settings. Leave without saving or stay to save them?',
+    unsavedNavStay: 'Stay & Edit',
+    unsavedNavLeave: 'Discard & Leave',
+    ariaClosePopover: 'Close',
+    ariaRefreshNow: 'Refresh raw Hermes data',
+    ariaFilterProject: 'Filter by project',
+    ariaFilterVendor: 'Filter by vendor',
+    ariaFilterModel: 'Filter by model',
+    ariaFilterAgent: 'Filter by agent',
+    ariaSearchFilter: 'Search tasks, prompts, commands',
+    ariaFxRate: 'USD to CNY exchange rate',
+    ariaLivePushTip: 'Event bridge subscription active',
+    cmdOpenHud: 'Agent Monitor: Open Live HUD',
+    cmdOpenCost: 'Agent Monitor: Open Cost Ledger',
+    cmdOpenSettings: 'Agent Monitor: Open Settings (Guard & Pricing)',
+    cmdToggleCurrency: 'Agent Monitor: Toggle Currency (USD / CNY)',
+    cmdToggleLang: 'Agent Monitor: Switch Language (EN / ZH)',
+    cmdSyncHermes: 'Agent Monitor: Refresh Raw Hermes Data',
+    prImportModalTitle: 'Import Pricing JSON',
+    prImportHint: 'Choose a previously exported pricing JSON file or paste JSON below. Existing pricing will be replaced after strict validation.',
+    prImportChooseFile: 'Choose .json File',
+    prImportApplyBtn: 'Validate & Import',
+    prImportErrJson: 'Invalid JSON syntax.',
+    prImportErrRead: 'Failed to read the selected JSON file.',
+    prImportErrSize: 'Selected file exceeds the 2 MiB size limit.',
+    prExportDone: 'Exported pricing JSON',
+    prErrChannelEmpty: 'Channel name must be non-empty.',
+    prErrDuplicateChannel: 'Channel "{name}" already exists.',
+    prErrNoBuiltinChannels: 'Built-in channel list unavailable; reload pricing settings before resetting.',
+    prErrModelKeyEmpty: 'Please enter a valid model key.',
     desktopSurfacesCardTitle: 'HERMES DESKTOP UI SURFACES',
     webSurfacesHiddenHint: 'Desktop statusbar, Kanban badges, and sidebar session tags are available in Hermes Desktop.',
     toggleStatusbarChip: 'Statusbar live cost & approval chip',
@@ -379,8 +574,9 @@ const I18N = {
     sbTokens: 'TOKENS',
     sbApiCalls: 'API CALLS',
     sbSessions: 'SESSIONS',
-    sbOfflineBanner: 'Backend unreachable ({detail}). Enable Agent Monitor and restart Hermes Gateway.',
-    sbLegacyBanner: 'Backend API outdated — showing 24h fallback. Restart Gateway to enable live pulse.',
+    sbOfflineBanner: 'Backend unreachable ({detail}). Enable or update Agent Monitor in Plugins (hot-reloads automatically, no Gateway restart needed).',
+    sbLegacyBanner: 'Backend API is older than this UI — showing 24h fallback. Update Agent Monitor in Plugins (no Gateway restart needed).',
+    sbUiStaleHint: 'UI build differs from server ({serverUiBuild}). Reload desktop plugins or sync your local copy.',
     sbApprovalFailed: 'Approval submission failed',
     sbSyncFailed: 'Agent Monitor refresh failed',
     sbRefreshedMsg: 'Refreshed {calls} API calls ({ms}ms)',
@@ -396,24 +592,58 @@ const I18N = {
     unmappedGeneral: 'General',
   },
   zh: {
-    subtitle: 'HERMES 原生 · 原始库直读遥测与多维成本账本',
-    viewHud: 'LIVE HUD',
-    viewCost: 'COST 账本',
-    viewSettings: 'SETTINGS 配置',
-    themeNative: '◐ 跟随主题',
-    themeHud: '◈ 经典 HUD',
+    rawDbTag: '原始库直读',
+    viewHud: '实时看板',
+    viewCost: '成本账本',
+    viewSettings: '插件设置',
+    backToView: '← 返回{view}',
+    settingsPageTitle: '插件设置',
+    prefsBtnTitle: '显示偏好（主题 · 货币 · 语言）',
+    prefsPopoverTitle: '显示偏好',
+    prefsThemeLabel: '外观主题',
+    prefsThemeNative: '跟随主题',
+    prefsThemeHud: '经典 HUD',
+    prefsCurrencyLabel: '计价货币',
+    prefsLangLabel: '界面语言',
+    settingsBtnTitle: '插件设置',
+    settingsBtnCloseTitle: '退出设置并返回',
+    settingsUnsavedTip: '设置中有未保存的修改',
+    versionBadgeTip: '{summary} · 点击查看版本与双端构建诊断',
+    brandHomeTip: '返回{view}',
+    refreshTooltip: '刷新原始库缓存',
     syncBtn: '↻ 刷新缓存',
     syncing: '↻ 刷新中...',
     syncFailed: '刷新失败',
-    statusLive: 'RAW DB · LIVE',
-    statusHistory: 'RAW DB · {range}',
     statusApi404: 'API 404',
     statusVersionOld: '后端版本滞后',
+    statusUiUpdate: '界面有更新',
     statusOfflineShort: '后端离线',
     statusDegraded: '降级模式',
+    syncSyncedBadge: '已同步',
+    hotReloadToast: '后端已热更新 ({build})',
+    reloadPageBtn: '立即刷新',
+    syncWebStale: '服务端插件已更新至 v{serverVer}（{serverUiBuild}），当前页面仍为 v{uiVer}（{uiBuild}）。点击「立即刷新」即可加载最新界面。',
+    syncDesktopStaleRelease: '服务端已运行 v{serverVer}（{serverUiBuild}），当前 Desktop 前端为 v{uiVer}（{uiBuild}）。本机可在插件页点击「Use v{serverVer} in the app」或按 Ctrl+K 执行 Reload desktop plugins；跨机 Desktop 请同步更新本地插件副本。',
+    syncDesktopStaleDev: '同版本 v{uiVer} 下服务端前端构建（{serverUiBuild}）与当前 Desktop 副本（{uiBuild}）不一致。本地可等待 1–2 秒自动热重载或按 Ctrl+K → Reload desktop plugins；跨机开发请运行同步脚本。',
+    syncBackendBehind: '后端插件（{serverVer}，API v{actual}）低于当前前端所需版本（v{uiVer}，API v{expected}）。请在 Hermes 插件页更新 Agent Monitor（自动热重载生效，无需重启 Hermes Gateway），完成后点击重试。',
+    buildIdentityTitle: '插件版本与双端构建指纹',
+    uiBuildLabel: '前端构建 (UI)',
+    apiBuildLabel: '后端构建 (API)',
+    backendLoadedAtLabel: '后端热加载时间',
+    syncStatusLabel: '双端同步状态',
     kpiScopeTip: '当前顶栏汇总口径：{range}',
-    kpiFiltered: '已筛选',
+    kpiCalls: '调用次数',
+    kpiTokens: 'TOKEN 量',
+    kpiEstCost: '估算成本',
+    kpiApproved: '自动放行',
     costKpiTooltip: '点击切换多维成本账本',
+    workerLabel: '工作节点',
+    liveBadge: '● 实时',
+    autoZoneBadge: '自动放行区',
+    callsPerMinShort: '调用/分',
+    avgLatShort: '均延迟',
+    blockedCountBadge: '{n} 拦截',
+    untitledSession: '未命名会话',
     projectAll: '项目: 全部',
     providerAll: '厂商: 全部',
     modelAll: '模型: 全部',
@@ -422,9 +652,11 @@ const I18N = {
     resetFilters: '重置筛选',
     retryConnect: '重试连接',
     dismissBtn: '关闭',
-    err404: '后端接口 {endpoint} 返回 404。可能是 Agent Monitor 插件未启用，或内存中的后端路由版本滞后。请更新/启用插件并重启 Hermes Gateway 后点击重试。',
-    errVersionDrift: '后端插件 API 版本 (v{actual}) 低于前端所需版本 (v{expected})，部分新功能不可用。请更新后端插件并重启 Hermes Gateway。',
-    errGeneric: '监控后端请求失败（{endpoint}），请确认 Agent Monitor 插件运行正常，必要时重启 Hermes Gateway。',
+    err404: '后端接口 {endpoint} 返回 404。可能是 Agent Monitor 插件未启用或尚未完成热挂载，请在 Hermes 插件页启用/更新插件（自动热重载，无需重启 Hermes Gateway）后点击重试。',
+    err409: '接口 {endpoint} 请求冲突：目标状态已发生变更。',
+    err413: '发送到 {endpoint} 的请求体超过 2 MiB 大小限制。',
+    err415: '接口 {endpoint} 不支持的媒体类型（需要 application/json）。',
+    errGeneric: '监控后端请求失败（{endpoint}），请确认 Agent Monitor 插件已启用且 Dashboard API 可达后点击重试。',
     emptyGuide: 'Agent Monitor 已就绪（直读 Hermes 原始 SQLite · 零历史数据副本）。发起任意对话或切换时间范围即可实时查看遥测与成本账本。',
     gotIt: '知道了',
     savedLabel: '省',
@@ -446,6 +678,7 @@ const I18N = {
     submitting: '提交中...',
     approvalWaiting: 'APPROVAL · 等待确认',
     approvalFailed: '审批提交失败',
+    approvalAlreadyResolved: '该审批已被其他端处理或超时，已自动刷新列表。',
     liveTasksTitle: 'LIVE TASKS · 任务流与审批',
     modelMixTitle: 'MODEL MIX · 厂商分布',
     tokensAndCost: 'TOKEN 与费用',
@@ -463,14 +696,12 @@ const I18N = {
     settingsTabGuard: '审批与安全守护',
     settingsTabPricing: '模型价目与汇率',
     settingsTabSurfaces: '界面集成与数据源',
-    savePricingBtn: '保存价目表',
-    saveSettingsBtn: '保存插件配置',
+    saveBtn: '保存',
     saving: '保存中...',
     savedOk: '✓ 已保存生效',
     recalculating: '实时生效中...',
     saveFailed: '保存失败',
     resetPatternsBtn: '恢复默认规则',
-    addModelBtn: '+ 添加自定义模型',
     settingsStaleNotice: '编辑期间检测到后端配置变更，已保留你的未保存修改。',
     reloadNow: '重新加载',
     errInvalidNumber: '汇率与各项单价必须为有效的非负数字。',
@@ -489,8 +720,8 @@ const I18N = {
     noToolCalls: '该会话暂无工具调用记录',
     currentSession: '当前会话',
     pendingApprovalsHeader: '待审批高危命令',
-    statusOffline: '后端未挂载 · 请启用插件并重启 Gateway',
-    statusLegacyFallback: '后端版本滞后（无 /live-pulse）· 展示 24h 降级数据',
+    statusOffline: '后端未挂载 · 请在插件页启用 Agent Monitor',
+    statusLegacyFallback: '后端版本较旧（无 /live-pulse）· 展示 24h 降级数据',
     statusReady: '今日',
     statusSession: '会话',
     openHudLink: 'HUD ↗',
@@ -578,6 +809,19 @@ const I18N = {
     openOriginalChat: '打开原对话',
     noDeliverables: '当前窗口暂无交付记录',
     funnelDragHint: 'IN {inCount} → OUT {outCount} · 拖拽旋转 3D 漏斗',
+    funnelCacheShort: '缓存 {pct}%',
+    funnelInShort: '输入 {pct}%',
+    funnelOutShort: '输出 {pct}%',
+    funnelSessUnit: '会话',
+    funnelSpinReadout: '旋转 {deg}°',
+    funnelSummaryLine: '{sess} 会话 · {pct}% 缓存 · {tools} 工具/次',
+    cacheHitFormulaTip: '提示词缓存命中率：cacheRead / (input + cacheRead + cacheWrite)',
+    promptCacheBadge: '提示词缓存',
+    sessUnitShort: '会话',
+    subUnitShort: '子卡',
+    sessionsPageRange: '显示第 {from}–{to} 条 / 共 {total} 条',
+    prevPageBtn: '← 上一页',
+    nextPageBtn: '下一页 →',
     // Cost Ledger (06-page.js)
     costTotalTitle: 'TOTAL COST · 总成本',
     pricedSuffix: '{pct}% 已定价',
@@ -638,14 +882,153 @@ const I18N = {
     timeoutBlock: 'block — 超时默认拒绝',
     retentionLabel: '实时日志留存天数（Trace / Sandbox，不影响原始账本）',
     regexPatternsTitle: '高危命令正则规则（每行一条）',
-    fxRateLabel: '汇率 USD→CNY:',
     thCanonicalModel: '标准模型名',
     thVendor: '厂商',
+    thUsage: '历史用量',
     thInputRate: 'Input ($/1M)',
     thOutputRate: 'Output ($/1M)',
     thCacheRead: 'Cache Read',
     thCacheWrite: 'Cache Write',
     thNote: '说明',
+    thRowActions: '操作',
+    // Pricing v2 UI
+    prSaveCountBtn: '保存价目表 ({n})',
+    prNoPendingChanges: '无未保存修改',
+    prDiscardChanges: '放弃修改',
+    prFxCardTitle: '汇率配置（USD → CNY）',
+    prFxPreviewHint: '$1 / 1M tok ≈ ¥{cny} / 1M tok',
+    prFxFetchBtn: '↻ 获取最新汇率',
+    prFxFetching: '获取汇率中...',
+    prFxFetchedBanner: '实时汇率：1 USD = ¥{rate}（{source}）',
+    prFxApplyNow: '立即应用',
+    prFxStageToDraft: '填入草稿',
+    prFxResetBtn: '恢复默认',
+    prFxSrcBuiltin: '内置默认',
+    prFxSrcManual: '手动设置',
+    prChCardTitle: '渠道价格倍率（Channel Multipliers）',
+    prChHelpText: '计费系数（1.0 = 原价，0.5 = 5折，0 = 免费；按 billing_provider 匹配）',
+    prChExpandAll: '展开全部 ({n})',
+    prChCollapse: '收起次要',
+    prChAddBtn: '+ 渠道',
+    prChResetAll: '全部重置 1.0',
+    prChNamePh: '渠道名 (如 oneapi)',
+    prChObservedTip: '历史调用中出现过该渠道',
+    prUnmatchedBanner: '发现 {n} 个历史已使用但未定价的模型（当前按 $0 计费）：',
+    prUnmatchedSugTag: '含缓存建议价',
+    prSearchPh: '搜索模型名 / 厂商 / 说明（按 / 聚焦）...',
+    prVendorAll: '全部厂商 ({n})',
+    prFilterAll: '全部 ({n})',
+    prFilterUsed: '已使用 ({n})',
+    prFilterCustom: '已修改 / 自定义 ({n})',
+    prFilterTiered: '阶梯价 ({n})',
+    prSortUsage: '排序：常用 / 花费优先',
+    prSortModel: '排序：模型名 (A–Z)',
+    prSortVendor: '排序：厂商',
+    prSortInput: '排序：Input 单价',
+    prSortOutput: '排序：Output 单价',
+    prSortCacheRead: '排序：Cache Read',
+    prSortCacheWrite: '排序：Cache Write',
+    prShowCnySub: '¥ 折算',
+    prAddModelToggle: '+ 添加模型',
+    prSyncCatalogBtn: '↻ 同步价目',
+    prExportBtn: '导出',
+    prImportBtn: '导入',
+    prResetAllBtn: '重置全部',
+    prResetAllConfirm: '确认重置全部？',
+    prCancelBtn: '取消',
+    prAddCardTitle: '添加 / 覆盖自定义模型',
+    prAddHint: '添加后将进入待保存草稿，点击右上角「保存价目表」立即持久化并重算历史成本。',
+    prFieldModelKey: '标准模型 Key',
+    prFieldVendor: '厂商 Vendor',
+    prFieldNote: '说明备注',
+    prFieldInput: 'Input ($/1M)',
+    prFieldOutput: 'Output ($/1M)',
+    prFieldCacheRead: 'Cache Read ($/1M)',
+    prFieldCacheWrite: 'Cache Write ($/1M)',
+    prAddConfirmBtn: '添加到价目表',
+    prBadgeOverride: '已修改',
+    prBadgeCustom: '自定义',
+    prBadgeSynced: '已同步',
+    prBadgeTiered: '阶梯价',
+    prBadgeDirty: '待保存',
+    prTieredTip: '官方日期阶梯价（{tiers}）。修改任意单价将转为固定单价。',
+    prOfficialLinkTip: '打开官方定价文档核对',
+    prRowResetTip: '恢复该模型为内置官方默认价',
+    prRowDeleteTip: '删除该自定义/同步模型',
+    prEmptyMatch: '没有符合当前搜索或筛选条件的模型。',
+    prFooterSummary: '当前显示 {shown} / 共 {total} 个模型 · 基准价单位：USD / 1M tokens',
+    prSyncModalTitle: '同步模型价目表',
+    prSyncSourceLabel: '选择价目数据源',
+    prSrcHermesCache: 'Hermes 本地缓存（推荐 · 零外网）',
+    prSrcHermesCacheAvail: '本地缓存可用（{ts}）',
+    prSrcHermesCacheMissing: '未检测到本地缓存文件',
+    prSrcModelsDev: 'Models.dev API（官方牌价 · 在线）',
+    prSrcOpenRouter: 'OpenRouter API（新模型最快 · 在线）',
+    prSrcLiteLLM: 'LiteLLM Catalog（覆盖最广 · 在线）',
+    prSrcCustomUrl: '自定义 HTTPS JSON 地址（在线）',
+    prCustomUrlPh: 'https://example.com/pricing.json',
+    prSyncPreviewBtn: '拉取并预览差异',
+    prSyncPreviewing: '正在拉取并对比...',
+    prSyncSummary: '拉取 {fetched} 条 · 价格更新 {updated} · 新增 {added} · 用户锁定 {locked} · 无变化 {unchanged}',
+    prSyncTabUpdated: '价格更新 ({n})',
+    prSyncTabAdded: '新增模型 ({n})',
+    prSyncTabLocked: '用户锁定跳过 ({n})',
+    prSyncSearchPh: '按模型名或厂商筛选差异项...',
+    prSyncSelectVisible: '全选当前列表',
+    prSyncClearSelection: '清空勾选',
+    prSyncOverwriteLocked: '同时覆盖用户手动锁定的模型',
+    prSyncLockedDisabledTip: '请先勾选下方「同时覆盖用户手动锁定的模型」后再选择锁定项',
+    prSyncDirtyWarn: '当前价目表存在 {n} 项未保存草稿。请先保存或放弃草稿后再应用同步，避免本地修改丢失。',
+    prSyncApplyBtn: '应用已勾选 ({n} 项)',
+    prSyncApplying: '正在应用...',
+    prSyncNoItems: '当前分类下暂无差异项。',
+    prSyncDoneMsg: '已同步 {applied} 个模型（跳过 {skipped} 个锁定项）',
+    prSyncUsedBadge: '已使用',
+    prSyncUnmatchedBadge: '未定价',
+    prSyncShowMore: '加载更多 +{n} 项（剩余 {remaining}）',
+    prSyncShowAll: '显示全部 ({total})',
+    prSyncNewBadge: '新增',
+    prSyncMetaLabel: '同步来源：{source}（{count} 项）· {date}',
+    diagSourceOfTruth: '单一真相源 · 零冗余库',
+    diagProfiles: 'PROFILES（state.db）',
+    diagKanbanBoards: '看板数量',
+    diagUsageRows: '{n} 条用量记录',
+    diagRawDbSize: '原始库体积',
+    diagBuildMs: '构建耗时 {ms} ms',
+    diagRuntimeDb: '控制库 (runtime.db)',
+    diagRuntimeCounts: '审批:{ask} 追踪:{tr} 沙箱:{sb}',
+    sessTokenBreakdown: '输入 {inTok} / 缓存 {cacheTok} / 输出 {outTok}',
+    unsavedNavTitle: '设置中有未保存的修改',
+    unsavedNavMsg: '当前设置包含未保存的修改，要放弃并离开，还是留在当前页面继续编辑？',
+    unsavedNavStay: '留下继续编辑',
+    unsavedNavLeave: '放弃并离开',
+    ariaClosePopover: '关闭',
+    ariaRefreshNow: '刷新 Hermes 原始数据',
+    ariaFilterProject: '按项目筛选',
+    ariaFilterVendor: '按厂商筛选',
+    ariaFilterModel: '按模型筛选',
+    ariaFilterAgent: '按 Agent 筛选',
+    ariaSearchFilter: '搜索任务、提示词或命令',
+    ariaFxRate: 'USD 到 CNY 汇率',
+    ariaLivePushTip: '实时事件桥接已订阅',
+    cmdOpenHud: 'Agent Monitor：打开实时看板',
+    cmdOpenCost: 'Agent Monitor：打开成本账本',
+    cmdOpenSettings: 'Agent Monitor：打开插件设置（守护与价目）',
+    cmdToggleCurrency: 'Agent Monitor：切换货币（USD / CNY）',
+    cmdToggleLang: 'Agent Monitor：切换语言（EN / ZH）',
+    cmdSyncHermes: 'Agent Monitor：刷新 Hermes 原始数据',
+    prImportModalTitle: '导入价目表 JSON',
+    prImportHint: '选择此前导出的价目表 JSON 文件，或在下方粘贴 JSON。经严格校验后将替换当前配置并重算历史成本。',
+    prImportChooseFile: '选择 .json 文件',
+    prImportApplyBtn: '校验并导入',
+    prImportErrJson: 'JSON 格式解析失败，请检查语法。',
+    prImportErrRead: '读取所选 JSON 文件失败。',
+    prImportErrSize: '所选文件超过 2 MiB 大小限制。',
+    prExportDone: '已导出价目表 JSON',
+    prErrChannelEmpty: '渠道名称不能为空。',
+    prErrDuplicateChannel: '渠道「{name}」已存在。',
+    prErrNoBuiltinChannels: '内置渠道列表不可用，请重新加载价目表后再重置。',
+    prErrModelKeyEmpty: '请输入有效的标准模型 Key。',
     desktopSurfacesCardTitle: 'HERMES 桌面原生界面集成开关',
     webSurfacesHiddenHint: '状态栏胶囊、看板成本徽章与侧边栏会话标签仅在 Hermes Desktop 客户端生效。',
     toggleStatusbarChip: '底部状态栏实时花费胶囊',
@@ -662,8 +1045,9 @@ const I18N = {
     sbTokens: 'TOKEN',
     sbApiCalls: 'API 调用',
     sbSessions: '活跃会话',
-    sbOfflineBanner: '后端暂不可达（{detail}）。请启用 Agent Monitor 插件并重启 Hermes Gateway。',
-    sbLegacyBanner: '后端 API 版本滞后，当前展示 24h 降级快照。重启 Gateway 以启用实时推送。',
+    sbOfflineBanner: '后端暂不可达（{detail}）。请在插件页启用或更新 Agent Monitor（自动热重载，无需重启 Hermes Gateway）。',
+    sbLegacyBanner: '后端 API 版本较旧，当前展示 24h 降级快照。请在插件页更新 Agent Monitor（无需重启 Gateway）。',
+    sbUiStaleHint: '前端构建与服务端（{serverUiBuild}）不一致，可执行 Reload desktop plugins 或同步本地副本。',
     sbApprovalFailed: '审批提交失败',
     sbSyncFailed: 'Agent Monitor 刷新失败',
     sbRefreshedMsg: '已刷新 {calls} 次 API 调用 ({ms}ms)',
@@ -685,7 +1069,7 @@ function tr(key, lang, vars) {
   let text = dict[key] ?? I18N.en[key] ?? key
   if (vars && typeof vars === 'object') {
     for (const [k, v] of Object.entries(vars)) {
-      text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v ?? ''))
+      text = text.split(`{${k}}`).join(String(v ?? ''))
     }
   }
   return text
@@ -785,12 +1169,21 @@ const SCOPED_CSS = `
   color: var(--am-text);
   font-family: var(--am-sans);
   font-size: 12px;
-  min-height: calc(100vh - 64px);
+  min-height: calc(100vh - 64px); overflow-x: hidden; overflow-y: auto;
   width: 100%;
-  overflow: hidden;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+}
+.am-root button:focus-visible,
+.am-root a:focus-visible,
+.am-root [role="button"]:focus-visible,
+.am-root [tabindex="0"]:focus-visible,
+.am-root select:focus-visible,
+.am-root input:focus-visible,
+.am-root textarea:focus-visible {
+  outline: 2px solid var(--am-accent);
+  outline-offset: 2px;
 }
 .am-win-spacer {
   flex-shrink: 0;
@@ -813,7 +1206,7 @@ const SCOPED_CSS = `
 .am-root[data-has-win-spacer="1"] .am-body {
   padding-top: 6px;
 }
-.am-bar button, .am-bar input, .am-bar select, .am-bar .am-kpi-cost,
+.am-bar button, .am-bar input, .am-bar select, .am-bar .am-kpi-cost, .am-bar .am-brand-home,
 .am-filters button, .am-filters input, .am-filters select {
   -webkit-app-region: no-drag;
 }
@@ -862,34 +1255,59 @@ const SCOPED_CSS = `
 
 .am-root * { box-sizing: border-box; }
 .am-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap;
-  padding: 8px 12px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
-  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap;
+  padding: 7px 12px; min-height: 46px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
+  flex-shrink: 0; position: relative;
 }
 .am-brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 auto; }
-.am-brand-text { min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
+.am-brand-home {
+  display: inline-flex; align-items: center; gap: 9px; min-width: 0;
+  background: transparent; border: none; padding: 0; margin: 0; text-align: left; color: inherit;
+}
+.am-brand-home.clickable { cursor: pointer; }
+.am-brand-home.clickable:hover .am-title { color: var(--am-accent); }
+.am-brand-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.am-brand-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: nowrap; }
 .am-badge {
   width: 30px; height: 30px; border-radius: 7px;
   background: var(--am-accent-soft); color: var(--am-accent); border: 1px solid var(--am-accent-border);
   font-family: var(--am-mono); font-weight: 700; font-size: 12px;
-  display: grid; place-items: center; flex-shrink: 0;
+  display: grid; place-items: center; flex-shrink: 0; transition: border-color .14s ease, background .14s ease;
 }
+.am-brand-home.clickable:hover .am-badge { border-color: var(--am-accent); }
 .am-root[data-theme="hud"] .am-badge {
   border-radius: 5px; border: none;
   background: linear-gradient(135deg, #ff7a33, #c2410c); color: #120905; font-weight: 800; font-size: 13px;
   box-shadow: 0 0 16px rgba(255, 107, 43, 0.32);
 }
-.am-sub {
-  font-family: var(--am-sans); font-size: 10px; color: var(--am-text-dim); letter-spacing: .01em;
-  display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; min-width: 0;
-}
-.am-sub-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.am-root[data-theme="hud"] .am-sub { font-family: var(--am-mono); font-size: 9px; letter-spacing: .05em; }
 .am-title {
-  font-family: var(--am-sans); font-size: 14px; font-weight: 600; letter-spacing: -.01em; margin-top: 1px; color: var(--am-text);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--am-sans); font-size: 13.5px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; color: var(--am-text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .14s ease;
 }
 .am-root[data-theme="hud"] .am-title { font-family: var(--am-mono); font-weight: 700; letter-spacing: .04em; }
+.am-ver-pill {
+  display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px;
+  border-radius: 999px; border: 1px solid var(--am-border); background: var(--am-surface-2); color: var(--am-text-2);
+  font-family: var(--am-mono); font-size: 10px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
+  cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: all .14s ease;
+}
+.am-ver-pill:hover { border-color: var(--am-border-hi); color: var(--am-text); background: var(--am-surface-hover); }
+.am-ver-pill.is-err { border-color: var(--am-red-border); background: var(--am-red-soft); color: var(--am-red); }
+.am-ver-pill.is-warn { border-color: var(--am-amber-border); background: var(--am-amber-soft); color: var(--am-amber); }
+.am-ver-pill.is-info { border-color: var(--am-accent-border); background: var(--am-accent-soft); color: var(--am-accent); }
+.am-root[data-theme="hud"] .am-ver-pill { border-radius: 2px; border-color: var(--am-border-hi); background: rgba(255, 107, 43, 0.08); }
+.am-sub {
+  font-family: var(--am-mono); font-size: 10px; color: var(--am-text-dim); letter-spacing: .01em; line-height: 1.25;
+  display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; min-width: 0;
+}
+.am-sub-host { color: var(--am-accent-bright); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.am-sub-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.am-hud-clock { color: var(--am-text-2); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+.am-root[data-theme="hud"] .am-sub { font-size: 9.5px; letter-spacing: .04em; }
+.am-bar-right {
+  display: flex; align-items: center; gap: 12px; font-family: var(--am-mono); font-variant-numeric: tabular-nums;
+  flex-wrap: nowrap; flex-shrink: 0;
+}
 .am-kpis {
   display: flex; align-items: center; gap: 10px; font-family: var(--am-mono); font-variant-numeric: tabular-nums;
   flex-wrap: nowrap; flex-shrink: 0;
@@ -903,11 +1321,64 @@ const SCOPED_CSS = `
 .am-kpi-v { font-size: 13.5px; font-weight: 700; color: var(--am-text); white-space: nowrap; }
 .am-kpi-cost { cursor: pointer; padding: 3px 8px; border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-accent-border); background: var(--am-accent-soft); transition: border-color .15s ease; }
 .am-kpi-cost:hover { border-color: var(--am-accent); }
-.am-bar-actions {
-  border-left: 1px solid var(--am-border); padding-left: 10px; text-align: right; flex-shrink: 0;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 3px;
+.am-settings-nav {
+  display: flex; align-items: center; gap: 8px; flex-shrink: 0; font-family: var(--am-sans);
 }
-.am-bar-btns { display: flex; gap: 4px; flex-wrap: nowrap; justify-content: flex-end; }
+.am-settings-crumb {
+  font-size: 12px; font-weight: 600; color: var(--am-text); white-space: nowrap;
+}
+.am-bar-tools {
+  border-left: 1px solid var(--am-border); padding-left: 10px; flex-shrink: 0;
+  display: flex; align-items: center; gap: 5px; position: relative;
+}
+.am-tool-sep { width: 1px; height: 16px; background: var(--am-border); margin: 0 1px; flex-shrink: 0; }
+.am-icon-btn {
+  position: relative; width: 28px; height: 28px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--am-surface-ctrl); border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  color: var(--am-text-2); cursor: pointer; transition: all .14s ease; flex-shrink: 0;
+}
+.am-icon-btn:hover:not(:disabled) { border-color: var(--am-border-hi); color: var(--am-text); background: var(--am-surface-hover); }
+.am-icon-btn.active { background: var(--am-accent-soft); border-color: var(--am-accent-border); color: var(--am-accent); }
+.am-icon-btn.is-ok { border-color: var(--am-green-border); color: var(--am-green); }
+.am-icon-btn.is-err { border-color: var(--am-red-border); color: var(--am-red); }
+.am-root[data-theme="hud"] .am-icon-btn { background: #171311; border-color: var(--am-border-hi); }
+.am-root[data-theme="hud"] .am-icon-btn:hover:not(:disabled) { border-color: var(--am-accent); color: #fff; background: rgba(255, 107, 43, 0.16); }
+.am-root[data-theme="hud"] .am-icon-btn.active { background: var(--am-accent); border-color: var(--am-accent); color: #120905; }
+.am-dirty-dot {
+  position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--am-amber); box-shadow: 0 0 0 1.5px var(--am-surface); pointer-events: none;
+}
+@keyframes am-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.am-spin { animation: am-spin .85s linear infinite; }
+.am-popover-wrap { position: relative; display: inline-flex; }
+.am-prefs-pop {
+  position: absolute; top: calc(100% + 7px); right: 0; width: 252px; z-index: 9600;
+  background: var(--am-surface); border: 1px solid var(--am-border-hi); border-radius: var(--am-radius-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 9px; font-family: var(--am-sans); text-align: left;
+}
+.am-root[data-theme="hud"] .am-prefs-pop { background: #110d0b; border-color: var(--am-border-hi); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6); }
+.am-prefs-head {
+  font-family: var(--am-mono); font-size: 9.5px; font-weight: 700; letter-spacing: .05em; color: var(--am-text-dim);
+  padding-bottom: 6px; border-bottom: 1px solid var(--am-row-divider);
+}
+.am-prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.am-prefs-label { font-size: 11px; font-weight: 500; color: var(--am-text-2); white-space: nowrap; }
+.am-prefs-seg {
+  display: inline-flex; padding: 2px; gap: 2px;
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+}
+.am-prefs-seg button {
+  background: transparent; border: none; color: var(--am-text-dim); font-family: var(--am-sans);
+  font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: calc(var(--am-radius-ctrl) - 2px);
+  cursor: pointer; transition: all .12s ease; white-space: nowrap;
+}
+.am-prefs-seg button:hover { color: var(--am-text); }
+.am-prefs-seg button.active { background: var(--am-surface); color: var(--am-accent); box-shadow: inset 0 0 0 1px var(--am-accent-border); }
+.am-root[data-theme="hud"] .am-prefs-seg { padding: 0; gap: 0; background: #16110e; border-color: var(--am-border-hi); }
+.am-root[data-theme="hud"] .am-prefs-seg button { font-family: var(--am-mono); font-size: 10px; padding: 4px 8px; border-radius: 0; }
+.am-root[data-theme="hud"] .am-prefs-seg button.active { background: var(--am-accent); color: #120905; box-shadow: none; }
 .am-vsw { display: inline-flex; border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl); overflow: hidden; background: var(--am-surface-2); padding: 2px; gap: 2px; flex-shrink: 0; }
 .am-vsw button {
   background: transparent; border: none; color: var(--am-text-dim); font-family: var(--am-sans);
@@ -1047,8 +1518,8 @@ const SCOPED_CSS = `
 .am-chart-tip {
   position: fixed; z-index: 9500; min-width: 204px; max-width: 296px;
   padding: 9px 11px; border-radius: var(--am-radius-ctrl);
-  background: color-mix(in srgb, var(--am-surface) 95%, transparent);
-  backdrop-filter: blur(10px);
+  background: var(--am-surface);
+  background: color-mix(in srgb, var(--am-surface) 96%, transparent);
   border: 1px solid var(--am-border-hi);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
   color: var(--am-text); font-family: var(--am-sans); font-size: 11px; line-height: 1.4;
@@ -1153,14 +1624,14 @@ const SCOPED_CSS = `
 .am-frail-l { left: 0; }
 .am-frail-r { right: 0; width: clamp(182px, 29.5%, 244px); }
 .am-fcard {
-  background: color-mix(in srgb, var(--am-surface) 84%, transparent);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  background: var(--am-surface);
+  background: color-mix(in srgb, var(--am-surface) 92%, transparent);
+  border: 1px solid var(--am-border-hi); border-radius: var(--am-radius-ctrl);
   padding: 6px 8px; pointer-events: auto;
   display: flex; flex-direction: column; gap: 3px;
 }
 .am-root[data-theme="hud"] .am-fcard {
-  background: rgba(13, 11, 10, 0.84); border-color: var(--am-border-hi);
+  background: rgba(13, 11, 10, 0.92); border-color: var(--am-border-hi);
 }
 .am-fcard-h {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -1216,22 +1687,29 @@ const SCOPED_CSS = `
 .am-fbottom-hint {
   position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%);
   font-family: var(--am-mono); font-size: 9.5px; color: var(--am-text-dim);
-  background: color-mix(in srgb, var(--am-surface) 76%, transparent);
-  backdrop-filter: blur(4px); padding: 2px 8px; border-radius: 999px;
+  background: var(--am-surface);
+  background: color-mix(in srgb, var(--am-surface) 90%, transparent);
+  padding: 2px 8px; border-radius: 999px;
   border: 1px solid var(--am-border); pointer-events: none; z-index: 2; white-space: nowrap;
 }
 .am-callout {
   position: relative; width: 100%; pointer-events: auto;
-  background: color-mix(in srgb, var(--am-surface) 95%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--am-surface);
+  background: color-mix(in srgb, var(--am-surface) 96%, transparent);
   border: 1px solid var(--am-red-border); border-radius: var(--am-radius-ctrl);
-  padding: 8px 9px; z-index: 4; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  padding: 8px 9px; z-index: 4; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
 }
 .am-root[data-theme="hud"] .am-callout {
-  background: rgba(16, 10, 10, 0.94); border-color: rgba(244, 63, 94, 0.65); box-shadow: 0 0 22px rgba(244, 63, 94, 0.22);
+  background: rgba(16, 10, 10, 0.96); border-color: rgba(244, 63, 94, 0.65); box-shadow: 0 0 22px rgba(244, 63, 94, 0.22);
 }
 .am-offline { border-color: var(--am-red-border) !important; background: var(--am-red-soft) !important; }
 .am-warn-banner { border-color: var(--am-amber-border) !important; background: var(--am-amber-soft) !important; }
+.am-info-banner { border-color: var(--am-accent-border) !important; background: var(--am-accent-soft) !important; }
+.am-toast-chip {
+  font-family: var(--am-mono); font-size: 9.5px; padding: 1px 6px; border-radius: var(--am-radius-chip);
+  border: 1px solid var(--am-green-border); background: var(--am-green-soft); color: var(--am-green);
+  white-space: nowrap; flex-shrink: 0;
+}
 .am-state-box {
   flex: 1; min-height: 110px; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 8px; padding: 20px 16px; text-align: center; border-radius: var(--am-radius-ctrl);
@@ -1262,8 +1740,133 @@ const SCOPED_CSS = `
 .am-chain-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-chip); font-size: 10px; }
 .am-num { text-align: right !important; white-space: nowrap; }
 .am-rinput {
-  width: 68px; background: var(--am-surface-2); border: 1px solid var(--am-border-hi); color: var(--am-accent-bright);
+  width: 72px; background: var(--am-surface-2); border: 1px solid var(--am-border-hi); color: var(--am-accent-bright);
   font-family: var(--am-mono); font-size: 11px; padding: 3px 6px; border-radius: var(--am-radius-chip); text-align: right;
+  transition: border-color .14s ease, background-color .14s ease;
+}
+.am-rinput:focus { outline: none; border-color: var(--am-accent); background: var(--am-surface); }
+.am-rinput.is-dirty { border-color: var(--am-amber-border); background: var(--am-amber-soft); }
+.am-pr-top-grid {
+  display: grid; grid-template-columns: minmax(250px, 1fr) minmax(360px, 1.85fr); gap: 10px; flex-shrink: 0;
+}
+.am-pr-card {
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.am-pr-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.am-pr-ch-grid {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+.am-pr-ch-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 6px 3px 8px; border-radius: var(--am-radius-ctrl);
+  border: 1px solid var(--am-border); background: var(--am-surface);
+  font-family: var(--am-mono); font-size: 10px; color: var(--am-text-2);
+}
+.am-pr-ch-pill.is-observed { border-color: var(--am-accent-border); }
+.am-pr-ch-pill.is-modified { border-color: var(--am-amber-border); background: var(--am-amber-soft); }
+.am-pr-ch-pill .am-rinput { width: 54px; padding: 2px 5px; font-size: 10.5px; }
+.am-pr-ch-del {
+  background: transparent; border: none; color: var(--am-text-dim); cursor: pointer;
+  padding: 0 2px; font-size: 11px; line-height: 1;
+}
+.am-pr-ch-del:hover { color: var(--am-red); }
+.am-pr-unmatched {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 7px 10px; border-radius: var(--am-radius-panel);
+  border: 1px solid var(--am-amber-border); background: var(--am-amber-soft);
+  flex-shrink: 0;
+}
+.am-pr-unmatched-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: var(--am-radius-ctrl);
+  border: 1px solid var(--am-amber-border); background: var(--am-surface);
+  color: var(--am-text); font-family: var(--am-mono); font-size: 10px; cursor: pointer;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+.am-pr-unmatched-chip:hover { border-color: var(--am-accent); background: var(--am-surface-hover); }
+.am-pr-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; background: var(--am-surface-2); border: 1px solid var(--am-border);
+  border-radius: var(--am-radius-panel); flex-shrink: 0;
+}
+.am-pr-toolbar-left, .am-pr-toolbar-right {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.am-pr-search-wrap {
+  position: relative; display: inline-flex; align-items: center; min-width: 210px; flex: 1 1 220px; max-width: 300px;
+}
+.am-pr-search-wrap .am-input { width: 100%; max-width: none; padding-right: 24px; }
+.am-pr-search-clr {
+  position: absolute; right: 5px; background: transparent; border: none; color: var(--am-text-dim);
+  cursor: pointer; font-size: 12px; line-height: 1; padding: 2px 4px;
+}
+.am-pr-search-clr:hover { color: var(--am-text); }
+.am-pr-add-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: end;
+}
+.am-pr-table-wrap {
+  flex: 1; min-height: 240px; max-height: 58vh; overflow: auto;
+  border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
+  background: var(--am-surface);
+}
+.am-pr-table-wrap .am-table thead th {
+  position: sticky; top: 0; z-index: 2; background: var(--am-surface-2);
+  box-shadow: inset 0 -1px 0 var(--am-border-hi);
+}
+.am-th-sort {
+  user-select: none; transition: color .12s ease;
+}
+.am-th-sort-btn {
+  display: inline-flex; align-items: center; gap: 3px; width: 100%;
+  background: transparent; border: none; padding: 0; margin: 0;
+  font: inherit; color: inherit; cursor: pointer; text-align: inherit; justify-content: flex-start;
+}
+.am-num .am-th-sort-btn { justify-content: flex-end; }
+.am-th-sort-btn:hover { color: var(--am-text); }
+.am-th-sort.active { color: var(--am-accent); }
+.am-pr-row-dirty td {
+  background: var(--am-amber-soft);
+  background: color-mix(in srgb, var(--am-amber) 6%, transparent);
+}
+.am-pr-row-override td:first-child { box-shadow: inset 3px 0 0 var(--am-accent); }
+.am-pr-row-custom td:first-child { box-shadow: inset 3px 0 0 var(--am-chart-4); }
+.am-pr-row-synced td:first-child { box-shadow: inset 3px 0 0 var(--am-green); }
+.am-pr-cell-stack {
+  display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px;
+}
+.am-pr-cny-sub {
+  font-family: var(--am-mono); font-size: 9px; color: var(--am-text-dim); line-height: 1.1;
+}
+.am-pr-model-cell {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+}
+.am-pr-ext-link {
+  color: var(--am-text-dim); text-decoration: none; font-size: 10px; padding: 0 2px;
+}
+.am-pr-ext-link:hover { color: var(--am-accent); }
+.am-pr-row-act {
+  background: transparent; border: 1px solid var(--am-border); color: var(--am-text-dim);
+  border-radius: var(--am-radius-chip); cursor: pointer; font-family: var(--am-mono); font-size: 10px;
+  padding: 2px 5px; line-height: 1.1; transition: all .12s ease;
+}
+.am-pr-row-act:hover { border-color: var(--am-accent); color: var(--am-text); background: var(--am-surface-hover); }
+.am-pr-row-act.danger:hover { border-color: var(--am-red-border); color: var(--am-red); background: var(--am-red-soft); }
+.am-pr-diff-list {
+  max-height: 320px; overflow-y: auto; border: 1px solid var(--am-border);
+  border-radius: var(--am-radius-ctrl); background: var(--am-surface-2);
+}
+.am-pr-diff-row {
+  display: grid; grid-template-columns: 22px minmax(150px, 1.3fr) 76px minmax(180px, 1.6fr) 76px;
+  align-items: center; gap: 8px; padding: 6px 9px; border-bottom: 1px solid var(--am-row-divider);
+  font-family: var(--am-mono); font-size: 10.5px;
+}
+.am-pr-diff-row:last-child { border-bottom: none; }
+.am-pr-diff-row:hover { background: var(--am-surface-hover); }
+.am-pr-src-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
 }
 .am-modal-bg {
   position: fixed; inset: 0; background: var(--am-backdrop); backdrop-filter: blur(4px); z-index: 9999;
@@ -1299,8 +1902,64 @@ const SCOPED_CSS = `
 }
 .am-textarea:focus { outline: none; border-color: var(--am-accent); }
 .am-toggle-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 8px 10px; border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-border); background: var(--am-surface);
+  cursor: pointer; user-select: none; -webkit-user-select: none;
+  transition: border-color .14s ease, background .14s ease;
+}
+.am-toggle-row:hover { border-color: var(--am-border-hi); background: var(--am-surface-hover); }
+.am-toggle-label { font-size: 11px; color: var(--am-text); line-height: 1.35; }
+.am-switch {
+  position: relative; display: inline-flex; align-items: center; flex-shrink: 0;
+  width: 34px; height: 18px; cursor: pointer;
+}
+.am-switch-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer;
+}
+.am-switch-track {
+  position: relative; display: block; width: 34px; height: 18px; border-radius: 999px;
+  background: var(--am-bar-track);
+  background: color-mix(in srgb, var(--am-text) 16%, var(--am-surface-2));
+  border: 1px solid var(--am-border-hi);
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, filter .14s ease;
+}
+.am-switch-track::after {
+  content: ''; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 999px;
+  background: #ffffff; box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.24);
+  transition: transform .18s cubic-bezier(0.22, 1, 0.36, 1), width .14s ease, background-color .16s ease;
+}
+.am-switch-input:checked + .am-switch-track {
+  background: var(--am-accent); border-color: var(--am-accent);
+}
+.am-switch-input:checked + .am-switch-track::after {
+  transform: translateX(16px);
+}
+.am-toggle-row:hover .am-switch-input:checked + .am-switch-track {
+  filter: brightness(1.06);
+}
+.am-toggle-row:active .am-switch-input:not(:disabled) + .am-switch-track::after {
+  width: 16px;
+}
+.am-toggle-row:active .am-switch-input:not(:disabled):checked + .am-switch-track::after {
+  transform: translateX(14px);
+}
+.am-switch-input:focus-visible + .am-switch-track {
+  outline: 2px solid var(--am-accent); outline-offset: 2px;
+}
+.am-switch-input:disabled { cursor: not-allowed; }
+.am-switch-input:disabled + .am-switch-track { opacity: 0.45; cursor: not-allowed; }
+.am-root[data-theme="hud"] .am-switch-track {
+  background: #1d1714; border-color: var(--am-border-hi);
+}
+.am-root[data-theme="hud"] .am-switch-track::after {
+  background: var(--am-text-2);
+}
+.am-root[data-theme="hud"] .am-switch-input:checked + .am-switch-track {
+  background: var(--am-accent); border-color: var(--am-accent);
+  box-shadow: 0 0 10px rgba(255, 107, 43, 0.32);
+}
+.am-root[data-theme="hud"] .am-switch-input:checked + .am-switch-track::after {
+  background: #ffffff;
 }
 .am-diag-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .am-diag-box {
@@ -1313,19 +1972,14 @@ const SCOPED_CSS = `
 }
 .am-prov-row:hover { background: var(--am-surface-hover); }
 .am-prov-row.active { background: var(--am-accent-soft); outline: 1px solid var(--am-accent-border); }
-@media (max-width: 1320px) {
-  .am-sub-txt { display: none; }
-}
-@media (max-width: 1160px) {
-  .am-bar { flex-wrap: wrap; row-gap: 8px; }
-  .am-kpis { width: 100%; justify-content: space-between; flex-wrap: wrap; }
-  .am-bar-actions { border-left: none; padding-left: 0; }
-}
 @media (max-width: 1280px) {
   .am-frail { width: 164px; }
   .am-frail-r { width: 178px; }
 }
 @media (max-width: 1120px) {
+  .am-pr-top-grid { grid-template-columns: 1fr; }
+  .am-pr-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .am-pr-src-grid { grid-template-columns: 1fr; }
   .am-grid { grid-template-columns: 1fr; grid-template-rows: auto; }
   .am-p-worker, .am-p-tp, .am-p-funnel, .am-mid-right, .am-p-trace, .am-p-conn, .am-p-sb { grid-column: 1 / -1; grid-row: auto; }
   .am-p-worker, .am-p-tp { min-height: 172px; }
@@ -1336,23 +1990,38 @@ const SCOPED_CSS = `
   .am-radio-group { grid-template-columns: 1fr; }
   .am-diag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 1020px) {
+  .am-bar { flex-wrap: wrap; row-gap: 8px; }
+  .am-bar-right { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+  .am-kpis { flex-wrap: wrap; }
+  .am-bar-tools { border-left: none; padding-left: 0; }
+}
+@media (max-width: 860px) {
+  .am-sub-txt, .am-sub-sep { display: none; }
+}
 @media (max-width: 780px) {
   .am-fstage { min-height: 240px; display: flex; flex-direction: column; gap: 6px; }
   .am-fstage canvas { height: 220px; }
   .am-frail { position: static; width: 100%; pointer-events: auto; }
   .am-fbottom-hint { display: none; }
   .am-modal-grid { grid-template-columns: 1fr; }
+  .am-pr-diff-row { grid-template-columns: 22px 1fr auto; row-gap: 4px; }
+  .am-pr-diff-row > :nth-child(3),
+  .am-pr-diff-row > :nth-child(4) { grid-column: 2 / -1; }
 }
 `
 
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
-const PLUGIN_VERSION = '1.7.1'
+const PLUGIN_VERSION = "1.8.0"
+const UI_BUILD = "83fd200f57c3"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000
 const BADGE_FALLBACK_MS = 30000
 const SEARCH_DEBOUNCE_MS = 220
+const DESKTOP_STALE_DEBOUNCE_MS = 2500
+const DISMISSED_SYNC_STORAGE_KEY = 'am_dismissed_sync_pair'
 const STYLE_ID = 'agent-monitor-hud-style'
 const THEME_STORAGE_KEY = 'am_desktop_theme'
 const CURRENCY_STORAGE_KEY = 'am_desktop_currency'
@@ -1374,7 +2043,49 @@ const $sessionBadges = atom({ sessions: {}, usdToCny: 7.25 })
 const $currency = atom(readSavedCurrency())
 const $requestedView = atom(null)
 const $liveEventTick = atom(0)
+const $facetsEventTick = atom(0)
 const $livePushConnected = atom(false)
+const $backendMeta = atom(null)
+const $backendHotReloaded = atom(null)
+const $chartTip = atom(null)
+const $pinnedChartTip = atom(null)
+const $funnelSpin = atom({ dragging: false, deg: 0 })
+
+let _lastFacetsTickAt = 0
+function bumpFacetsEventTick(force = false) {
+  const now = Date.now()
+  if (!force && (now - _lastFacetsTickAt) < 15000) return
+  _lastFacetsTickAt = now
+  $facetsEventTick.set($facetsEventTick.get() + 1)
+}
+
+function setSharedChartTip(next) {
+  $chartTip.set(next || null)
+  const prevPin = $pinnedChartTip.get()
+  if (next && next.pinned) {
+    const nextPin = { chartId: next.chartId, idx: next.idx ?? null, cell: next.cell || null }
+    if (
+      !prevPin ||
+      prevPin.chartId !== nextPin.chartId ||
+      prevPin.idx !== nextPin.idx ||
+      prevPin.cell?.rIdx !== nextPin.cell?.rIdx ||
+      prevPin.cell?.cIdx !== nextPin.cell?.cIdx
+    ) {
+      $pinnedChartTip.set(nextPin)
+    }
+  } else if (prevPin !== null) {
+    $pinnedChartTip.set(null)
+  }
+}
+
+function onKeyActivate(fn) {
+  return (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      if (typeof fn === 'function') fn(e)
+    }
+  }
+}
 
 function setSharedCurrency(next) {
   const val = next === 'CNY' ? 'CNY' : 'USD'
@@ -1451,6 +2162,7 @@ function formatLatency(ms) {
 function fmtTime(ts, withDate) {
   if (!ts) return '-'
   const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return '-'
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   if (!withDate) return `${hh}:${mm}`
@@ -1459,16 +2171,17 @@ function fmtTime(ts, withDate) {
   return `${mo}-${da} ${hh}:${mm}`
 }
 
-function sanitizeDisplayTitle(raw, fallback = 'Untitled session') {
+function sanitizeDisplayTitle(raw, fallback) {
+  const fb = fallback !== undefined ? fallback : tr('untitledSession', $lang.get())
   let s = String(raw || '').trim()
-  if (!s) return fallback
+  if (!s) return fb
   // Strip noisy internal orchestration / attachment wrappers if present
   s = s.replace(/^\[ASYNC DELEGATION[^\]]*\]\s*/i, '')
   s = s.replace(/^\[DELEGATION[^\]]*\]\s*/i, '')
   s = s.replace(/(?:^|\s)@file:[^\s]+/gi, ' ')
   s = s.replace(/\(\s*~home\s*\)/gi, '')
   s = s.replace(/\s+/g, ' ').trim()
-  return s || fallback
+  return s || fb
 }
 
 function formatWorkspaceLabel(ws, lang) {
@@ -1479,12 +2192,25 @@ function formatWorkspaceLabel(ws, lang) {
   return s
 }
 
+function isApprovalConflict(obj) {
+  if (!obj) return false
+  if (obj.alreadyResolved === true) return true
+  if (Number(obj.status || obj.statusCode) === 409) return true
+  const raw = String(obj?.message || obj?.error || obj || '')
+  return /\b409\b|already\s*resolved|conflict/i.test(raw)
+}
+
 function classifyApiError(err, endpoint) {
   const raw = String(err?.message || err || 'Unknown error')
   const ep = String(endpoint || '').split('?')[0] || '/api'
-  const is404 = /\b404\b|Not Found/i.test(raw)
+  const status = Number(err?.status || err?.statusCode || 0)
+  let code = 'error'
+  if (status === 404 || /\b404\b|Not Found/i.test(raw)) code = '404'
+  else if (status === 409 || /\b409\b|Conflict/i.test(raw)) code = 'conflict'
+  else if (status === 413 || /\b413\b|Payload Too Large|Request Entity Too Large/i.test(raw)) code = 'payload_too_large'
+  else if (status === 415 || /\b415\b|Unsupported Media Type/i.test(raw)) code = 'unsupported_media_type'
   return {
-    code: is404 ? '404' : 'error',
+    code,
     endpoint: ep,
     raw,
   }
@@ -1492,25 +2218,202 @@ function classifyApiError(err, endpoint) {
 
 function formatApiErrorText(errObj, lang) {
   if (!errObj) return ''
-  if (errObj.code === 'version') {
-    return tr('errVersionDrift', lang, { actual: errObj.actual ?? 1, expected: EXPECTED_API_VERSION })
-  }
   if (errObj.code === '404') {
     return `${tr('err404', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
+  }
+  if (errObj.code === 'conflict') {
+    return `${tr('err409', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
+  }
+  if (errObj.code === 'payload_too_large') {
+    return `${tr('err413', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
+  }
+  if (errObj.code === 'unsupported_media_type') {
+    return `${tr('err415', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
   }
   return `${tr('errGeneric', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
 }
 
-function inspectApiVersion(payload) {
-  if (!payload || typeof payload !== 'object') return null
-  const ver = Number(payload.apiVersion || 0)
-  if (ver >= EXPECTED_API_VERSION) return null
+function parseSemver(raw) {
+  const s = String(raw || '').trim()
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(s)
+  if (!m) return null
   return {
-    code: 'version',
-    actual: ver || 1,
-    expectedPluginVersion: PLUGIN_VERSION,
-    pluginVersion: payload.pluginVersion || 'legacy',
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] || '',
   }
+}
+
+function compareSemver(a, b) {
+  const pa = parseSemver(a)
+  const pb = parseSemver(b)
+  if (!pa || !pb) return null
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1
+  if (pa.pre === pb.pre) return 0
+  if (!pa.pre) return 1
+  if (!pb.pre) return -1
+  return pa.pre > pb.pre ? 1 : -1
+}
+
+function recordBackendMeta(payload) {
+  if (!payload || typeof payload !== 'object' || payload.ok === false || payload.offline) {
+    return $backendMeta.get()
+  }
+  const hasMeta = (
+    payload.apiVersion !== undefined ||
+    payload.pluginVersion !== undefined ||
+    payload.backendBuild !== undefined ||
+    payload.serverUiBuild !== undefined ||
+    payload.serverDesktopUiBuild !== undefined ||
+    payload.serverWebUiBuild !== undefined ||
+    payload.loadedAt !== undefined
+  )
+  const isValidDataPayload = Boolean(
+    payload.ok === true ||
+    payload.kpis ||
+    payload.config ||
+    payload.today
+  )
+  if (!hasMeta && !isValidDataPayload) return $backendMeta.get()
+
+  const prev = $backendMeta.get()
+  const next = {
+    pluginVersion: String(payload.pluginVersion || '').trim(),
+    apiVersion: Number(payload.apiVersion || 0),
+    backendBuild: String(payload.backendBuild || '').trim(),
+    serverUiBuild: String(payload.serverUiBuild || '').trim(),
+    serverDesktopUiBuild: String(payload.serverDesktopUiBuild || '').trim(),
+    serverWebUiBuild: String(payload.serverWebUiBuild || '').trim(),
+    loadedAt: Number(payload.loadedAt || 0),
+  }
+
+  if (prev) {
+    const buildChanged = Boolean(prev.backendBuild && next.backendBuild && prev.backendBuild !== next.backendBuild)
+    const loadedChanged = Boolean(prev.loadedAt && next.loadedAt && prev.loadedAt !== next.loadedAt)
+    if (buildChanged || loadedChanged) {
+      $backendHotReloaded.set({
+        prevBuild: prev.backendBuild,
+        nextBuild: next.backendBuild,
+        prevLoadedAt: prev.loadedAt,
+        nextLoadedAt: next.loadedAt,
+        at: Date.now(),
+      })
+    }
+    if (
+      prev.pluginVersion === next.pluginVersion &&
+      prev.apiVersion === next.apiVersion &&
+      prev.backendBuild === next.backendBuild &&
+      prev.serverUiBuild === next.serverUiBuild &&
+      prev.serverDesktopUiBuild === next.serverDesktopUiBuild &&
+      prev.serverWebUiBuild === next.serverWebUiBuild &&
+      prev.loadedAt === next.loadedAt
+    ) {
+      return prev
+    }
+  }
+  $backendMeta.set(next)
+  return next
+}
+
+function evaluateVersionSyncState(meta, opts) {
+  const isWeb = opts && opts.isWebDashboard !== undefined ? Boolean(opts.isWebDashboard) : IS_WEB_DASHBOARD
+  const uiVersion = String((opts && opts.uiVersion) || PLUGIN_VERSION)
+  const uiBuild = String((opts && opts.uiBuild) || UI_BUILD)
+  const expectedApiVersion = Number((opts && opts.expectedApiVersion) || EXPECTED_API_VERSION)
+
+  if (!meta || typeof meta !== 'object') {
+    return { state: 'unknown', severity: 'none', uiVersion, uiBuild, serverVersion: '', backendBuild: '', serverUiBuild: '', pairKey: '' }
+  }
+
+  const serverVersion = String(meta.pluginVersion || '').trim()
+  const actualApiVersion = Number(meta.apiVersion || 0)
+  const backendBuild = String(meta.backendBuild || '').trim()
+  const serverUiBuild = String(
+    isWeb
+      ? (meta.serverWebUiBuild || meta.serverUiBuild || '')
+      : (meta.serverDesktopUiBuild || meta.serverUiBuild || '')
+  ).trim()
+  const cmp = serverVersion ? compareSemver(uiVersion, serverVersion) : null
+  const pairKey = `${uiVersion}:${uiBuild}->${serverVersion || 'legacy'}:${serverUiBuild || backendBuild || actualApiVersion}`
+
+  // State 4: Backend behind UI (older API contract or older semver)
+  if ((actualApiVersion > 0 && actualApiVersion < expectedApiVersion) || (actualApiVersion === 0 && !serverVersion) || (cmp !== null && cmp > 0)) {
+    return {
+      state: 'backend-behind',
+      severity: 'warn',
+      uiVersion,
+      uiBuild,
+      serverVersion: serverVersion || 'legacy',
+      backendBuild,
+      serverUiBuild,
+      actualApiVersion: actualApiVersion || 1,
+      expectedApiVersion,
+      pairKey,
+    }
+  }
+
+  const uiBehindServer = (cmp !== null && cmp < 0) || Boolean(serverUiBuild && uiBuild && serverUiBuild !== uiBuild)
+  if (uiBehindServer) {
+    // State 2: Web Dashboard browser bundle stale
+    if (isWeb) {
+      return {
+        state: 'web-stale',
+        severity: 'info',
+        uiVersion,
+        uiBuild,
+        serverVersion: serverVersion || uiVersion,
+        backendBuild,
+        serverUiBuild,
+        actualApiVersion,
+        expectedApiVersion,
+        pairKey,
+      }
+    }
+    // State 3: Native Desktop plugin.js copy stale
+    return {
+      state: 'desktop-stale',
+      severity: 'info',
+      isDevBuildDiff: cmp === 0 && Boolean(serverUiBuild && uiBuild && serverUiBuild !== uiBuild),
+      uiVersion,
+      uiBuild,
+      serverVersion: serverVersion || uiVersion,
+      backendBuild,
+      serverUiBuild,
+      actualApiVersion,
+      expectedApiVersion,
+      pairKey,
+    }
+  }
+
+  // State 1: Synced
+  return {
+    state: 'synced',
+    severity: 'ok',
+    uiVersion,
+    uiBuild,
+    serverVersion: serverVersion || uiVersion,
+    backendBuild,
+    serverUiBuild,
+    actualApiVersion,
+    expectedApiVersion,
+    pairKey,
+  }
+}
+
+function formatDualBuildSummary(meta) {
+  const uiPart = `UI v${PLUGIN_VERSION} (${UI_BUILD})`
+  if (!meta) return `${uiPart} · API —`
+  const apiVer = meta.pluginVersion
+    ? `v${meta.pluginVersion}`
+    : (meta.apiVersion > 0 ? `v${meta.apiVersion}` : 'legacy')
+  const targetBuild = IS_WEB_DASHBOARD
+    ? (meta.serverWebUiBuild || meta.serverUiBuild)
+    : (meta.serverDesktopUiBuild || meta.serverUiBuild)
+  const apiBuild = meta.backendBuild || targetBuild || 'legacy'
+  return `${uiPart} · API ${apiVer} (${apiBuild})`
 }
 
 function profileFromAgent(agent) {
@@ -1539,6 +2442,18 @@ function openNativeSession(sessionId, profileOrAgent) {
 // ---------------------------------------------------------------------------
 let _colorProbeCtx = null
 let _colorProbeEl = null
+
+function cleanupColorProbe() {
+  try {
+    if (_colorProbeEl && _colorProbeEl.parentNode) {
+      _colorProbeEl.parentNode.removeChild(_colorProbeEl)
+    }
+  } catch {
+    // ignore probe cleanup failure
+  }
+  _colorProbeEl = null
+  _colorProbeCtx = null
+}
 
 function parseComputedRgb(colorStr, fallback) {
   const fb = fallback || { r: 76, g: 154, b: 255 }
@@ -1760,7 +2675,7 @@ function useSvgId(prefix) {
 
 function prepCanvas(canvas) {
   if (!canvas) return null
-  const dpr = Math.min(window.devicePixelRatio || 1, 4)
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
   const rect = canvas.getBoundingClientRect()
   const w = Math.max(40, rect.width)
   const h = Math.max(20, rect.height)
@@ -1831,6 +2746,7 @@ function pad2(n) { return String(n).padStart(2, '0') }
 function fmtAxisTime(ts, bucketMs, range) {
   if (!ts) return ''
   const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ''
   if (range === 'live' || bucketMs < 120_000) {
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
   }
@@ -1843,11 +2759,13 @@ function fmtAxisTime(ts, bucketMs, range) {
 function fmtBucketRange(ts, bucketMs, range) {
   if (!ts) return '—'
   const start = new Date(ts)
-  const end = new Date(ts + Math.max(1000, bucketMs || 60_000))
+  if (Number.isNaN(start.getTime())) return '—'
+  const end = new Date(start.getTime() + Math.max(1000, bucketMs || 60_000))
+  if (Number.isNaN(end.getTime())) return '—'
   const sDate = `${pad2(start.getMonth() + 1)}-${pad2(start.getDate())}`
   const eDate = `${pad2(end.getMonth() + 1)}-${pad2(end.getDate())}`
   if (bucketMs >= 20 * 3600_000) {
-    const endInc = new Date(ts + bucketMs - 1000)
+    const endInc = new Date(start.getTime() + bucketMs - 1000)
     const eIncDate = `${pad2(endInc.getMonth() + 1)}-${pad2(endInc.getDate())}`
     return sDate === eIncDate ? `${start.getFullYear()}-${sDate}` : `${sDate} ~ ${eIncDate}`
   }
@@ -1875,14 +2793,17 @@ function useChartSize(ref) {
   useEffect(() => {
     const el = ref.current
     if (!el) return
+    let mounted = true
     let rafId = 0
     const measure = () => {
+      if (!mounted) return
       const rect = el.getBoundingClientRect()
       const w = Math.max(0, Math.round(rect.width))
       const h = Math.max(0, Math.round(rect.height))
       setSize(prev => (prev.w === w && prev.h === h ? prev : { w, h }))
     }
     const schedule = () => {
+      if (!mounted) return
       if (rafId) cancelAnimationFrame(rafId)
       rafId = requestAnimationFrame(measure)
     }
@@ -1895,9 +2816,12 @@ function useChartSize(ref) {
     }
     window.addEventListener('resize', schedule)
     if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(schedule).catch(() => {})
+      document.fonts.ready.then(() => {
+        if (mounted) schedule()
+      }).catch(() => {})
     }
     return () => {
+      mounted = false
       if (rafId) cancelAnimationFrame(rafId)
       if (ro) ro.disconnect()
       window.removeEventListener('resize', schedule)
@@ -1906,14 +2830,49 @@ function useChartSize(ref) {
   return size
 }
 
-function ChartTooltipOverlay({ tip, onUnpin }) {
+function ChartTooltipOverlay() {
+  const tip = useValue($chartTip)
   const lang = useValue($lang)
-  const tipRef = useRef(null)
+  const tipElRef = useRef(null)
+  const tipDataRef = useRef(tip)
+  tipDataRef.current = tip
+  const hasTip = Boolean(tip)
   const [pos, setPos] = useState({ left: -9999, top: -9999 })
 
+  const handleUnpin = useCallback(() => {
+    setSharedChartTip(null)
+  }, [])
+
+  // Attach global dismiss listeners once while any tooltip is visible (zero per-pixel churn)
   useEffect(() => {
+    if (!hasTip || typeof window === 'undefined') return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setSharedChartTip(null)
+    }
+    const onOutsideClick = (e) => {
+      if (!tipDataRef.current?.pinned) return
+      if (tipElRef.current && tipElRef.current.contains(e.target)) return
+      setSharedChartTip(null)
+    }
+    const onScroll = () => {
+      // Never dismiss a pinned tooltip when scrolling an unrelated inner table
+      if (!tipDataRef.current?.pinned) {
+        setSharedChartTip(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('click', onOutsideClick)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('click', onOutsideClick)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [hasTip])
+
+  useLayoutEffect(() => {
     if (!tip) return
-    const el = tipRef.current
+    const el = tipElRef.current
     const vw = window.innerWidth || 1280
     const vh = window.innerHeight || 800
     const tw = el ? el.offsetWidth : (tip.compact ? 190 : 256)
@@ -1930,13 +2889,15 @@ function ChartTooltipOverlay({ tip, onUnpin }) {
       top = (tip.clientY || 0) + offset
     }
     top = Math.max(margin, Math.min(vh - th - margin, top))
-    setPos({ left: Math.round(left), top: Math.round(top) })
+    const nextLeft = Math.round(left)
+    const nextTop = Math.round(top)
+    setPos(prev => (prev.left === nextLeft && prev.top === nextTop ? prev : { left: nextLeft, top: nextTop }))
   }, [tip])
 
   if (!tip) return null
 
   return jsxs('div', {
-    ref: tipRef,
+    ref: tipElRef,
     className: `am-chart-tip${tip.compact ? ' compact' : ''}${tip.pinned ? ' pinned' : ''}`,
     style: { left: pos.left, top: pos.top },
     onClick: e => e.stopPropagation(),
@@ -1947,7 +2908,7 @@ function ChartTooltipOverlay({ tip, onUnpin }) {
           jsx('span', { className: 'am-tip-title', children: tip.title }),
           tip.badge
             ? jsx('span', { className: `am-tip-badge ${tip.badge.tone || 'ok'}`, children: tip.badge.text })
-            : (tip.pinned ? jsx('span', { className: 'am-tip-badge pin', onClick: onUnpin, title: tr('unpinTitle', lang), children: tr('pinnedLock', lang) }) : null)
+            : (tip.pinned ? jsx('button', { type: 'button', className: 'am-tip-badge pin', onClick: handleUnpin, title: tr('unpinTitle', lang), 'aria-label': tr('unpinTitle', lang), children: tr('pinnedLock', lang) }) : null)
         ]
       }),
       jsx('div', {
@@ -1997,16 +2958,18 @@ function ChartTooltipOverlay({ tip, onUnpin }) {
         className: 'am-tip-foot',
         children: [
           jsx('span', { children: tip.pinned ? tr('pinnedHint', lang) : tr('clickToPin', lang) }),
-          tip.pinned ? jsx('span', { className: 'am-tip-badge pin', onClick: onUnpin, children: tr('closeShort', lang) }) : null
+          tip.pinned ? jsx('button', { type: 'button', className: 'am-tip-badge pin', onClick: handleUnpin, 'aria-label': tr('closeShort', lang), children: tr('closeShort', lang) }) : null
         ]
       })
     ]
   })
 }
 
-function WorkerSparkChart({ series, bucketMs, range, currency, fx, onTip, pinnedTip }) {
+const WorkerSparkChart = memo(function WorkerSparkChart({ series, bucketMs, range, currency, fx }) {
   const lang = useValue($lang)
+  const pinnedTip = useValue($pinnedChartTip)
   const wrapRef = useRef(null)
+  const lastHoverRef = useRef({ idx: -1, x: -1, y: -1 })
   const gradId = useSvgId('am-worker-grad')
   const { w, h } = useChartSize(wrapRef)
   const [hoverIdx, setHoverIdx] = useState(null)
@@ -2014,21 +2977,28 @@ function WorkerSparkChart({ series, bucketMs, range, currency, fx, onTip, pinned
   const pinnedIdx = pinnedTip && pinnedTip.chartId === 'worker' ? pinnedTip.idx : null
   const activeIdx = pinnedIdx !== null ? pinnedIdx : hoverIdx
 
-  if (!series || series.length < 2) {
-    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: tr('waitingThroughput', lang) }) })
-  }
-
   const padL = 3, padR = 4, padT = 6, padB = 4
   const pw = Math.max(10, w - padL - padR)
   const ph = Math.max(10, h - padT - padB)
-  const vals = series.map(b => Number(b.tasks || 0))
-  const maxVal = Math.max(4, ...vals)
-  const pts = vals.map((v, i) => ({
-    x: padL + (i / (vals.length - 1)) * pw,
-    y: padT + ph - (v / maxVal) * ph,
-  }))
-  const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
-  const areaD = `${lineD} L${pts[pts.length - 1].x.toFixed(2)},${(padT + ph).toFixed(2)} L${pts[0].x.toFixed(2)},${(padT + ph).toFixed(2)} Z`
+
+  const geom = useMemo(() => {
+    if (!series || series.length < 2) return null
+    const vals = series.map(b => Number(b.tasks || 0))
+    const maxVal = Math.max(4, ...vals)
+    const pts = vals.map((v, i) => ({
+      x: padL + (i / (vals.length - 1)) * pw,
+      y: padT + ph - (v / maxVal) * ph,
+    }))
+    const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
+    const areaD = `${lineD} L${pts[pts.length - 1].x.toFixed(2)},${(padT + ph).toFixed(2)} L${pts[0].x.toFixed(2)},${(padT + ph).toFixed(2)} Z`
+    return { pts, lineD, areaD }
+  }, [series, pw, ph])
+
+  if (!geom) {
+    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: tr('waitingThroughput', lang) }) })
+  }
+
+  const { pts, lineD, areaD } = geom
 
   const buildPayload = (idx, clientX, clientY, pinned) => {
     const b = series[idx]
@@ -2055,20 +3025,26 @@ function WorkerSparkChart({ series, bucketMs, range, currency, fx, onTip, pinned
   }
 
   const onMove = (e) => {
-    if (pinnedTip) return
+    if ($pinnedChartTip.get()) return
     const idx = resolveIdx(e)
-    setHoverIdx(idx)
-    onTip(buildPayload(idx, e.clientX, e.clientY, false))
+    const rx = Math.round(e.clientX / 4)
+    const ry = Math.round(e.clientY / 4)
+    const last = lastHoverRef.current
+    if (last.idx === idx && last.x === rx && last.y === ry) return
+    lastHoverRef.current = { idx, x: rx, y: ry }
+    setHoverIdx(prev => (prev === idx ? prev : idx))
+    setSharedChartTip(buildPayload(idx, e.clientX, e.clientY, false))
   }
   const onLeave = () => {
+    lastHoverRef.current = { idx: -1, x: -1, y: -1 }
     setHoverIdx(null)
-    if (!pinnedTip) onTip(null)
+    if (!$pinnedChartTip.get()) setSharedChartTip(null)
   }
   const onClick = (e) => {
     e.stopPropagation()
     const idx = resolveIdx(e)
-    if (pinnedIdx === idx) onTip(null)
-    else onTip(buildPayload(idx, e.clientX, e.clientY, true))
+    if (pinnedIdx === idx) setSharedChartTip(null)
+    else setSharedChartTip(buildPayload(idx, e.clientX, e.clientY, true))
   }
 
   const activePt = activeIdx !== null && pts[activeIdx] ? pts[activeIdx] : null
@@ -2107,11 +3083,13 @@ function WorkerSparkChart({ series, bucketMs, range, currency, fx, onTip, pinned
       ]
     }) : null
   })
-}
+})
 
-function ThroughputChart({ series, bucketMs, range, currency, fx, themeMode, onTip, pinnedTip }) {
+const ThroughputChart = memo(function ThroughputChart({ series, bucketMs, range, currency, fx, themeMode }) {
   const lang = useValue($lang)
+  const pinnedTip = useValue($pinnedChartTip)
   const wrapRef = useRef(null)
+  const lastHoverRef = useRef({ idx: -1, x: -1, y: -1 })
   const areaGradId = useSvgId('am-tp-area')
   const { w, h } = useChartSize(wrapRef)
   const [hoverIdx, setHoverIdx] = useState(null)
@@ -2119,27 +3097,31 @@ function ThroughputChart({ series, bucketMs, range, currency, fx, themeMode, onT
   const pinnedIdx = pinnedTip && pinnedTip.chartId === 'throughput' ? pinnedTip.idx : null
   const activeIdx = pinnedIdx !== null ? pinnedIdx : hoverIdx
 
-  if (!series || series.length < 2) {
-    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: tr('waitingSeries', lang) }) })
-  }
-
-  const vals = series.map(b => Number(b.tasks || 0))
-  const riskCounts = series.map(b => Number(b.asked || 0) + Number(b.blocked || 0))
-  const hasRisk = riskCounts.some(v => v > 0)
-  const yScale = niceAxisTicks(Math.max(4, ...vals), 3, true)
-
   const padL = 36, padR = 10, padT = 8, padB = 20
   const pw = Math.max(20, w - padL - padR)
   const ph = Math.max(20, h - padT - padB)
-  const slotW = Math.max(4, pw / Math.max(1, series.length - 1))
 
-  const toX = (i) => padL + (i / (series.length - 1)) * pw
-  const toY = (v) => padT + ph - (Math.min(yScale.max, v) / Math.max(1, yScale.max)) * ph
+  const geom = useMemo(() => {
+    if (!series || series.length < 2) return null
+    const vals = series.map(b => Number(b.tasks || 0))
+    const riskCounts = series.map(b => Number(b.asked || 0) + Number(b.blocked || 0))
+    const hasRisk = riskCounts.some(v => v > 0)
+    const yScale = niceAxisTicks(Math.max(4, ...vals), 3, true)
+    const slotW = Math.max(4, pw / Math.max(1, series.length - 1))
+    const toX = (i) => padL + (i / (series.length - 1)) * pw
+    const toY = (v) => padT + ph - (Math.min(yScale.max, v) / Math.max(1, yScale.max)) * ph
+    const mainPts = vals.map((v, i) => ({ x: toX(i), y: toY(v) }))
+    const mainD = mainPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
+    const areaD = `${mainD} L${mainPts[mainPts.length - 1].x.toFixed(2)},${(padT + ph).toFixed(2)} L${mainPts[0].x.toFixed(2)},${(padT + ph).toFixed(2)} Z`
+    const xTickIdxs = pickTickIndices(series.length, Math.max(3, Math.floor(pw / 86)))
+    return { riskCounts, hasRisk, yScale, slotW, toX, toY, mainPts, mainD, areaD, xTickIdxs }
+  }, [series, pw, ph])
 
-  const mainPts = vals.map((v, i) => ({ x: toX(i), y: toY(v) }))
-  const mainD = mainPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
-  const areaD = `${mainD} L${mainPts[mainPts.length - 1].x.toFixed(2)},${(padT + ph).toFixed(2)} L${mainPts[0].x.toFixed(2)},${(padT + ph).toFixed(2)} Z`
-  const xTickIdxs = pickTickIndices(series.length, Math.max(3, Math.floor(pw / 86)))
+  if (!geom) {
+    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: tr('waitingSeries', lang) }) })
+  }
+
+  const { riskCounts, hasRisk, yScale, slotW, toX, toY, mainPts, mainD, areaD, xTickIdxs } = geom
 
   const buildPayload = (idx, clientX, clientY, pinned) => {
     const b = series[idx]
@@ -2185,20 +3167,26 @@ function ThroughputChart({ series, bucketMs, range, currency, fx, themeMode, onT
   }
 
   const onMove = (e) => {
-    if (pinnedTip) return
+    if ($pinnedChartTip.get()) return
     const idx = resolveIdx(e)
-    setHoverIdx(idx)
-    onTip(buildPayload(idx, e.clientX, e.clientY, false))
+    const rx = Math.round(e.clientX / 4)
+    const ry = Math.round(e.clientY / 4)
+    const last = lastHoverRef.current
+    if (last.idx === idx && last.x === rx && last.y === ry) return
+    lastHoverRef.current = { idx, x: rx, y: ry }
+    setHoverIdx(prev => (prev === idx ? prev : idx))
+    setSharedChartTip(buildPayload(idx, e.clientX, e.clientY, false))
   }
   const onLeave = () => {
+    lastHoverRef.current = { idx: -1, x: -1, y: -1 }
     setHoverIdx(null)
-    if (!pinnedTip) onTip(null)
+    if (!$pinnedChartTip.get()) setSharedChartTip(null)
   }
   const onClick = (e) => {
     e.stopPropagation()
     const idx = resolveIdx(e)
-    if (pinnedIdx === idx) onTip(null)
-    else onTip(buildPayload(idx, e.clientX, e.clientY, true))
+    if (pinnedIdx === idx) setSharedChartTip(null)
+    else setSharedChartTip(buildPayload(idx, e.clientX, e.clientY, true))
   }
 
   const activeMain = activeIdx !== null ? mainPts[activeIdx] : null
@@ -2297,11 +3285,13 @@ function ThroughputChart({ series, bucketMs, range, currency, fx, themeMode, onT
       ]
     }) : null
   })
-}
+})
 
-function ConnectorHeatmapChart({ heatmap, range, themeMode, onTip, pinnedTip }) {
+const ConnectorHeatmapChart = memo(function ConnectorHeatmapChart({ heatmap, range, themeMode }) {
   const lang = useValue($lang)
+  const pinnedTip = useValue($pinnedChartTip)
   const wrapRef = useRef(null)
+  const lastHoverRef = useRef({ r: -1, c: -1, x: -1, y: -1 })
   const { w, h } = useChartSize(wrapRef)
   const [hoverCell, setHoverCell] = useState(null)
 
@@ -2312,15 +3302,18 @@ function ConnectorHeatmapChart({ heatmap, range, themeMode, onTip, pinnedTip }) 
   const pinnedCell = pinnedTip && pinnedTip.chartId === 'heatmap' ? pinnedTip.cell : null
   const activeCell = pinnedCell || hoverCell
 
+  const maxCell = useMemo(() => {
+    let mx = 1
+    for (const r of rows) {
+      for (const v of (r.cells || [])) {
+        if (v > mx) mx = v
+      }
+    }
+    return mx
+  }, [rows])
+
   if (!rows.length) {
     return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: tr('noConnectorHeatmap', lang) }) })
-  }
-
-  let maxCell = 1
-  for (const r of rows) {
-    for (const v of (r.cells || [])) {
-      if (v > maxCell) maxCell = v
-    }
   }
 
   const labelW = 58
@@ -2377,6 +3370,54 @@ function ConnectorHeatmapChart({ heatmap, range, themeMode, onTip, pinnedTip }) 
     }
   }
 
+  const resolveCell = (e) => {
+    const rect = wrapRef.current?.getBoundingClientRect()
+    if (!rect) return null
+    const rx = e.clientX - rect.left - labelW
+    const ry = e.clientY - rect.top - padT
+    if (rx < 0 || ry < 0 || rx > gridW || ry > gridH) return null
+    const cIdx = Math.max(0, Math.min(cols - 1, Math.floor(rx / (cw + gap))))
+    const rIdx = Math.max(0, Math.min(rows.length - 1, Math.floor(ry / (ch + gap))))
+    return { rIdx, cIdx }
+  }
+
+  const onOverlayMove = (e) => {
+    if ($pinnedChartTip.get()) return
+    const cell = resolveCell(e)
+    if (!cell) {
+      if (lastHoverRef.current.r !== -1) {
+        lastHoverRef.current = { r: -1, c: -1, x: -1, y: -1 }
+        setHoverCell(null)
+        setSharedChartTip(null)
+      }
+      return
+    }
+    const rx = Math.round(e.clientX / 4)
+    const ry = Math.round(e.clientY / 4)
+    const last = lastHoverRef.current
+    if (last.r === cell.rIdx && last.c === cell.cIdx && last.x === rx && last.y === ry) return
+    lastHoverRef.current = { r: cell.rIdx, c: cell.cIdx, x: rx, y: ry }
+    setHoverCell(prev => (prev && prev.rIdx === cell.rIdx && prev.cIdx === cell.cIdx ? prev : cell))
+    setSharedChartTip(buildPayload(cell.rIdx, cell.cIdx, e.clientX, e.clientY, false))
+  }
+
+  const onOverlayLeave = () => {
+    lastHoverRef.current = { r: -1, c: -1, x: -1, y: -1 }
+    setHoverCell(null)
+    if (!$pinnedChartTip.get()) setSharedChartTip(null)
+  }
+
+  const onOverlayClick = (e) => {
+    e.stopPropagation()
+    const cell = resolveCell(e)
+    if (!cell) return
+    if (pinnedCell && pinnedCell.rIdx === cell.rIdx && pinnedCell.cIdx === cell.cIdx) {
+      setSharedChartTip(null)
+    } else {
+      setSharedChartTip(buildPayload(cell.rIdx, cell.cIdx, e.clientX, e.clientY, true))
+    }
+  }
+
   return jsx('div', {
     ref: wrapRef,
     className: 'am-cwrap',
@@ -2412,21 +3453,7 @@ function ConnectorHeatmapChart({ heatmap, range, themeMode, onTip, pinnedTip }) 
                   fillOpacity: cellOpacity(val),
                   stroke: isActive ? 'var(--am-text)' : 'transparent',
                   strokeWidth: isActive ? 1.5 : 0,
-                  style: { cursor: 'pointer' },
-                  onPointerMove: e => {
-                    if (pinnedTip) return
-                    setHoverCell({ rIdx, cIdx })
-                    onTip(buildPayload(rIdx, cIdx, e.clientX, e.clientY, false))
-                  },
-                  onPointerLeave: () => {
-                    setHoverCell(null)
-                    if (!pinnedTip) onTip(null)
-                  },
-                  onClick: e => {
-                    e.stopPropagation()
-                    if (pinnedCell && pinnedCell.rIdx === rIdx && pinnedCell.cIdx === cIdx) onTip(null)
-                    else onTip(buildPayload(rIdx, cIdx, e.clientX, e.clientY, true))
-                  }
+                  style: { pointerEvents: 'none' },
                 }, `c-${rIdx}-${cIdx}`)
               })
             ]
@@ -2438,15 +3465,28 @@ function ConnectorHeatmapChart({ heatmap, range, themeMode, onTip, pinnedTip }) 
             jsx('text', { className: 'am-chart-axis', x: labelW + gridW / 2, y: h - 2, textAnchor: 'middle', children: fmtAxisTime(fromTs + Math.floor(cols / 2) * bMs, bMs, range) }),
             jsx('text', { className: 'am-chart-axis', x: labelW + gridW, y: h - 2, textAnchor: 'end', children: fmtAxisTime(fromTs + cols * bMs, bMs, range) }),
           ]
-        }) : null
+        }) : null,
+        jsx('rect', {
+          x: labelW,
+          y: padT,
+          width: gridW,
+          height: gridH,
+          fill: 'transparent',
+          style: { cursor: 'pointer' },
+          onPointerMove: onOverlayMove,
+          onPointerLeave: onOverlayLeave,
+          onClick: onOverlayClick,
+        })
       ]
     }) : null
   })
-}
+})
 
-function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd, onTip, pinnedTip }) {
+const CostTrendChart = memo(function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd }) {
   const lang = useValue($lang)
+  const pinnedTip = useValue($pinnedChartTip)
   const wrapRef = useRef(null)
+  const lastHoverRef = useRef({ idx: -1, x: -1, y: -1 })
   const barGradId = useSvgId('am-cost-bar-grad')
   const { w, h } = useChartSize(wrapRef)
   const [hoverIdx, setHoverIdx] = useState(null)
@@ -2455,34 +3495,38 @@ function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd, o
   const pinnedIdx = pinnedTip && pinnedTip.chartId === 'costTrend' ? pinnedTip.idx : null
   const activeIdx = pinnedIdx !== null ? pinnedIdx : hoverIdx
 
-  if (!series || series.length === 0) {
-    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: tr('noCostSeries', lang) }) })
-  }
-
-  const usdVals = series.map(b => Number(b.costUsd || 0))
-  const displayVals = usdVals.map(v => v * mult)
-  let runningUsd = 0
-  const cumUsds = usdVals.map(v => (runningUsd += v))
-  const runningDisp = runningUsd * mult
-  const totalDisplayedUsd = Math.max(runningUsd, Number(totalCostUsd || 0))
-
-  const barScale = niceAxisTicks(Math.max(0.01, ...displayVals), 4, false)
-  const intervalCount = Math.max(1, barScale.ticks.length - 1)
-  const cumScale = niceAlignedAxis(Math.max(0.01, runningDisp), intervalCount)
-
   const padL = 50, padR = 52, padT = 12, padB = 22
   const pw = Math.max(20, w - padL - padR)
   const ph = Math.max(20, h - padT - padB)
-  const step = pw / series.length
-  const bw = Math.max(3, Math.min(28, step * 0.64))
 
-  const toCumY = (cvDisp) => padT + ph - (cvDisp / Math.max(0.0001, cumScale.max)) * ph
-  const toCenterX = (i) => padL + (i + 0.5) * step
+  const geom = useMemo(() => {
+    if (!series || series.length === 0) return null
+    const usdVals = series.map(b => Number(b.costUsd || 0))
+    const displayVals = usdVals.map(v => v * mult)
+    let runningUsd = 0
+    const cumUsds = usdVals.map(v => (runningUsd += v))
+    const runningDisp = runningUsd * mult
+    const totalDisplayedUsd = Math.max(runningUsd, Number(totalCostUsd || 0))
 
-  const linePts = cumUsds.map((cvUsd, i) => ({ x: toCenterX(i), y: toCumY(cvUsd * mult) }))
-  const lineD = linePts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
-  const xTickIdxs = pickTickIndices(series.length, Math.max(3, Math.floor(pw / 82)))
+    const barScale = niceAxisTicks(Math.max(0.01, ...displayVals), 4, false)
+    const intervalCount = Math.max(1, barScale.ticks.length - 1)
+    const cumScale = niceAlignedAxis(Math.max(0.01, runningDisp), intervalCount)
 
+    const step = pw / series.length
+    const bw = Math.max(3, Math.min(28, step * 0.64))
+    const toCumY = (cvDisp) => padT + ph - (cvDisp / Math.max(0.0001, cumScale.max)) * ph
+    const toCenterX = (i) => padL + (i + 0.5) * step
+    const linePts = cumUsds.map((cvUsd, i) => ({ x: toCenterX(i), y: toCumY(cvUsd * mult) }))
+    const lineD = linePts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
+    const xTickIdxs = pickTickIndices(series.length, Math.max(3, Math.floor(pw / 82)))
+    return { usdVals, displayVals, cumUsds, totalDisplayedUsd, barScale, intervalCount, cumScale, step, bw, toCenterX, linePts, lineD, xTickIdxs }
+  }, [series, mult, totalCostUsd, pw, ph])
+
+  if (!geom) {
+    return jsx('div', { ref: wrapRef, className: 'am-cwrap', children: jsx('div', { className: 'am-chart-empty', children: tr('noCostSeries', lang) }) })
+  }
+
+  const { usdVals, displayVals, cumUsds, totalDisplayedUsd, barScale, intervalCount, cumScale, step, bw, toCenterX, linePts, lineD, xTickIdxs } = geom
   const fmtTickMoney = (dispVal) => formatMoney(dispVal / mult, currency, fx, 'compact')
 
   const buildPayload = (idx, clientX, clientY, pinned) => {
@@ -2519,20 +3563,26 @@ function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd, o
   }
 
   const onMove = (e) => {
-    if (pinnedTip) return
+    if ($pinnedChartTip.get()) return
     const idx = resolveIdx(e)
-    setHoverIdx(idx)
-    onTip(buildPayload(idx, e.clientX, e.clientY, false))
+    const rx = Math.round(e.clientX / 4)
+    const ry = Math.round(e.clientY / 4)
+    const last = lastHoverRef.current
+    if (last.idx === idx && last.x === rx && last.y === ry) return
+    lastHoverRef.current = { idx, x: rx, y: ry }
+    setHoverIdx(prev => (prev === idx ? prev : idx))
+    setSharedChartTip(buildPayload(idx, e.clientX, e.clientY, false))
   }
   const onLeave = () => {
+    lastHoverRef.current = { idx: -1, x: -1, y: -1 }
     setHoverIdx(null)
-    if (!pinnedTip) onTip(null)
+    if (!$pinnedChartTip.get()) setSharedChartTip(null)
   }
   const onClick = (e) => {
     e.stopPropagation()
     const idx = resolveIdx(e)
-    if (pinnedIdx === idx) onTip(null)
-    else onTip(buildPayload(idx, e.clientX, e.clientY, true))
+    if (pinnedIdx === idx) setSharedChartTip(null)
+    else setSharedChartTip(buildPayload(idx, e.clientX, e.clientY, true))
   }
 
   const activePt = activeIdx !== null ? linePts[activeIdx] : null
@@ -2619,13 +3669,30 @@ function CostTrendChart({ series, bucketMs, range, currency, fx, totalCostUsd, o
       ]
     }) : null
   })
-}
+})
 
 // === module: ui-src/05-funnel3d.js ===
 // ---------------------------------------------------------------------------
 // 3D Fiber Work Funnel Component (Preserves luminous 3D hyperboloid centerpiece
 // with real telemetry left/right HUD rails and workflow/token mode switching)
 // ---------------------------------------------------------------------------
+const FunnelSpinReadout = memo(function FunnelSpinReadout({ activeSessions, cacheHitPct, toolsPerCall }) {
+  const spin = useValue($funnelSpin)
+  const lang = useValue($lang)
+  if (spin && spin.dragging) {
+    return jsx('span', { className: 'am-mono am-ellipsis', children: tr('funnelSpinReadout', lang, { deg: Number(spin.deg || 0).toFixed(1) }) })
+  }
+  return jsx('span', {
+    className: 'am-mono am-ellipsis',
+    title: tr('cacheHitFormulaTip', lang),
+    children: tr('funnelSummaryLine', lang, {
+      sess: formatCount(activeSessions || 0),
+      pct: Number(cacheHitPct || 0).toFixed(1),
+      tools: Number(toolsPerCall || 0).toFixed(1),
+    })
+  })
+})
+
 function Funnel3D({
   pendingApproval,
   decidingTaskId,
@@ -2637,7 +3704,6 @@ function Funnel3D({
   filters,
   currency,
   fx,
-  onSpinState,
   onToggleWorkspace,
   onToggleModel,
   onOpenSession,
@@ -2650,6 +3716,8 @@ function Funnel3D({
   const themeModeRef = useRef(themeMode)
   const modeRef = useRef(funnelMode)
   const flowMetaRef = useRef({ tpm: 0, cacheRatio: 0 })
+  const refreshThemeRef = useRef(null)
+  const redrawRef = useRef(null)
   pendingRef.current = Boolean(pendingApproval)
   themeModeRef.current = themeMode
   modeRef.current = funnelMode
@@ -2659,13 +3727,25 @@ function Funnel3D({
   }
 
   useEffect(() => {
+    if (typeof refreshThemeRef.current === 'function') {
+      refreshThemeRef.current()
+    }
+    if (typeof redrawRef.current === 'function') {
+      redrawRef.current()
+    }
+  }, [themeMode, funnelMode, Boolean(pendingApproval)])
+
+  useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     let raf = 0
+    let spinEmitRaf = 0
+    let pendingSpinPayload = null
     let spin = 0.4
     let tilt = 0.24
     let dragging = false
+    let activePointerId = null
     let inView = true
     let lx = 0, ly = 0
     const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -2688,9 +3768,26 @@ function Funnel3D({
     }))
 
     const emitSpin = (isDragging) => {
-      if (!onSpinState) return
       const deg = (((spin * 180) / Math.PI) % 360 + 360) % 360
-      onSpinState({ dragging: isDragging, deg })
+      pendingSpinPayload = { dragging: isDragging, deg }
+      if (!isDragging) {
+        if (spinEmitRaf) {
+          cancelAnimationFrame(spinEmitRaf)
+          spinEmitRaf = 0
+        }
+        $funnelSpin.set(pendingSpinPayload)
+        pendingSpinPayload = null
+        return
+      }
+      if (!spinEmitRaf) {
+        spinEmitRaf = requestAnimationFrame(() => {
+          spinEmitRaf = 0
+          if (pendingSpinPayload) {
+            $funnelSpin.set(pendingSpinPayload)
+            pendingSpinPayload = null
+          }
+        })
+      }
     }
 
     const proj = (x, y, z, cx, cy, sc) => {
@@ -2704,20 +3801,81 @@ function Funnel3D({
     const hRad = (yn) => Math.sqrt(0.085 * 0.085 + 0.72 * 0.72 * yn * yn)
     const rimR = hRad(1)
 
-    let frameIdx = 0
+    // Cached canvas metrics (updated via ResizeObserver / window.resize — zero getBoundingClientRect in rAF)
+    let cw = 0
+    let ch = 0
+    let cbw = 0
+    let cbh = 0
+
+    // Event-driven theme palette & depth-bucketed fiber gradient cache (zero getComputedStyle in rAF)
     let pal = readCanvasTheme(canvas, themeModeRef.current)
     let greenRgb = resolveVarRgb(canvas, 'var(--am-green)', { r: 31, g: 138, b: 101 })
-    let lastMode = themeModeRef.current
+    let themeRevision = 0
+    let cachedGradKey = ''
+    let bucketGrads = null
+    const bucketSegs = [[], [], [], []]
+
+    const refreshTheme = () => {
+      pal = readCanvasTheme(canvas, themeModeRef.current)
+      greenRgb = resolveVarRgb(canvas, 'var(--am-green)', { r: 31, g: 138, b: 101 })
+      themeRevision += 1
+      cachedGradKey = ''
+    }
+    refreshThemeRef.current = refreshTheme
+
+    const syncCanvasSize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const rect = canvas.getBoundingClientRect()
+      const w = Math.max(40, rect.width)
+      const h = Math.max(20, rect.height)
+      const bw = Math.max(40, Math.round(w * dpr))
+      const bh = Math.max(20, Math.round(h * dpr))
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw
+        canvas.height = bh
+      }
+      if (cw !== w || ch !== h) {
+        cachedGradKey = ''
+      }
+      cw = w
+      ch = h
+      cbw = bw
+      cbh = bh
+    }
+
+    const ensureBucketGradients = (w, h, baseColor, midColor) => {
+      const key = `${Math.round(w)}:${Math.round(h)}:${themeRevision}`
+      if (bucketGrads && cachedGradKey === key) return bucketGrads
+      cachedGradKey = key
+      const cy = h * 0.49
+      const sc = Math.min(w * 0.34, h * 0.47)
+      const yTop = Math.max(0, cy - sc * 0.96)
+      const yBot = Math.min(h, cy + sc * 0.96)
+      // 4 depth-alpha tiers preserving luminous hyperboloid depth perception with 4 stroke passes
+      const alphas = pal.isLight ? [0.09, 0.145, 0.205, 0.27] : [0.10, 0.175, 0.265, 0.37]
+      const endMul = pal.isLight ? 0.55 : 0.45
+      const midMul = pal.isLight ? 1.25 : 1.6
+      const midCap = pal.isLight ? 0.48 : 0.65
+      bucketGrads = alphas.map(a => {
+        const g = ctx.createLinearGradient(0, yTop, 0, yBot)
+        g.addColorStop(0, rgbaOf(baseColor, a * endMul))
+        g.addColorStop(0.5, rgbaOf(midColor, Math.min(midCap, a * midMul)))
+        g.addColorStop(1, rgbaOf(baseColor, a * endMul))
+        return g
+      })
+      return bucketGrads
+    }
+
+    syncCanvasSize()
 
     const drawFrame = (advance) => {
-      const prep = prepCanvas(canvas)
-      if (!prep) return
-      const { w, h } = prep
-      if (frameIdx % 20 === 0 || lastMode !== themeModeRef.current) {
-        pal = readCanvasTheme(canvas, themeModeRef.current)
-        greenRgb = resolveVarRgb(canvas, 'var(--am-green)', { r: 31, g: 138, b: 101 })
-        lastMode = themeModeRef.current
-      }
+      if (cw <= 0 || ch <= 0) syncCanvasSize()
+      const w = cw
+      const h = ch
+      if (w <= 0 || h <= 0) return
+      ctx.setTransform(cbw / w, 0, 0, cbh / h, 0, 0)
+      ctx.clearRect(0, 0, w, h)
+
       const meta = flowMetaRef.current
       const speedMult = Math.min(1.55, 0.85 + Math.log1p(Math.max(0, meta.tpm)) * 0.22)
       if (advance && !dragging && !reducedMotion) {
@@ -2755,21 +3913,35 @@ function Funnel3D({
       ctx.save()
       ctx.globalCompositeOperation = pal.isLight ? 'source-over' : 'lighter'
       ctx.lineWidth = pal.isLight ? 0.68 : 0.72
+
+      // 4 depth-bucketed fiber passes sharing cached vertical gradients
+      const grads = ensureBucketGradients(w, h, baseColor, midColor)
+      bucketSegs[0].length = 0
+      bucketSegs[1].length = 0
+      bucketSegs[2].length = 0
+      bucketSegs[3].length = 0
+      const maxAlpha = pal.isLight ? 0.28 : 0.4
       for (const s of strands) {
         const tA = s.a - s.twist * 0.5, bA = s.a + s.twist * 0.5
         const p1 = proj(Math.cos(tA) * rimR * s.rs, -0.95, Math.sin(tA) * rimR * s.rs, cx, cy, sc)
         const p2 = proj(Math.cos(bA) * rimR * s.rs, 0.95, Math.sin(bA) * rimR * s.rs, cx, cy, sc)
-        const a = Math.max(0.05, Math.min(pal.isLight ? 0.28 : 0.4, s.br * (1.15 - (p1.depth + p2.depth) * 0.2)))
-        const g = ctx.createLinearGradient(p1.sx, p1.sy, p2.sx, p2.sy)
-        g.addColorStop(0, rgbaOf(baseColor, a * (pal.isLight ? 0.55 : 0.45)))
-        g.addColorStop(0.5, rgbaOf(midColor, Math.min(pal.isLight ? 0.48 : 0.65, a * (pal.isLight ? 1.25 : 1.6))))
-        g.addColorStop(1, rgbaOf(baseColor, a * (pal.isLight ? 0.55 : 0.45)))
+        const a = Math.max(0.05, Math.min(maxAlpha, s.br * (1.15 - (p1.depth + p2.depth) * 0.2)))
+        const norm = (a - 0.05) / Math.max(0.01, maxAlpha - 0.05)
+        const bIdx = norm < 0.25 ? 0 : norm < 0.5 ? 1 : norm < 0.75 ? 2 : 3
+        bucketSegs[bIdx].push(p1.sx, p1.sy, p2.sx, p2.sy)
+      }
+      for (let bIdx = 0; bIdx < 4; bIdx++) {
+        const segs = bucketSegs[bIdx]
+        if (segs.length === 0) continue
         ctx.beginPath()
-        ctx.moveTo(p1.sx, p1.sy)
-        ctx.lineTo(p2.sx, p2.sy)
-        ctx.strokeStyle = g
+        for (let k = 0; k < segs.length; k += 4) {
+          ctx.moveTo(segs[k], segs[k + 1])
+          ctx.lineTo(segs[k + 2], segs[k + 3])
+        }
+        ctx.strokeStyle = grads[bIdx]
         ctx.stroke()
       }
+
       const isTokenView = modeRef.current === 'tokens'
       for (const pt of parts) {
         if (advance && !reducedMotion) {
@@ -2800,7 +3972,9 @@ function Funnel3D({
       ctx.fillStyle = cg
       ctx.fill()
       ctx.restore()
-      frameIdx += 1
+    }
+    redrawRef.current = () => {
+      if (reducedMotion) drawFrame(false)
     }
 
     const tick = () => {
@@ -2826,23 +4000,38 @@ function Funnel3D({
       }
     }
 
-    const onDown = (e) => { dragging = true; lx = e.clientX; ly = e.clientY; emitSpin(true) }
+    const onDown = (e) => {
+      dragging = true
+      activePointerId = e.pointerId
+      lx = e.clientX
+      ly = e.clientY
+      try { canvas.setPointerCapture?.(e.pointerId) } catch {}
+      emitSpin(true)
+    }
     const onMove = (e) => {
       if (!dragging) return
       spin += (e.clientX - lx) * 0.008
       tilt = Math.max(-0.55, Math.min(0.65, tilt + (e.clientY - ly) * 0.005))
-      lx = e.clientX; ly = e.clientY
+      lx = e.clientX
+      ly = e.clientY
       emitSpin(true)
       if (reducedMotion) drawFrame(false)
     }
-    const onUp = () => {
+    const endDrag = () => {
       if (!dragging) return
       dragging = false
+      if (activePointerId !== null) {
+        try { canvas.releasePointerCapture?.(activePointerId) } catch {}
+        activePointerId = null
+      }
       emitSpin(false)
     }
     canvas.addEventListener('pointerdown', onDown)
+    canvas.addEventListener('pointercancel', endDrag)
+    canvas.addEventListener('lostpointercapture', endDrag)
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointerup', endDrag)
+    window.addEventListener('blur', endDrag)
 
     const onVisibility = () => {
       if (typeof document === 'undefined') return
@@ -2871,25 +4060,53 @@ function Funnel3D({
       io.observe(canvas)
     }
 
+    const onResize = () => {
+      syncCanvasSize()
+      if (reducedMotion) drawFrame(false)
+    }
     let ro = null
-    if (typeof ResizeObserver !== 'undefined' && reducedMotion) {
-      ro = new ResizeObserver(() => drawFrame(false))
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(onResize)
       ro.observe(canvas)
+    }
+    window.addEventListener('resize', onResize)
+
+    let themeMo = null
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      themeMo = new MutationObserver(() => {
+        refreshTheme()
+        if (reducedMotion) drawFrame(false)
+      })
+      themeMo.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme'],
+      })
     }
 
     ensureLoop()
     return () => {
+      refreshThemeRef.current = null
+      redrawRef.current = null
       if (raf) cancelAnimationFrame(raf)
+      if (spinEmitRaf) cancelAnimationFrame(spinEmitRaf)
       if (io) io.disconnect()
       if (ro) ro.disconnect()
+      if (themeMo) themeMo.disconnect()
+      window.removeEventListener('resize', onResize)
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility)
       }
       canvas.removeEventListener('pointerdown', onDown)
+      canvas.removeEventListener('pointercancel', endDrag)
+      canvas.removeEventListener('lostpointercapture', endDrag)
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointerup', endDrag)
+      window.removeEventListener('blur', endDrag)
+      if (typeof _amStyleMountCount !== 'undefined' && _amStyleMountCount === 0) {
+        cleanupColorProbe()
+      }
     }
-  }, [onSpinState])
+  }, [])
 
   const rawChannels = funnel?.channels || []
   const totalChannels = Number(funnel?.totalChannels || rawChannels.length)
@@ -3003,7 +4220,7 @@ function Funnel3D({
                     }, item.key)
                   })
                 ]
-              }),
+              }, 'tok-breakdown'),
               jsxs('div', {
                 className: 'am-fcard',
                 children: [
@@ -3020,7 +4237,10 @@ function Funnel3D({
                         const w = m.costUsd > 0 ? Math.max(6, Math.round((m.costUsd / maxModelCost) * 100)) : 8
                         return jsxs('div', {
                           className: `am-frow am-fclick ${active ? 'am-factive' : ''}`,
+                          role: 'button',
+                          tabIndex: 0,
                           onClick: () => onToggleModel && onToggleModel(m.name),
+                          onKeyDown: onKeyActivate(() => onToggleModel && onToggleModel(m.name)),
                           title: `${m.name} · ${formatCount(m.calls, { unit: 'calls' })} · ${formatCount(m.tokens, { unit: 'tok' })}`,
                           children: [
                             jsxs('div', {
@@ -3037,9 +4257,9 @@ function Funnel3D({
                           ]
                         }, m.name)
                       })
-                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: tr('noModelData', lang) })])
+                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: tr('noModelData', lang) }, 'tok-models-empty')])
                 ]
-              })
+              }, 'tok-models')
             ]
           : [
               jsxs('div', {
@@ -3076,9 +4296,9 @@ function Funnel3D({
                           ]
                         }, c.isOther ? '__other__' : c.name)
                       })
-                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: tr('waitingTraffic', lang) })])
+                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: tr('waitingTraffic', lang) }, 'flow-channels-empty')])
                 ]
-              }),
+              }, 'flow-channels'),
               jsxs('div', {
                 className: 'am-fcard',
                 children: [
@@ -3099,8 +4319,11 @@ function Funnel3D({
                         const wsLabel = ws.displayName || formatWorkspaceLabel(ws.name, lang)
                         return jsxs('div', {
                           className: `am-frow am-fclick ${active ? 'am-factive' : ''}`,
+                          role: 'button',
+                          tabIndex: 0,
                           onClick: () => onToggleWorkspace && onToggleWorkspace(ws.name),
-                          title: `${wsLabel} · ${ws.sessions} sess · ${formatCount(ws.calls, { unit: 'calls' })}`,
+                          onKeyDown: onKeyActivate(() => onToggleWorkspace && onToggleWorkspace(ws.name)),
+                          title: `${wsLabel} · ${ws.sessions} ${tr('sessUnitShort', lang)} · ${formatCount(ws.calls, { unit: 'calls' })}`,
                           children: [
                             jsxs('div', {
                               className: 'am-frow-top',
@@ -3116,9 +4339,9 @@ function Funnel3D({
                           ]
                         }, ws.name)
                       })
-                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: tr('noProjectData', lang) })])
+                    : [jsx('div', { className: 'am-mono', style: { padding: '4px 0' }, children: tr('noProjectData', lang) }, 'flow-projects-empty')])
                 ]
-              })
+              }, 'flow-projects')
             ]
       }),
 
@@ -3153,7 +4376,7 @@ function Funnel3D({
                 ]
               })
             ]
-          }) : null,
+          }, 'ask-callout') : null,
 
           ...(funnelMode === 'tokens'
             ? [
@@ -3169,6 +4392,7 @@ function Funnel3D({
                     }),
                     jsxs('div', {
                       style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', margin: '1px 0 2px' },
+                      title: tr('cacheHitFormulaTip', lang),
                       children: [
                         jsx('span', { className: 'am-green', style: { fontFamily: 'var(--am-mono)', fontSize: 19, fontWeight: 800 }, children: `${Number(tok.cacheHitPct || 0).toFixed(1)}%` }),
                         jsx('span', { className: 'am-mono', children: tr('funnelPromptCacheHit', lang) })
@@ -3186,13 +4410,13 @@ function Funnel3D({
                       className: 'am-fkv',
                       style: { fontSize: 9, color: 'var(--am-text-dim)' },
                       children: [
-                        jsx('span', { children: `Cache ${cacheShare}%` }),
-                        jsx('span', { children: `In ${inputShare}%` }),
-                        jsx('span', { children: `Out ${outputShare}%` })
+                        jsx('span', { children: tr('funnelCacheShort', lang, { pct: cacheShare }) }),
+                        jsx('span', { children: tr('funnelInShort', lang, { pct: inputShare }) }),
+                        jsx('span', { children: tr('funnelOutShort', lang, { pct: outputShare }) })
                       ]
                     })
                   ]
-                }),
+                }, 'tok-cache'),
                 jsxs('div', {
                   className: 'am-fcard',
                   children: [
@@ -3200,7 +4424,7 @@ function Funnel3D({
                       className: 'am-fcard-h',
                       children: [
                         jsx('span', { children: tr('funnelUnitCost', lang) }),
-                        jsx('span', { children: `${formatCount(funnel?.activeSessions || 0)} SESS` })
+                        jsx('span', { children: `${formatCount(funnel?.activeSessions || 0)} ${tr('funnelSessUnit', lang)}` })
                       ]
                     }),
                     jsxs('div', {
@@ -3225,7 +4449,7 @@ function Funnel3D({
                       ]
                     })
                   ]
-                }),
+                }, 'tok-unit'),
                 jsxs('div', {
                   className: 'am-fcard',
                   children: [
@@ -3241,7 +4465,10 @@ function Funnel3D({
                           const active = filters?.workspace === ws.name
                           return jsxs('div', {
                             className: `am-frow am-fclick ${active ? 'am-factive' : ''}`,
+                            role: 'button',
+                            tabIndex: 0,
                             onClick: () => onToggleWorkspace && onToggleWorkspace(ws.name),
+                            onKeyDown: onKeyActivate(() => onToggleWorkspace && onToggleWorkspace(ws.name)),
                             children: [
                               jsxs('div', {
                                 className: 'am-frow-top',
@@ -3253,9 +4480,9 @@ function Funnel3D({
                             ]
                           }, ws.name)
                         })
-                      : [jsx('div', { className: 'am-mono', children: tr('noProjectCost', lang) })])
+                      : [jsx('div', { className: 'am-mono', children: tr('noProjectCost', lang) }, 'tok-cost-ws-empty')])
                   ]
-                })
+                }, 'tok-cost-ws')
               ]
             : [
                 !pendingApproval ? jsxs('div', {
@@ -3297,10 +4524,11 @@ function Funnel3D({
                       ]
                     })
                   ]
-                }) : null,
+                }, 'flow-pipeline') : null,
 
                 jsxs('div', {
                   className: 'am-fcard',
+                  title: tr('cacheHitFormulaTip', lang),
                   children: [
                     jsxs('div', {
                       className: 'am-fcard-h',
@@ -3318,7 +4546,7 @@ function Funnel3D({
                       ]
                     })
                   ]
-                }),
+                }, 'flow-cache'),
 
                 jsxs('div', {
                   className: 'am-fcard',
@@ -3336,7 +4564,10 @@ function Funnel3D({
                           const wsLbl = formatWorkspaceLabel(item.workspace, lang)
                           return jsxs('div', {
                             className: 'am-fdeliv',
+                            role: 'button',
+                            tabIndex: 0,
                             onClick: () => item.sessionId && onOpenDetail && onOpenDetail(item.sessionId, item.agent),
+                            onKeyDown: onKeyActivate(() => item.sessionId && onOpenDetail && onOpenDetail(item.sessionId, item.agent)),
                             title: `${cleanTitle}\n${wsLbl} · ${item.canonicalModel || item.model}`,
                             children: [
                               jsxs('div', {
@@ -3358,9 +4589,9 @@ function Funnel3D({
                             ]
                           }, item.id)
                         })
-                      : [jsx('div', { className: 'am-mono', style: { padding: '3px 0' }, children: tr('noDeliverables', lang) })])
+                      : [jsx('div', { className: 'am-mono', style: { padding: '3px 0' }, children: tr('noDeliverables', lang) }, 'flow-recent-empty')])
                   ]
-                })
+                }, 'flow-recent')
               ])
         ]
       }),
@@ -3373,7 +4604,7 @@ function Funnel3D({
   })
 }
 
-// === module: ui-src/06-page.js ===
+// === module: ui-src/06a-shared-ui.js ===
 // ---------------------------------------------------------------------------
 // Isolated Live Clock (prevents 80ms Classic HUD ticks from re-rendering page)
 // ---------------------------------------------------------------------------
@@ -3395,7 +4626,7 @@ function LiveClock({ themeMode }) {
     return () => clearInterval(id)
   }, [themeMode])
 
-  return jsx('div', { style: { fontSize: 11.5, fontWeight: 600, color: 'var(--am-text-2)', whiteSpace: 'nowrap' }, children: clock })
+  return jsx('span', { className: 'am-hud-clock', children: clock })
 }
 
 // ---------------------------------------------------------------------------
@@ -3424,16 +4655,2911 @@ function PanelState({ status, error, onRetry, emptyText, loadingText, compact, l
 }
 
 // ---------------------------------------------------------------------------
+// Accessible Dialog Shell (Focus Trap, Focus Restoration, Global Escape)
+// ---------------------------------------------------------------------------
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function DialogShell({ open, onClose, titleId, widthStyle, children }) {
+  const modalRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return
+    const prevFocus = document.activeElement
+    const modalEl = modalRef.current
+    if (modalEl) {
+      const firstFocusable = modalEl.querySelector(FOCUSABLE_SELECTOR)
+      if (firstFocusable && typeof firstFocusable.focus === 'function') {
+        firstFocusable.focus()
+      } else {
+        modalEl.focus()
+      }
+    }
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (typeof onCloseRef.current === 'function') onCloseRef.current()
+        return
+      }
+      if (e.key === 'Tab' && modalEl) {
+        const focusables = Array.from(modalEl.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+          el => el.offsetParent !== null || el === document.activeElement
+        )
+        if (focusables.length === 0) {
+          e.preventDefault()
+          modalEl.focus()
+          return
+        }
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey) {
+          if (document.activeElement === first || !modalEl.contains(document.activeElement)) {
+            e.preventDefault()
+            last.focus()
+          }
+        } else if (document.activeElement === last || !modalEl.contains(document.activeElement)) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+        try { prevFocus.focus() } catch {}
+      }
+    }
+  }, [open])
+
+  if (!open) return null
+
+  return jsx('div', {
+    className: 'am-modal-bg',
+    onClick: e => { if (e.target === e.currentTarget && typeof onClose === 'function') onClose() },
+    children: jsx('div', {
+      ref: modalRef,
+      className: 'am-modal',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': titleId || undefined,
+      tabIndex: -1,
+      style: widthStyle ? { width: widthStyle } : undefined,
+      onClick: e => e.stopPropagation(),
+      children,
+    })
+  })
+}
+
+const SESSIONS_PAGE_SIZE = 50
+const SYNC_DIFF_PAGE_SIZE = 100
+const WEB_FALLBACK_POLL_MS = 15000
+
+// ---------------------------------------------------------------------------
 // Main Native Hermes Desktop & Web Dashboard Page
 // ---------------------------------------------------------------------------
+const EMPTY_PRICING_EDITS = () => ({
+  fxChanged: false,
+  fxMeta: null,
+  dirtyModels: [],
+  resetModels: [],
+  deleteModels: [],
+  dirtyChannels: [],
+  deleteChannels: [],
+})
+
+function addUnique(list, item) {
+  return list.includes(item) ? list : [...list, item]
+}
+
+function removeItem(list, item) {
+  return list.includes(item) ? list.filter(x => x !== item) : list
+}
+
+let _amStyleMountCount = 0
+
+function isSafeHttpsUrl(raw) {
+  if (typeof raw !== 'string') return false
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    const u = new URL(trimmed)
+    return u.protocol === 'https:' && Boolean(u.hostname)
+  } catch {
+    return false
+  }
+}
+
+function parseStrictNumber(raw, { allowZero = true, min = 0, max = 100000 } = {}) {
+  if (raw === null || raw === undefined || typeof raw === 'boolean') return null
+  const s = String(raw).trim()
+  if (!s) return null
+  const n = Number(s)
+  if (!Number.isFinite(n)) return null
+  if (allowZero ? n < min : n <= min) return null
+  if (n > max) return null
+  return n
+}
+
+function formatCnyPreview(usdVal, fxRate) {
+  const n = parseStrictNumber(usdVal, { allowZero: true, min: 0, max: 100000 })
+  const r = parseStrictNumber(fxRate, { allowZero: false, min: 0, max: 1000 }) || 7.25
+  if (n === null) return '—'
+  const cny = n * r
+  if (cny === 0) return '¥0'
+  if (cny < 0.01) return `¥${cny.toFixed(4)}`
+  if (cny < 1) return `¥${cny.toFixed(3)}`
+  return `¥${cny.toFixed(2)}`
+}
+
+function buildSettingsDraftFromConfig(cfg) {
+  return {
+  approval_mode: cfg.approval_mode || 'observe',
+  approval_timeout_ms: String(Number(cfg.approval_timeout_ms || 25000)),
+  on_timeout: cfg.on_timeout || 'escalate',
+  retention_days: String(Number(cfg.retention_days ?? 90)),
+  patternsText: Array.isArray(cfg.high_risk_patterns) ? cfg.high_risk_patterns.join('\n') : '',
+  show_statusbar_chip: cfg.show_statusbar_chip !== false,
+  show_kanban_badges: cfg.show_kanban_badges !== false,
+  show_session_badges: cfg.show_session_badges !== false,
+  aliasesText: Object.entries(cfg.project_aliases || {}).map(([k, v]) => `${k}=${v}`).join('\n'),
+  ignoredText: Array.isArray(cfg.ignored_workspaces) ? cfg.ignored_workspaces.join(', ') : '',
+  }
+}
+
+// === module: ui-src/06b-hud-view.js ===
+// ---------------------------------------------------------------------------
+// Live HUD View (Worker, Throughput, 3D Funnel, Tasks, Traces, Heatmap, Sandbox)
+// ---------------------------------------------------------------------------
+function HudView({
+  setView,
+  setSettingsTab,
+  currency,
+  lang,
+  themeMode,
+  fx,
+  filters,
+  setFilters,
+  decidingTaskId,
+  funnelMode,
+  setFunnelMode,
+  openSessionSafe,
+  handleApproval,
+  openSessionModal,
+  snap,
+  k,
+  isHistory,
+  pendingApproval,
+  recentDone,
+  funnelData,
+  hudInitialLoading,
+}) {
+  return (
+  hudInitialLoading
+    ? jsx(PanelState, { status: 'loading', lang })
+    : jsxs('div', {
+        className: 'am-grid',
+        children: [
+          // WORKER CARD
+          jsxs('div', {
+            className: 'am-panel am-p-worker',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), `${tr('workerLabel', lang)} · ${(snap?.host?.hostname || 'LOCAL').toUpperCase()}`] }),
+                  jsx('span', { className: 'am-mono am-green', children: isHistory ? filters.range.toUpperCase() : tr('liveBadge', lang) })
+                ]
+              }),
+              jsxs('div', {
+                style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginBottom: 4, flexWrap: 'wrap' },
+                children: [
+                  jsxs('div', {
+                    style: { display: 'flex', alignItems: 'baseline', gap: 6 },
+                    title: tr('hoursSavedTooltip', lang),
+                    children: [
+                      jsx('span', { className: 'am-orange', style: { fontFamily: 'var(--am-mono)', fontSize: 21, fontWeight: 800 }, children: `+${Number(k.hoursSaved || 0).toFixed(1)} h` }),
+                      jsx('span', { className: 'am-mono', style: { fontSize: 9.5 }, children: tr('estHoursSaved', lang) })
+                    ]
+                  }),
+                  jsx('span', { className: 'am-mono am-amber', children: `${formatMoney(k.totalCostUsd, currency, fx)} · ${tr('savedLabel', lang)} ${formatMoney(k.totalCacheSavingsUsd, currency, fx)}` })
+                ]
+              }),
+              jsxs('div', {
+                style: { display: 'flex', gap: 16, marginBottom: 4, fontFamily: 'var(--am-mono)' },
+                children: [
+                  jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('callsPerHr', lang) }), jsx('div', { style: { fontWeight: 700 }, children: formatCount(k.tasksPerHour) })] }),
+                  jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('autoOk', lang) }), jsx('div', { className: 'am-orange', style: { fontWeight: 700 }, children: Number(k.autoRate ?? 100).toFixed(1) + '%' })] }),
+                  jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('askedLabel', lang) }), jsx('div', { style: { fontWeight: 700 }, children: String(k.askedCount || 0) })] })
+                ]
+              }),
+              jsx(WorkerSparkChart, {
+                series: snap?.series,
+                bucketMs: snap?.filters?.bucketMs,
+                range: filters.range,
+                currency,
+                fx,
+              })
+            ]
+          }),
+
+          // THROUGHPUT CARD
+          jsxs('div', {
+            className: 'am-panel am-p-tp',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('throughputTitle', lang)] }),
+                  jsxs('span', {
+                    className: 'am-mono',
+                    style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+                    children: [
+                      `${tr('zRiskLabel', lang)} ${Number(k.zRisk || 0).toFixed(2)}`,
+                      jsx('span', {
+                        className: Number(k.zRisk || 0) >= 0.55 || Number(k.askedCount || 0) > 0 || Number(k.blockedSandbox || 0) > 0 ? 'am-chip am-chip-err' : 'am-chip am-chip-ok',
+                        children: (!k.zone || k.zone === 'AUTO ZONE') ? tr('autoZoneBadge', lang) : k.zone
+                      })
+                    ]
+                  })
+                ]
+              }),
+              jsxs('div', {
+                style: { flex: 1, display: 'flex', gap: 10, minHeight: 0 },
+                children: [
+                  jsx(ThroughputChart, {
+                    series: snap?.series,
+                    bucketMs: snap?.filters?.bucketMs,
+                    range: filters.range,
+                    currency,
+                    fx,
+                    themeMode,
+                  }),
+                  jsxs('div', {
+                    style: { width: 96, borderLeft: '1px solid var(--am-border)', paddingLeft: 10, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontFamily: 'var(--am-mono)', flexShrink: 0 },
+                    children: [
+                      jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('autoAskLabel', lang) }), jsx('div', { className: 'am-orange', style: { fontSize: 13, fontWeight: 700 }, children: Number(k.autoRate ?? 100).toFixed(1) + '%' })] }),
+                      jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('callsPerMinLabel', lang) }), jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: String(k.recentTasksPerMin || 0) })] }),
+                      jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('avgLatLabel', lang) }), jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: formatLatency(k.avgLatencyMs) })] })
+                    ]
+                  })
+                ]
+              })
+            ]
+          }),
+
+          // 3D WORK FUNNEL
+          jsxs('div', {
+            className: 'am-panel am-p-funnel',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsxs('div', {
+                    style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
+                    children: [
+                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('funnelTitle', lang)] }),
+                      jsxs('div', {
+                        className: 'am-ftabs',
+                        role: 'tablist',
+                        children: [
+                          jsx('button', { type: 'button', role: 'tab', 'aria-selected': funnelMode === 'flow', className: funnelMode === 'flow' ? 'active' : '', onClick: () => setFunnelMode('flow'), children: tr('funnelFlow', lang) }),
+                          jsx('button', { type: 'button', role: 'tab', 'aria-selected': funnelMode === 'tokens', className: funnelMode === 'tokens' ? 'active' : '', onClick: () => setFunnelMode('tokens'), children: tr('funnelTokens', lang) })
+                        ]
+                      })
+                    ]
+                  }),
+                  jsx(FunnelSpinReadout, {
+                    activeSessions: funnelData?.activeSessions ?? k.activeSessions ?? 0,
+                    cacheHitPct: funnelData?.tokens?.cacheHitPct ?? k.cacheHitPct ?? 0,
+                    toolsPerCall: funnelData?.toolsPerCall ?? 0,
+                  })
+                ]
+              }),
+              jsx(Funnel3D, {
+                pendingApproval,
+                decidingTaskId,
+                onDecision: handleApproval,
+                recentDone,
+                funnel: funnelData,
+                funnelMode,
+                kpis: k,
+                filters,
+                currency,
+                fx,
+                onToggleWorkspace: ws => setFilters(prev => ({ ...prev, workspace: prev.workspace === ws ? '' : ws })),
+                onToggleModel: m => setFilters(prev => ({ ...prev, model: prev.model === m ? '' : m })),
+                onOpenSession: openSessionSafe,
+                onOpenDetail: openSessionModal,
+                themeMode,
+              })
+            ]
+          }),
+
+          // MID RIGHT: LIVE TASKS + MODEL MIX
+          jsxs('div', {
+            className: 'am-mid-right',
+            children: [
+              jsxs('div', {
+                className: 'am-panel',
+                style: { flex: 1.3 },
+                children: [
+                  jsxs('div', {
+                    className: 'am-phead',
+                    children: [
+                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('liveTasksTitle', lang)] }),
+                      (() => {
+                        const mode = String(snap?.approvalMode || 'observe').toLowerCase()
+                        const cls = mode === 'block' ? 'am-mono am-red' : mode === 'gate' ? 'am-mono am-amber' : 'am-mono am-green'
+                        const lbl = mode === 'block' ? tr('guardBadgeBlock', lang) : mode === 'gate' ? tr('guardBadgeGate', lang) : tr('guardBadgeObserve', lang)
+                        const openGuard = () => { setView('settings'); setSettingsTab('guard') }
+                        return jsx('span', { className: cls, role: 'button', tabIndex: 0, style: { cursor: 'pointer', flexShrink: 0 }, onClick: openGuard, onKeyDown: onKeyActivate(openGuard), title: tr('settingsTabGuard', lang), children: lbl })
+                      })()
+                    ]
+                  }),
+                  jsxs('div', {
+                    className: 'am-scroll',
+                    children: (snap?.tasks || []).length > 0
+                      ? [
+                          ...(snap?.tasks || []).slice(0, 14).map(t => {
+                            const cleanTitle = sanitizeDisplayTitle(t.title)
+                            const wsLabel = formatWorkspaceLabel(t.workspace, lang)
+                            return jsxs('div', {
+                              className: `am-task ${t.status}`,
+                              children: [
+                                jsxs('div', {
+                                  style: { display: 'flex', justifyContent: 'space-between', gap: 6, fontFamily: 'var(--am-mono)', fontSize: 10 },
+                                  children: [
+                                    jsxs('div', {
+                                      style: { display: 'flex', gap: 5, alignItems: 'center', minWidth: 0 },
+                                      children: [
+                                        jsx('span', { className: 'am-chip', children: wsLabel }),
+                                        jsx('span', { className: 'am-mono am-ellipsis', children: `${t.agent} · ${fmtTime(t.ts, isHistory)}` })
+                                      ]
+                                    }),
+                                    jsx('span', {
+                                      className: 'am-mono',
+                                      style: { flexShrink: 0, whiteSpace: 'nowrap' },
+                                      children: jsxs(React.Fragment, {
+                                        children: [
+                                          jsx('strong', { className: 'am-orange', children: formatMoney(t.costUsd, currency, fx) }),
+                                          ` · ${formatCount(t.tokens, { unit: 'tok' })}`
+                                        ]
+                                      })
+                                    })
+                                  ]
+                                }),
+                                jsxs('div', {
+                                  style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 3 },
+                                  children: [
+                                    jsx('div', { className: 'am-ellipsis', style: { fontSize: 11, fontWeight: 500, minWidth: 0 }, title: cleanTitle, children: cleanTitle }),
+                                    jsxs('div', {
+                                      style: { display: 'flex', gap: 4, flexShrink: 0 },
+                                      children: [
+                                        t.status === 'ASK' ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-ok', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'approve'), children: decidingTaskId === t.id ? '...' : tr('approvePass', lang) }) : null,
+                                        t.status === 'ASK' ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-no', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'deny'), children: decidingTaskId === t.id ? '...' : tr('denyBlock', lang) }) : null,
+                                        t.sessionId ? jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(t.sessionId, t.agent), title: tr('openInHermes', lang), children: tr('openChat', lang) }) : null,
+                                        t.sessionId ? jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(t.sessionId, t.agent), children: tr('detailBtn', lang) }) : null
+                                      ]
+                                    })
+                                  ]
+                                })
+                              ]
+                            }, t.id)
+                          }),
+                          (snap?.tasks?.length || 0) > 14
+                            ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '4px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 14, total: snap.tasks.length }) }, 'tasks-trunc')
+                            : null
+                        ]
+                      : [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noTasksData', lang), lang }, 'tasks-empty')]
+                  })
+                ]
+              }),
+
+              jsxs('div', {
+                className: 'am-panel',
+                style: { flex: 0.85 },
+                children: [
+                  jsxs('div', {
+                    className: 'am-phead',
+                    children: [
+                      jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('modelMixTitle', lang)] }),
+                      jsx('span', { className: 'am-mono', children: tr('tokensAndCost', lang) })
+                    ]
+                  }),
+                  jsx('div', {
+                    className: 'am-scroll',
+                    style: { display: 'flex', flexDirection: 'column', gap: 5, flex: 1, justifyContent: (snap?.providerMix?.length || 0) <= 5 ? 'center' : 'flex-start', fontFamily: 'var(--am-mono)', fontSize: 10 },
+                    children: (snap?.providerMix || []).length > 0
+                      ? (snap?.providerMix || []).map(p => {
+                          const isActive = filters.provider === p.name
+                          return jsxs('div', {
+                            className: `am-prov-row ${isActive ? 'active' : ''}`,
+                            role: 'button',
+                            tabIndex: 0,
+                            onClick: () => setFilters(prev => ({ ...prev, provider: prev.provider === p.name ? '' : p.name })),
+                            onKeyDown: onKeyActivate(() => setFilters(prev => ({ ...prev, provider: prev.provider === p.name ? '' : p.name }))),
+                            title: `${p.name} · ${formatCount(p.tokens, { unit: 'tok' })} (${p.pct}%) · ${formatMoney(p.costUsd || 0, currency, fx)}${p.costPct != null ? ` (${p.costPct}%)` : ''}`,
+                            children: [
+                              jsx('span', { className: 'am-ellipsis', style: { fontWeight: isActive ? 700 : 500 }, children: p.name }),
+                              jsx('div', {
+                                className: 'am-bar-track',
+                                children: jsx('div', { style: { height: '100%', borderRadius: 3, width: `${Math.max(p.pct, p.tokens > 0 ? 4 : 0)}%`, background: getProviderColor(p.name, themeMode) } })
+                              }),
+                              jsx('span', { className: 'am-num', children: `${p.pct}%` }),
+                              jsx('span', { className: 'am-num am-orange', children: formatMoney(p.costUsd || 0, currency, fx) })
+                            ]
+                          }, p.name)
+                        })
+                      : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noProviderData', lang), lang })
+                  })
+                ]
+              })
+            ]
+          }),
+
+          // DECISION TRACE
+          jsxs('div', {
+            className: 'am-panel am-p-trace',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('decisionTraceTitle', lang)] }),
+                  jsx('span', { className: 'am-mono am-green', children: isHistory ? filters.range.toUpperCase() : tr('liveBadge', lang) })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-scroll',
+                style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
+                children: (snap?.traces || []).length > 0
+                  ? [
+                      ...(snap?.traces || []).slice(0, 16).map(trItem =>
+                        jsxs('div', {
+                          style: { display: 'grid', gridTemplateColumns: '68px 42px 1fr', gap: 6 },
+                          children: [
+                            jsx('span', { className: 'am-mono', children: fmtTime(trItem.ts, isHistory) }),
+                            jsx('span', { className: trItem.action === 'lock' || trItem.action === 'ask' ? 'am-red' : 'am-orange', style: { fontWeight: 700 }, children: trItem.action }),
+                            jsx('span', { className: 'am-ellipsis', style: { color: 'var(--am-text-2)' }, title: trItem.message, children: trItem.message })
+                          ]
+                        }, trItem.id)
+                      ),
+                      (snap?.traces?.length || 0) > 16
+                        ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 16, total: snap.traces.length }) }, 'tr-trunc')
+                        : null
+                    ]
+                  : [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noTracesData', lang), lang }, 'traces-empty')]
+              })
+            ]
+          }),
+
+          // CONNECTOR HEATMAP
+          jsxs('div', {
+            className: 'am-panel am-p-conn',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('connectorCallsTitle', lang)] }),
+                  jsx('span', { className: 'am-mono', children: `${k.activeApps || 0}/${k.totalConnectors || 0} ${tr('appsUnit', lang)}` })
+                ]
+              }),
+              jsx(ConnectorHeatmapChart, {
+                heatmap: snap?.heatmap,
+                range: filters.range,
+                themeMode,
+              }),
+              jsxs('div', {
+                className: 'am-mono',
+                style: { display: 'flex', justifyContent: 'space-between', marginTop: 5, paddingTop: 4, borderTop: '1px solid var(--am-border)' },
+                children: [
+                  jsx('span', { children: `${tr('callsPerMinShort', lang)}: ${k.connCallsPerMin || 0}` }),
+                  jsx('span', { children: `${tr('avgLatShort', lang)}: ${formatLatency(k.connAvgLatencyMs)}` })
+                ]
+              })
+            ]
+          }),
+
+          // SANDBOX AUDIT
+          jsxs('div', {
+            className: 'am-panel am-p-sb',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('sandboxAuditTitle', lang)] }),
+                  jsx('span', { className: 'am-mono am-red', children: tr('blockedCountBadge', lang, { n: k.blockedSandbox || 0 }) })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-scroll',
+                style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
+                children: (snap?.sandboxLogs || []).length > 0
+                  ? [
+                      ...(snap?.sandboxLogs || []).slice(0, 12).map(sb =>
+                        jsxs('div', {
+                          style: { display: 'flex', justifyContent: 'space-between', gap: 8 },
+                          children: [
+                            jsx('span', { className: 'am-ellipsis', style: { color: 'var(--am-text-2)' }, title: sb.command, children: '$ ' + sb.command }),
+                            jsx('span', { className: sb.verdict === 'BLOCKED' ? 'am-red' : sb.verdict === 'SBOX' ? 'am-amber' : 'am-green', style: { fontWeight: 700, flexShrink: 0 }, children: sb.verdict })
+                          ]
+                        }, sb.id)
+                      ),
+                      (snap?.sandboxLogs?.length || 0) > 12
+                        ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 12, total: snap.sandboxLogs.length }) }, 'sb-trunc')
+                        : null
+                    ]
+                  : [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noSandboxData', lang), lang }, 'sb-empty')]
+              })
+            ]
+          })
+        ]
+      })
+  )
+}
+
+// === module: ui-src/06c-cost-view.js ===
+// ---------------------------------------------------------------------------
+// Cost Ledger View (Hero KPIs, Cost Trend, Model Mix, 4 Dimension Tabs)
+// ---------------------------------------------------------------------------
+function CostLedgerView({
+  costTab,
+  setCostTab,
+  currency,
+  lang,
+  themeMode,
+  fx,
+  filters,
+  setFilters,
+  costSummaryState,
+  costKanbanState,
+  costTabStates,
+  sessionsOffset,
+  setSessionsOffset,
+  expandedChains,
+  setExpandedChains,
+  loadCostBase,
+  loadCostTab,
+  openSessionSafe,
+  openSessionModal,
+  costSummary,
+  costKanban,
+  costProjects,
+  costProfiles,
+  costSessions,
+}) {
+  return (
+  costSummaryState.status === 'loading' && !costSummary
+    ? jsx(PanelState, { status: 'loading', lang })
+    : jsxs('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: 8, flex: 1 },
+        children: [
+          // 4 HERO COST CARDS
+          jsxs('div', {
+            className: 'am-cost-kpis',
+            children: [
+              jsxs('div', {
+                className: 'am-panel',
+                children: [
+                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costTotalTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('pricedSuffix', lang, { pct: costSummary?.totals?.pricedCoveragePct ?? 100 }) })] }),
+                  jsx('div', { className: 'am-cost-hero am-orange', children: formatMoney(costSummary?.totals?.totalCostUsd, currency, fx) }),
+                  jsx('div', { className: 'am-mono', children: `${formatCount(costSummary?.totals?.apiCalls, { unit: 'calls' })} · ${formatCount(costSummary?.totals?.totalTokens, { unit: 'tok' })}` })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-panel',
+                title: tr('cacheHitFormulaTip', lang),
+                children: [
+                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costCacheSavingsTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('promptCacheBadge', lang) })] }),
+                  jsx('div', { className: 'am-cost-hero am-green', children: formatMoney(costSummary?.totals?.totalCacheSavingsUsd, currency, fx) }),
+                  jsx('div', { className: 'am-mono', children: tr('cacheReadPrefix', lang, { tokens: formatCount(costSummary?.totals?.cacheReadTokens, { unit: 'tok' }) }) })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-panel',
+                children: [
+                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costKanbanTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('chainsSuffix', lang, { n: costKanban?.matchedChains || 0 }) })] }),
+                  jsx('div', { className: 'am-cost-hero', children: formatMoney(costKanban?.totalChainCostUsd, currency, fx) }),
+                  jsx('div', { className: 'am-mono', children: tr('linkedSessionsNote', lang, { n: costKanban?.totalChainSessions || 0 }) })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-panel',
+                children: [
+                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costBurnRateTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('avgPerSession', lang) })] }),
+                  jsx('div', { className: 'am-cost-hero am-amber', children: formatMoney(costSummary?.totals?.avgCostPerSessionUsd, currency, fx) }),
+                  jsx('div', { className: 'am-mono', children: tr('dailyBurnPrefix', lang, { cost: formatMoney(costSummary?.totals?.dailyBurnUsd, currency, fx), n: costSummary?.totals?.sessions || 0 }) })
+                ]
+              })
+            ]
+          }),
+
+          // COST TREND + MODEL BREAKDOWN
+          jsxs('div', {
+            className: 'am-cost-charts',
+            children: [
+              jsxs('div', {
+                className: 'am-panel',
+                children: [
+                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costTrendTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('costTrendLegend', lang) })] }),
+                  jsx(CostTrendChart, {
+                    series: costSummary?.series,
+                    bucketMs: costSummary?.filters?.bucketMs,
+                    range: filters.range,
+                    currency,
+                    fx,
+                    totalCostUsd: costSummary?.totals?.totalCostUsd,
+                  })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-panel',
+                children: [
+                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('modelCostTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('officialList', lang) })] }),
+                  jsxs('div', {
+                    className: 'am-scroll',
+                    style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
+                    children: (() => {
+                      const models = costSummary?.byModel || []
+                      if (models.length === 0) {
+                        return [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCostData', lang), lang }, 'models-empty')]
+                      }
+                      const maxC = Math.max(0.01, ...models.map(m => m.costUsd || 0))
+                      const totC = costSummary?.totals?.totalCostUsd || 0
+                      return [
+                        ...models.slice(0, 12).map(m =>
+                          jsxs('div', {
+                            style: { display: 'grid', gridTemplateColumns: '136px 1fr 72px 48px', alignItems: 'center', gap: 7 },
+                            title: `${m.model} (${m.provider}) · ${formatCount(m.apiCalls, { unit: 'calls' })} · ${formatCount(m.tokens, { unit: 'tok' })} · ${formatMoney(m.costUsd, currency, fx)}`,
+                            children: [
+                              jsx('span', { className: 'am-ellipsis', children: m.model }),
+                              jsx('div', { className: 'am-bar-track', children: jsx('div', { className: 'am-bar-fill', style: { width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%`, background: getProviderColor(m.provider, themeMode) } }) }),
+                              jsx('span', { className: 'am-num am-orange', children: formatMoney(m.costUsd, currency, fx) }),
+                              jsx('span', { className: 'am-num am-mono', children: totC > 0 ? ((m.costUsd / totC) * 100).toFixed(1) + '%' : '0%' })
+                            ]
+                          }, m.model + m.provider)
+                        ),
+                        models.length > 12
+                          ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 12, total: models.length }) }, 'models-trunc')
+                          : null
+                      ]
+                    })()
+                  })
+                ]
+              })
+            ]
+          }),
+
+          // 4 DIMENSION TABS
+          jsxs('div', {
+            className: 'am-panel',
+            style: { flex: 1, minHeight: 340 },
+            children: [
+              jsxs('div', {
+                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 8, marginBottom: 8, borderBottom: '1px solid var(--am-border)', flexWrap: 'wrap' },
+                children: [
+                  jsx('div', {
+                    style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
+                    role: 'tablist',
+                    children: [
+                      ['projects', tr('tabProjects', lang)],
+                      ['profiles', tr('tabProfiles', lang)],
+                      ['kanban', tr('tabKanban', lang)],
+                      ['sessions', tr('tabSessions', lang)],
+                    ].map(([id, label]) =>
+                      jsx('button', {
+                        type: 'button',
+                        role: 'tab',
+                        'aria-selected': costTab === id,
+                        className: `am-btn ${costTab === id ? 'active' : ''}`,
+                        style: { padding: '5px 10px', fontSize: 11 },
+                        onClick: () => setCostTab(id),
+                        children: label
+                      }, id)
+                    )
+                  }),
+                  jsx('span', {
+                    className: 'am-mono',
+                    children: costTab === 'projects'
+                      ? tr('crossProfileNote', lang, {
+                          n: costProjects?.projects?.length || 0,
+                          extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
+                        })
+                      : costTab === 'profiles'
+                        ? tr('profileDimNote', lang, { n: (costProfiles?.profiles || costSummary?.byAgent || []).length })
+                        : tr('clickChatHint', lang)
+                  })
+                ]
+              }),
+
+              // TAB: PROJECTS
+              costTab === 'projects' ? (
+                costTabStates.projects.status === 'loading' && !costProjects
+                  ? jsx(PanelState, { status: 'loading', lang })
+                  : costTabStates.projects.status === 'error' && !costProjects
+                    ? jsx(PanelState, { status: 'error', error: costTabStates.projects.error, onRetry: loadCostTab, lang })
+                    : (costProjects?.projects || []).length === 0
+                      ? jsx(PanelState, { status: 'empty', emptyText: tr('noProjectsData', lang), lang })
+                      : jsx('div', {
+                          style: { overflow: 'auto', flex: 1 },
+                          children: jsxs('table', {
+                            className: 'am-table',
+                            children: [
+                              jsx('thead', {
+                                children: jsxs('tr', {
+                                  children: [
+                                    jsx('th', { children: tr('thProject', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thKanbanChains', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thDirectChat', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
+                                    jsx('th', { children: tr('thTopModel', lang) })
+                                  ]
+                                })
+                              }),
+                              jsx('tbody', {
+                                children: (costProjects?.projects || []).map(p => {
+                                  const pKey = p.project || p.workspace
+                                  const pLabel = p.displayName || formatWorkspaceLabel(pKey, lang)
+                                  const pTitle = [
+                                    pLabel !== pKey ? `${pLabel} (${pKey})` : pKey,
+                                    p.primaryPath || '',
+                                    p.profiles?.length ? `Profiles (${p.profiles.length}): ${p.profiles.join(', ')}` : '',
+                                  ].filter(Boolean).join(' · ')
+                                  return jsxs('tr', {
+                                    className: 'am-click',
+                                    role: 'button',
+                                    tabIndex: 0,
+                                    title: pTitle,
+                                    onClick: () => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey })),
+                                    onKeyDown: onKeyActivate(() => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey }))),
+                                    children: [
+                                      jsxs('td', { children: [jsx('strong', { children: pLabel }), jsx('span', { className: 'am-mono', children: ` (${p.sessions} ${tr('sessUnitShort', lang)})` })] }),
+                                      jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(p.costUsd, currency, fx) }) }),
+                                      jsx('td', { className: 'am-num', children: `${p.sharePct}%` }),
+                                      jsx('td', { className: 'am-num am-green', children: formatMoney(p.cacheSavingsUsd, currency, fx) }),
+                                      jsx('td', { className: 'am-num', children: `${formatMoney(p.kanbanCostUsd, currency, fx)} (${p.kanbanChains})` }),
+                                      jsx('td', { className: 'am-num', children: formatMoney(p.directCostUsd, currency, fx) }),
+                                      jsx('td', { className: 'am-num', children: `${formatCount(p.apiCalls)} / ${formatCount(p.tokens, { unit: 'tok' })}` }),
+                                      jsx('td', { children: jsx('span', { className: 'am-chip', children: p.topModel }) })
+                                    ]
+                                  }, pKey)
+                                })
+                              })
+                            ]
+                          })
+                        })
+              ) : null,
+
+              // TAB: PROFILES
+              costTab === 'profiles' ? (
+                costTabStates.profiles.status === 'loading' && !costProfiles
+                  ? jsx(PanelState, { status: 'loading', lang })
+                  : (() => {
+                      const rows = costProfiles?.profiles || costSummary?.byAgent || []
+                      if (costTabStates.profiles.status === 'error' && rows.length === 0) {
+                        return jsx(PanelState, { status: 'error', error: costTabStates.profiles.error, onRetry: loadCostTab, lang })
+                      }
+                      if (rows.length === 0) {
+                        return jsx(PanelState, { status: 'empty', emptyText: tr('noProfilesData', lang), lang })
+                      }
+                      return jsx('div', {
+                        style: { overflow: 'auto', flex: 1 },
+                        children: jsxs('table', {
+                          className: 'am-table',
+                          children: [
+                            jsx('thead', {
+                              children: jsxs('tr', {
+                                children: [
+                                  jsx('th', { children: tr('thProfile', lang) }),
+                                  jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
+                                  jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
+                                  jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
+                                  jsx('th', { className: 'am-num', children: tr('thProjectCost', lang) }),
+                                  jsx('th', { className: 'am-num', children: tr('thGeneralCost', lang) }),
+                                  jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
+                                  jsx('th', { children: tr('thTopModel', lang) }),
+                                  jsx('th', { children: tr('thTopProjects', lang) })
+                                ]
+                              })
+                            }),
+                            jsx('tbody', {
+                              children: rows.map(pr => {
+                                const agentKey = pr.agent
+                                const profName = pr.profile || (String(agentKey || '').startsWith('hermes:') ? String(agentKey).slice(7) : agentKey)
+                                const topProjs = pr.topProjects || []
+                                return jsxs('tr', {
+                                  className: 'am-click',
+                                  role: 'button',
+                                  tabIndex: 0,
+                                  title: `${agentKey} · ${tr('avgPerSession', lang)} ${formatMoney(pr.avgCostPerSessionUsd || 0, currency, fx)}`,
+                                  onClick: () => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey })),
+                                  onKeyDown: onKeyActivate(() => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey }))),
+                                  children: [
+                                    jsxs('td', { children: [jsx('strong', { children: profName }), jsx('span', { className: 'am-mono', children: ` (${pr.sessions || 0} ${tr('sessUnitShort', lang)})` })] }),
+                                    jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(pr.costUsd, currency, fx) }) }),
+                                    jsx('td', { className: 'am-num', children: `${pr.sharePct ?? 0}%` }),
+                                    jsx('td', { className: 'am-num am-green', children: formatMoney(pr.cacheSavingsUsd, currency, fx) }),
+                                    jsx('td', { className: 'am-num', children: `${formatMoney(pr.projectCostUsd || 0, currency, fx)} (${pr.projectCount || 0})` }),
+                                    jsx('td', { className: 'am-num', children: formatMoney(pr.generalCostUsd || 0, currency, fx) }),
+                                    jsx('td', { className: 'am-num', children: `${formatCount(pr.apiCalls)} / ${formatCount(pr.tokens, { unit: 'tok' })}` }),
+                                    jsx('td', { children: jsx('span', { className: 'am-chip', children: pr.topModel || '-' }) }),
+                                    jsx('td', {
+                                      children: topProjs.length > 0
+                                        ? jsx('div', {
+                                            style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+                                            children: topProjs.map(tp =>
+                                              jsx('span', {
+                                                className: 'am-chip',
+                                                role: 'button',
+                                                tabIndex: 0,
+                                                style: { cursor: 'pointer' },
+                                                title: `${tp.displayName} · ${tr('clickToFilter', lang)}`,
+                                                onClick: e => {
+                                                  e.stopPropagation()
+                                                  setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
+                                                },
+                                                onKeyDown: onKeyActivate(e => {
+                                                  e.stopPropagation()
+                                                  setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
+                                                }),
+                                                children: `${tp.displayName} ${formatMoney(tp.costUsd, currency, fx)}`
+                                              }, tp.project)
+                                            )
+                                          })
+                                        : jsx('span', { className: 'am-mono', children: '-' })
+                                    })
+                                  ]
+                                }, agentKey)
+                              })
+                            })
+                          ]
+                        })
+                      })
+                    })()
+              ) : null,
+
+              // TAB: KANBAN CHAINS
+              costTab === 'kanban' ? (
+                costKanbanState.status === 'loading' && !costKanban
+                  ? jsx(PanelState, { status: 'loading', lang })
+                  : costKanbanState.status === 'error' && !costKanban
+                    ? jsx(PanelState, { status: 'error', error: costKanbanState.error, onRetry: loadCostBase, lang })
+                    : (costKanban?.chains || []).length === 0
+                      ? jsx(PanelState, { status: 'empty', emptyText: tr('noKanbanData', lang), lang })
+                      : jsx('div', {
+                          style: { overflow: 'auto', flex: 1 },
+                          children: jsxs('table', {
+                            className: 'am-table',
+                            children: [
+                              jsx('thead', {
+                                children: jsxs('tr', {
+                                  children: [
+                                    jsx('th', { children: tr('thProjectReqId', lang) }),
+                                    jsx('th', { children: tr('thKanbanTitle', lang) }),
+                                    jsx('th', { children: tr('thStatus', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thChainCost', lang) }),
+                                    jsx('th', { className: 'am-num', children: tr('thChildSessions', lang) }),
+                                    jsx('th', { children: tr('thRoleBreakdown', lang) })
+                                  ]
+                                })
+                              }),
+                              jsx('tbody', {
+                                children: (costKanban?.chains || []).flatMap(c => {
+                                  const key = `${c.board}::${c.taskId}`
+                                  const open = expandedChains.has(key)
+                                  const cleanTitle = sanitizeDisplayTitle(c.title)
+                                  const toggleChain = () => {
+                                    const next = new Set(expandedChains)
+                                    if (next.has(key)) next.delete(key)
+                                    else next.add(key)
+                                    setExpandedChains(next)
+                                  }
+                                  const mainRow = jsxs('tr', {
+                                    className: 'am-click',
+                                    role: 'button',
+                                    tabIndex: 0,
+                                    'aria-expanded': open,
+                                    onClick: toggleChain,
+                                    onKeyDown: onKeyActivate(toggleChain),
+                                    children: [
+                                      jsxs('td', { children: [jsx('span', { className: 'am-mono', children: open ? '▾ ' : '▸ ' }), jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(c.workspace, lang) }), ' ', jsx('span', { className: 'am-mono', children: c.taskId })] }),
+                                      jsx('td', { className: 'am-cell-title', title: cleanTitle, children: jsx('strong', { children: cleanTitle }) }),
+                                      jsx('td', { children: jsx('span', { className: 'am-chip', children: c.status }) }),
+                                      jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(c.chainCostUsd, currency, fx) }) }),
+                                      jsx('td', { className: 'am-num', children: `${c.childCount} / ${c.sessionCount}` }),
+                                      jsx('td', {
+                                        children: jsx('div', {
+                                          style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+                                          children: Object.entries(c.byRole || {}).sort((a, b) => b[1] - a[1]).map(([role, amt]) =>
+                                            jsx('span', { className: 'am-chip', children: `${role}: ${formatMoney(amt, currency, fx)}` }, role)
+                                          )
+                                        })
+                                      })
+                                    ]
+                                  }, key)
+
+                                  if (!open) return [mainRow]
+
+                                  const detailRow = jsx('tr', {
+                                    children: jsx('td', {
+                                      colSpan: 6,
+                                      className: 'am-chain-detail',
+                                      children: jsxs('div', {
+                                        style: { display: 'flex', flexDirection: 'column', gap: 5, borderLeft: '2px solid var(--am-border-hi)', paddingLeft: 10 },
+                                        children: [
+                                          ...(c.children || []).map(ch =>
+                                            jsxs('div', {
+                                              className: 'am-chain-card',
+                                              children: [
+                                                jsxs('div', { children: [jsx('span', { className: 'am-chip', children: ch.taskId }), ' ', jsx('strong', { children: sanitizeDisplayTitle(ch.title) }), jsx('span', { className: 'am-mono', children: ` (${ch.status})` })] }),
+                                                jsx('div', { className: 'am-orange', children: `${formatMoney(ch.costUsd, currency, fx)} · ${formatCount(ch.tokens, { unit: 'tok' })}` })
+                                              ]
+                                            }, ch.taskId)
+                                          ),
+                                          ...(c.sessions || []).map(s =>
+                                            jsxs('div', {
+                                              className: 'am-chain-card',
+                                              children: [
+                                                jsxs('div', { className: 'am-ellipsis', children: [jsx('span', { className: 'am-chip', children: s.profile }), ' ', sanitizeDisplayTitle(s.title || s.sessionId), s.sharedBy ? jsx('span', { className: 'am-mono', children: tr('sharedSplit', lang, { n: s.sharedBy }) }) : null] }),
+                                                jsxs('div', {
+                                                  style: { display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 },
+                                                  children: [
+                                                    jsx('strong', { className: 'am-orange', children: formatMoney(s.costUsd, currency, fx) }),
+                                                    jsx('button', { type: 'button', className: 'am-btn', onClick: e => { e.stopPropagation(); openSessionSafe(s.sessionId, s.profile) }, children: tr('openChat', lang) }),
+                                                    jsx('button', { type: 'button', className: 'am-btn', onClick: e => { e.stopPropagation(); openSessionModal(s.sessionId, s.profile) }, children: tr('detailBtn', lang) })
+                                                  ]
+                                                })
+                                              ]
+                                            }, s.sessionId + s.profile)
+                                          )
+                                        ]
+                                      })
+                                    })
+                                  }, key + '-detail')
+
+                                  return [mainRow, detailRow]
+                                })
+                              })
+                            ]
+                          })
+                        })
+              ) : null,
+
+              // TAB: SESSIONS (Paginated per Contract C2: limit=50, offset, total, hasMore)
+              costTab === 'sessions' ? (
+                costTabStates.sessions.status === 'loading' && !costSessions
+                  ? jsx(PanelState, { status: 'loading', lang })
+                  : costTabStates.sessions.status === 'error' && !costSessions
+                    ? jsx(PanelState, { status: 'error', error: costTabStates.sessions.error, onRetry: loadCostTab, lang })
+                    : (costSessions?.sessions || []).length === 0
+                      ? jsx(PanelState, { status: 'empty', emptyText: tr('noSessionsData', lang), lang })
+                      : (() => {
+                          const sessList = costSessions?.sessions || []
+                          const totalSess = Number(costSessions?.total ?? sessList.length)
+                          const hasMoreSess = Boolean(costSessions?.hasMore ?? (sessionsOffset + sessList.length < totalSess))
+                          const pageFrom = totalSess > 0 ? sessionsOffset + 1 : 0
+                          const pageTo = Math.min(totalSess, sessionsOffset + sessList.length)
+                          return jsxs('div', {
+                            style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 6 },
+                            children: [
+                              jsx('div', {
+                                style: { overflow: 'auto', flex: 1 },
+                                children: jsxs('table', {
+                                  className: 'am-table',
+                                  children: [
+                                    jsx('thead', {
+                                      children: jsxs('tr', {
+                                        children: [
+                                          jsx('th', { children: tr('thSessionTitle', lang) }),
+                                          jsx('th', { children: tr('thProjectRole', lang) }),
+                                          jsx('th', { children: tr('thKanbanCard', lang) }),
+                                          jsx('th', { className: 'am-num', children: tr('thTreeCost', lang) }),
+                                          jsx('th', { className: 'am-num', children: tr('thDirectSessionCost', lang) }),
+                                          jsx('th', { className: 'am-num', children: tr('thTokensCalls', lang) }),
+                                          jsx('th', { className: 'am-num', children: tr('thActions', lang) })
+                                        ]
+                                      })
+                                    }),
+                                    jsx('tbody', {
+                                      children: sessList.map(s => {
+                                        const cleanTitle = sanitizeDisplayTitle(s.title || s.sessionId)
+                                        return jsxs('tr', {
+                                          children: [
+                                            jsxs('td', {
+                                              className: 'am-cell-title',
+                                              title: cleanTitle,
+                                              children: [
+                                                jsx('strong', { children: cleanTitle }),
+                                                jsx('div', { className: 'am-mono', children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} ${tr('subUnitShort', lang)}` : ''}` })
+                                              ]
+                                            }),
+                                            jsxs('td', { children: [jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(s.workspace, lang) }), ' ', jsx('span', { className: 'am-mono', children: s.agent })] }),
+                                            jsx('td', { children: s.kanbanTask ? jsx('span', { className: 'am-chip', title: s.kanbanTask.title, children: s.kanbanTask.taskId }) : jsx('span', { className: 'am-mono', children: '—' }) }),
+                                            jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(s.treeCostUsd, currency, fx) }) }),
+                                            jsx('td', { className: 'am-num', children: formatMoney(s.directCostUsd, currency, fx) }),
+                                            jsx('td', { className: 'am-num', children: `${formatCount(s.tokens, { unit: 'tok' })} (${formatCount(s.apiCalls)}c)` }),
+                                            jsx('td', {
+                                              className: 'am-num',
+                                              children: jsxs('div', {
+                                                style: { display: 'inline-flex', gap: 4 },
+                                                children: [
+                                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(s.sessionId, s.agent), children: tr('openChat', lang) }),
+                                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(s.sessionId, s.agent), children: tr('detailBtn', lang) })
+                                                ]
+                                              })
+                                            })
+                                          ]
+                                        }, s.sessionId + s.agent)
+                                      })
+                                    })
+                                  ]
+                                })
+                              }),
+                              totalSess > SESSIONS_PAGE_SIZE || sessionsOffset > 0 ? jsxs('div', {
+                                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 6, borderTop: '1px solid var(--am-border)', flexShrink: 0 },
+                                children: [
+                                  jsx('span', { className: 'am-mono', children: tr('sessionsPageRange', lang, { from: pageFrom, to: pageTo, total: totalSess }) }),
+                                  jsxs('div', {
+                                    style: { display: 'flex', gap: 6 },
+                                    children: [
+                                      jsx('button', {
+                                        type: 'button',
+                                        className: 'am-btn',
+                                        disabled: sessionsOffset <= 0 || costTabStates.sessions.status === 'loading',
+                                        onClick: () => setSessionsOffset(prev => Math.max(0, prev - SESSIONS_PAGE_SIZE)),
+                                        children: tr('prevPageBtn', lang)
+                                      }),
+                                      jsx('button', {
+                                        type: 'button',
+                                        className: 'am-btn',
+                                        disabled: !hasMoreSess || costTabStates.sessions.status === 'loading',
+                                        onClick: () => setSessionsOffset(prev => prev + SESSIONS_PAGE_SIZE),
+                                        children: tr('nextPageBtn', lang)
+                                      })
+                                    ]
+                                  })
+                                ]
+                              }) : null
+                            ]
+                          })
+                        })()
+              ) : null
+            ]
+          })
+        ]
+      })
+  )
+}
+
+// === module: ui-src/06d-settings-guard.js ===
+// ---------------------------------------------------------------------------
+// Settings Tabs: Command Guard Policy & UI Surfaces / Diagnostics
+// ---------------------------------------------------------------------------
+function SettingsGuardTab({
+  lang,
+  settingsState,
+  settingsDraft,
+  loadSettings,
+  updateSettingsField,
+  settingsMeta,
+  envApprovalLocked,
+}) {
+  return (
+  settingsState.status === 'error' && !settingsDraft
+    ? jsx(PanelState, { status: 'error', error: settingsState.error, onRetry: () => loadSettings({ force: true }), lang })
+    : !settingsDraft
+      ? jsx(PanelState, { status: 'loading', lang })
+      : jsxs('div', {
+          style: { display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto', flex: 1 },
+          children: [
+            jsxs('div', {
+              className: 'am-set-card',
+              children: [
+                jsxs('div', {
+                  style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+                  children: [
+                    jsx('div', { className: 'am-ptitle', children: tr('guardPolicyTitle', lang) }),
+                    envApprovalLocked
+                      ? jsx('span', { className: 'am-chip am-chip-warn', children: `${tr('envLockedHint', lang)}: ${settingsMeta.envOverrides.approval_mode}` })
+                      : jsx('span', { className: 'am-mono', children: settingsMeta?.settingsPath || '' })
+                  ]
+                }),
+                jsx('div', {
+                  className: 'am-radio-group',
+                  role: 'radiogroup',
+                  'aria-label': tr('guardPolicyTitle', lang),
+                  children: [
+                    ['observe', tr('modeObserveTitle', lang), tr('modeObserveDesc', lang)],
+                    ['gate', tr('modeGateTitle', lang), tr('modeGateDesc', lang)],
+                    ['block', tr('modeBlockTitle', lang), tr('modeBlockDesc', lang)],
+                  ].map(([val, title, desc]) =>
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'radio',
+                      'aria-checked': settingsDraft.approval_mode === val,
+                      disabled: envApprovalLocked,
+                      title: envApprovalLocked ? tr('envLockedDisabledHint', lang, { val: settingsMeta.envOverrides.approval_mode }) : undefined,
+                      className: `am-radio-card ${settingsDraft.approval_mode === val ? 'active' : ''}`,
+                      onClick: () => updateSettingsField({ approval_mode: val }),
+                      children: [
+                        jsx('strong', { children: title }),
+                        jsx('span', { children: desc })
+                      ]
+                    }, val)
+                  )
+                })
+              ]
+            }),
+
+            jsxs('div', {
+              className: 'am-set-grid',
+              children: [
+                jsxs('div', {
+                  className: 'am-set-card',
+                  children: [
+                    jsx('div', { className: 'am-ptitle', children: tr('timeoutRetentionTitle', lang) }),
+                    jsxs('div', {
+                      className: 'am-field',
+                      children: [
+                        jsx('label', { className: 'am-field-label', htmlFor: 'am-set-timeout', children: tr('timeoutLabel', lang) }),
+                        jsx('input', {
+                          id: 'am-set-timeout',
+                          className: 'am-field-input',
+                          type: 'number',
+                          min: 2000,
+                          max: 26000,
+                          step: 1000,
+                          value: settingsDraft.approval_timeout_ms,
+                          onChange: e => updateSettingsField({ approval_timeout_ms: e.target.value })
+                        })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-field',
+                      children: [
+                        jsx('label', { className: 'am-field-label', htmlFor: 'am-set-ontimeout', children: tr('fallbackTimeoutLabel', lang) }),
+                        jsxs('select', {
+                          id: 'am-set-ontimeout',
+                          className: 'am-field-select',
+                          value: settingsDraft.on_timeout,
+                          onChange: e => updateSettingsField({ on_timeout: e.target.value }),
+                          children: [
+                            jsx('option', { value: 'escalate', children: tr('timeoutEscalate', lang) }),
+                            jsx('option', { value: 'allow', children: tr('timeoutAllow', lang) }),
+                            jsx('option', { value: 'block', children: tr('timeoutBlock', lang) })
+                          ]
+                        })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-field',
+                      children: [
+                        jsx('label', { className: 'am-field-label', htmlFor: 'am-set-retention', children: tr('retentionLabel', lang) }),
+                        jsx('input', {
+                          id: 'am-set-retention',
+                          className: 'am-field-input',
+                          type: 'number',
+                          min: 0,
+                          max: 3650,
+                          value: settingsDraft.retention_days,
+                          onChange: e => updateSettingsField({ retention_days: e.target.value })
+                        })
+                      ]
+                    })
+                  ]
+                }),
+
+                jsxs('div', {
+                  className: 'am-set-card',
+                  children: [
+                    jsxs('div', {
+                      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+                      children: [
+                        jsx('label', { className: 'am-ptitle', htmlFor: 'am-set-patterns', children: tr('regexPatternsTitle', lang) }),
+                        jsx('button', {
+                          type: 'button',
+                          className: 'am-btn',
+                          onClick: () => updateSettingsField({
+                            patternsText: (settingsMeta?.defaults?.high_risk_patterns || []).join('\n')
+                          }),
+                          children: tr('resetPatternsBtn', lang)
+                        })
+                      ]
+                    }),
+                    jsx('textarea', {
+                      id: 'am-set-patterns',
+                      className: 'am-textarea',
+                      spellCheck: false,
+                      value: settingsDraft.patternsText,
+                      onChange: e => updateSettingsField({ patternsText: e.target.value })
+                    })
+                  ]
+                })
+              ]
+            })
+          ]
+        })
+  )
+}
+
+function SettingsSurfacesTab({
+  lang,
+  backendMeta,
+  settingsState,
+  settingsDraft,
+  loadSettings,
+  versionSync,
+  updateSettingsField,
+  settingsMeta,
+  dualBuildSummary,
+}) {
+  return (
+  settingsState.status === 'error' && !settingsDraft
+    ? jsx(PanelState, { status: 'error', error: settingsState.error, onRetry: () => loadSettings({ force: true }), lang })
+    : !settingsDraft
+      ? jsx(PanelState, { status: 'loading', lang })
+      : jsxs('div', {
+          style: { display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto', flex: 1 },
+          children: [
+            jsxs('div', {
+              className: 'am-set-grid',
+              style: IS_WEB_DASHBOARD ? { gridTemplateColumns: '1fr' } : undefined,
+              children: [
+                !IS_WEB_DASHBOARD ? jsxs('div', {
+                  className: 'am-set-card',
+                  children: [
+                    jsx('div', { className: 'am-ptitle', children: tr('desktopSurfacesCardTitle', lang) }),
+                    ...[
+                      ['show_statusbar_chip', tr('toggleStatusbarChip', lang)],
+                      ['show_kanban_badges', tr('toggleKanbanBadges', lang)],
+                      ['show_session_badges', tr('toggleSessionBadges', lang)],
+                    ].map(([key, label]) => {
+                      const isOn = Boolean(settingsDraft[key])
+                      return jsxs('label', {
+                        className: 'am-toggle-row',
+                        children: [
+                          jsx('span', { className: 'am-toggle-label', children: label }),
+                          jsxs('span', {
+                            className: 'am-switch',
+                            children: [
+                              jsx('input', {
+                                className: 'am-switch-input',
+                                type: 'checkbox',
+                                role: 'switch',
+                                'aria-checked': isOn,
+                                checked: isOn,
+                                onChange: e => updateSettingsField({ [key]: e.target.checked })
+                              }),
+                              jsx('span', { className: 'am-switch-track', 'aria-hidden': 'true' })
+                            ]
+                          })
+                        ]
+                      }, key)
+                    })
+                  ]
+                }) : jsxs('div', {
+                  className: 'am-set-card',
+                  children: [
+                    jsx('div', { className: 'am-ptitle', children: tr('desktopSurfacesCardTitle', lang) }),
+                    jsx('div', { className: 'am-mono', children: tr('webSurfacesHiddenHint', lang) })
+                  ]
+                }),
+
+                jsxs('div', {
+                  className: 'am-set-card',
+                  children: [
+                    jsx('div', { className: 'am-ptitle', children: tr('projectAliasesCardTitle', lang) }),
+                    jsxs('div', {
+                      className: 'am-field',
+                      children: [
+                        jsx('label', { className: 'am-field-label', htmlFor: 'am-set-aliases', children: tr('projectAliasesLabel', lang) }),
+                        jsx('textarea', {
+                          id: 'am-set-aliases',
+                          className: 'am-textarea',
+                          style: { minHeight: 72 },
+                          spellCheck: false,
+                          placeholder: 'myrepo=my-project',
+                          value: settingsDraft.aliasesText,
+                          onChange: e => updateSettingsField({ aliasesText: e.target.value })
+                        })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-field',
+                      children: [
+                        jsx('label', { className: 'am-field-label', htmlFor: 'am-set-ignored', children: tr('ignoredWorkspacesLabel', lang) }),
+                        jsx('input', {
+                          id: 'am-set-ignored',
+                          className: 'am-field-input',
+                          placeholder: 'scratch, playground',
+                          value: settingsDraft.ignoredText,
+                          onChange: e => updateSettingsField({ ignoredText: e.target.value })
+                        })
+                      ]
+                    })
+                  ]
+                })
+              ]
+            }),
+
+            settingsMeta?.diagnostics ? jsxs('div', {
+              className: 'am-set-card',
+              children: [
+                jsxs('div', {
+                  style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+                  children: [
+                    jsx('div', { className: 'am-ptitle', children: tr('rawSourcesDiagTitle', lang) }),
+                    jsx('span', { className: 'am-chip am-chip-ok', children: tr('diagSourceOfTruth', lang) })
+                  ]
+                }),
+                jsx('div', { className: 'am-field-label', children: tr('buildIdentityTitle', lang) }),
+                jsxs('div', {
+                  className: 'am-diag-grid',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('uiBuildLabel', lang) }),
+                        jsx('div', { style: { fontSize: 13.5, fontWeight: 700 }, children: `v${PLUGIN_VERSION}` }),
+                        jsx('div', { className: 'am-mono am-ellipsis', title: UI_BUILD, children: `${UI_BUILD} · ${IS_WEB_DASHBOARD ? 'Web' : 'Desktop'}` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('apiBuildLabel', lang) }),
+                        jsx('div', { style: { fontSize: 13.5, fontWeight: 700 }, children: backendMeta?.pluginVersion ? `v${backendMeta.pluginVersion}` : 'legacy' }),
+                        jsx('div', { className: 'am-mono am-ellipsis', title: backendMeta?.backendBuild || '', children: `${backendMeta?.backendBuild || '-'} · API v${backendMeta?.apiVersion || '?'}` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('backendLoadedAtLabel', lang) }),
+                        jsx('div', { style: { fontSize: 13.5, fontWeight: 700 }, children: backendMeta?.loadedAt ? fmtTime(backendMeta.loadedAt, true) : '-' }),
+                        jsx('div', { className: 'am-mono am-ellipsis', title: versionSync.serverUiBuild || '', children: `serverUi ${versionSync.serverUiBuild || '-'}` })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('syncStatusLabel', lang) }),
+                        jsx('div', {
+                          style: { fontSize: 13.5, fontWeight: 700 },
+                          className: versionSync.state === 'synced'
+                            ? 'am-green'
+                            : versionSync.state === 'backend-behind'
+                              ? 'am-amber'
+                              : (versionSync.state === 'web-stale' || versionSync.state === 'desktop-stale')
+                                ? 'am-orange'
+                                : undefined,
+                          children: versionSync.state === 'synced'
+                            ? tr('syncSyncedBadge', lang)
+                            : versionSync.state === 'backend-behind'
+                              ? tr('statusVersionOld', lang)
+                              : (versionSync.state === 'web-stale' || versionSync.state === 'desktop-stale')
+                                ? tr('statusUiUpdate', lang)
+                                : '—'
+                        }),
+                        jsx('div', { className: 'am-mono am-ellipsis', title: dualBuildSummary, children: dualBuildSummary })
+                      ]
+                    })
+                  ]
+                }),
+                jsxs('div', {
+                  className: 'am-diag-grid',
+                  children: [
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('diagProfiles', lang) }),
+                        jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: String(settingsMeta.diagnostics.rawSources?.profileCount ?? 0) }),
+                        jsx('div', { className: 'am-mono am-ellipsis', title: (settingsMeta.diagnostics.rawSources?.profiles || []).join(', '), children: (settingsMeta.diagnostics.rawSources?.profiles || []).join(', ') || '-' })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('diagKanbanBoards', lang) }),
+                        jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: String(settingsMeta.diagnostics.rawSources?.kanbanBoardCount ?? 0) }),
+                        jsx('div', { className: 'am-mono', children: tr('diagUsageRows', lang, { n: formatCount(settingsMeta.diagnostics.rawSources?.usageRecordCount || 0) }) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('diagRawDbSize', lang) }),
+                        jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: `${((settingsMeta.diagnostics.rawSources?.rawDbSizeBytes || 0) / (1024 * 1024)).toFixed(1)} MB` }),
+                        jsx('div', { className: 'am-mono', children: tr('diagBuildMs', lang, { ms: settingsMeta.diagnostics.rawSources?.lastBuildMs ?? 0 }) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: 'am-diag-box',
+                      children: [
+                        jsx('div', { className: 'am-kpi-l', children: tr('diagRuntimeDb', lang) }),
+                        jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: `${((settingsMeta.diagnostics.runtimeStore?.sizeBytes || 0) / 1024).toFixed(1)} KB` }),
+                        jsx('div', {
+                          className: 'am-mono',
+                          children: tr('diagRuntimeCounts', lang, {
+                            ask: settingsMeta.diagnostics.runtimeStore?.counts?.approvals || 0,
+                            tr: settingsMeta.diagnostics.runtimeStore?.counts?.traces || 0,
+                            sb: settingsMeta.diagnostics.runtimeStore?.counts?.sandbox_logs || 0,
+                          })
+                        })
+                      ]
+                    })
+                  ]
+                })
+              ]
+            }) : null
+          ]
+        })
+  )
+}
+
+// === module: ui-src/06e-settings-pricing.js ===
+// ---------------------------------------------------------------------------
+// Memoized Pricing Table Row & Sync Diff Row (Scalable for 2,000+ Models)
+// ---------------------------------------------------------------------------
+const PricingModelRow = memo(function PricingModelRow({
+  mk,
+  model,
+  meta,
+  usage,
+  isDirty,
+  provider,
+  currency,
+  effectiveFx,
+  showCnySub,
+  themeMode,
+  lang,
+  onFieldChange,
+  onResetModel,
+  onDeleteModel,
+}) {
+  const rowCls = [
+    isDirty ? 'am-pr-row-dirty' : '',
+    meta.origin === 'override' ? 'am-pr-row-override' : '',
+    meta.origin === 'custom' ? 'am-pr-row-custom' : '',
+    meta.origin === 'synced' ? 'am-pr-row-synced' : '',
+  ].filter(Boolean).join(' ')
+  const tiersTip = meta.hasTiers && meta.tiers?.length
+    ? tr('prTieredTip', lang, {
+        tiers: meta.tiers.map(t => `${t.effectiveFrom}: $${t.input}/$${t.output}`).join(' → ')
+      })
+    : ''
+  const safeUrl = isSafeHttpsUrl(meta.sourceUrl || model.sourceUrl) ? (meta.sourceUrl || model.sourceUrl).trim() : ''
+  const canReset = Boolean(meta.isBuiltin && (meta.origin !== 'builtin' || isDirty))
+  const canDelete = !meta.isBuiltin
+
+  return jsxs('tr', {
+    className: rowCls,
+    children: [
+      jsx('td', {
+        children: jsxs('div', {
+          className: 'am-pr-model-cell',
+          children: [
+            jsx('strong', { children: mk }),
+            isDirty ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('prBadgeDirty', lang) }) : null,
+            !isDirty && meta.origin === 'override' ? jsx('span', { className: 'am-chip', style: { borderColor: 'var(--am-accent-border)', color: 'var(--am-accent)' }, children: tr('prBadgeOverride', lang) }) : null,
+            !isDirty && meta.origin === 'custom' ? jsx('span', { className: 'am-chip', children: tr('prBadgeCustom', lang) }) : null,
+            !isDirty && meta.origin === 'synced' ? jsx('span', { className: 'am-chip am-chip-ok', title: meta.syncedFrom || '', children: tr('prBadgeSynced', lang) }) : null,
+            meta.hasTiers ? jsx('span', { className: 'am-chip am-chip-warn', title: tiersTip, children: tr('prBadgeTiered', lang) }) : null,
+            safeUrl ? jsx('a', {
+              className: 'am-pr-ext-link',
+              href: safeUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title: tr('prOfficialLinkTip', lang),
+              'aria-label': `${mk} ${tr('prOfficialLinkTip', lang)}`,
+              children: '↗'
+            }) : null
+          ]
+        })
+      }),
+      jsx('td', {
+        children: jsx('span', {
+          className: 'am-chip',
+          style: { borderColor: `color-mix(in srgb, ${getProviderColor(provider, themeMode)} 42%, var(--am-border))` },
+          children: provider
+        })
+      }),
+      jsx('td', {
+        className: 'am-num',
+        children: usage
+          ? jsxs('div', {
+              className: 'am-pr-cell-stack',
+              children: [
+                jsx('span', { className: 'am-orange', style: { fontWeight: 600 }, children: formatMoney(usage.costUsd, currency, effectiveFx) }),
+                jsx('span', { className: 'am-pr-cny-sub', children: `${formatCount(usage.calls)}c · ${formatCount(usage.tokens, { unit: 'tok' })}` })
+              ]
+            })
+          : jsx('span', { className: 'am-mono', children: '—' })
+      }),
+      ...['input', 'output', 'cacheRead', 'cacheWrite'].map(field =>
+        jsx('td', {
+          className: 'am-num',
+          children: jsxs('div', {
+            className: 'am-pr-cell-stack',
+            children: [
+              jsx('input', {
+                className: `am-rinput ${isDirty ? 'is-dirty' : ''}`,
+                type: 'number',
+                min: '0',
+                step: field === 'cacheRead' ? '0.001' : '0.01',
+                'aria-label': `${mk} ${field}`,
+                title: `${mk} · ${field} (${formatCnyPreview(model[field], effectiveFx)}/1M)`,
+                value: model[field],
+                onChange: e => onFieldChange(mk, field, e.target.value),
+              }),
+              showCnySub ? jsx('span', { className: 'am-pr-cny-sub', children: `≈ ${formatCnyPreview(model[field], effectiveFx)}` }) : null
+            ]
+          })
+        }, field)
+      ),
+      jsx('td', {
+        className: 'am-mono am-cell-title',
+        title: model.note || '',
+        children: model.note || ''
+      }),
+      jsx('td', {
+        className: 'am-num',
+        children: jsxs('div', {
+          style: { display: 'inline-flex', gap: 4 },
+          children: [
+            canReset ? jsx('button', {
+              type: 'button',
+              className: 'am-pr-row-act',
+              title: tr('prRowResetTip', lang),
+              'aria-label': `${tr('prRowResetTip', lang)} (${mk})`,
+              onClick: () => onResetModel(mk),
+              children: '↺'
+            }) : null,
+            canDelete ? jsx('button', {
+              type: 'button',
+              className: 'am-pr-row-act danger',
+              title: tr('prRowDeleteTip', lang),
+              'aria-label': `${tr('prRowDeleteTip', lang)} (${mk})`,
+              onClick: () => onDeleteModel(mk),
+              children: '✕'
+            }) : null
+          ]
+        })
+      })
+    ]
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Settings Tab: Model Pricing, Channel Multipliers & FX Rate
+// ---------------------------------------------------------------------------
+function SettingsPricingTab({
+  currency,
+  lang,
+  themeMode,
+  pricingState,
+  pricingCfg,
+  setPricingCfg,
+  pricingEdits,
+  setPricingEdits,
+  pricingSaving,
+  newModelDraft,
+  setNewModelDraft,
+  showAddModel,
+  setShowAddModel,
+  prSearch,
+  setPrSearch,
+  prVendor,
+  setPrVendor,
+  prFilterMode,
+  setPrFilterMode,
+  prSort,
+  setPrSort,
+  setPrShowCnyOverride,
+  prExpandChannels,
+  setPrExpandChannels,
+  showAddChannel,
+  setShowAddChannel,
+  newChannelDraft,
+  setNewChannelDraft,
+  confirmResetAll,
+  setConfirmResetAll,
+  fxSyncLoading,
+  fxPreview,
+  setFxPreview,
+  setSyncModalOpen,
+  setSyncErr,
+  setSyncPreview,
+  setSyncSelected,
+  setSyncOverwriteLocked,
+  setImportModalOpen,
+  setImportErr,
+  pricingSearchRef,
+  pricingChangeCount,
+  loadSettings,
+  handleResetAllPricing,
+  handleAddCustomModel,
+  handleResetSingleModel,
+  handleDeleteSingleModel,
+  handleAddChannel,
+  handleDeleteChannel,
+  handleResetAllChannelsDraft,
+  handleFetchLiveFx,
+  handleApplyFxPreview,
+  handleExportPricing,
+  handlePrefillUnmatched,
+  togglePricingSort,
+  handleModelFieldChange,
+  pricingViewData,
+  showCnySub,
+}) {
+  return (
+  pricingState.status === 'error' && !pricingCfg
+    ? jsx(PanelState, { status: 'error', error: pricingState.error, onRetry: () => loadSettings({ force: true }), lang })
+    : !pricingCfg
+      ? jsx(PanelState, { status: 'loading', lang })
+      : (() => {
+          const effectiveFx = Number(pricingCfg.usdToCny) > 0 ? Number(pricingCfg.usdToCny) : 7.25
+          const defaultFx = Number(pricingCfg.defaultUsdToCny || 7.25)
+          const fxMeta = pricingCfg.fxMeta || {}
+          const fxSrcLabel = fxMeta.source === 'builtin' || !fxMeta.source
+            ? tr('prFxSrcBuiltin', lang)
+            : (fxMeta.source === 'manual' ? tr('prFxSrcManual', lang) : fxMeta.source)
+          const builtinChSet = new Set(pricingCfg.builtinChannels || [])
+          const observedChSet = new Set(pricingCfg.usageStats?.observedChannels || [])
+          const allChannelEntries = Object.entries(pricingCfg.channelMultipliers || {})
+          const primaryChannels = allChannelEntries.filter(([ch, mv]) => (
+            observedChSet.has(ch)
+            || ch === 'official'
+            || ch === 'openrouter'
+            || ch === 'custom'
+            || !builtinChSet.has(ch)
+            || Number(mv) !== 1
+          ))
+          const visibleChannels = prExpandChannels || primaryChannels.length === allChannelEntries.length
+            ? allChannelEntries
+            : primaryChannels
+          const unmatchedList = pricingCfg.usageStats?.unmatchedModels || []
+          const sortArrow = (colKey) => prSort.key === colKey ? (prSort.dir === 'asc' ? ' ▲' : ' ▼') : ''
+
+          return jsxs('div', {
+            style: { overflow: 'hidden', flex: 1, display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 },
+            children: [
+              // TOP DUAL-CARD SECTION: FX + CHANNEL MULTIPLIERS
+              jsxs('div', {
+                className: 'am-pr-top-grid',
+                children: [
+                  // Card 1: Exchange Rate
+                  jsxs('div', {
+                    className: 'am-pr-card',
+                    children: [
+                      jsxs('div', {
+                        className: 'am-pr-card-head',
+                        children: [
+                          jsx('div', { className: 'am-ptitle', children: tr('prFxCardTitle', lang) }),
+                          jsx('span', {
+                            className: `am-chip ${fxMeta.source && fxMeta.source !== 'builtin' ? 'am-chip-ok' : ''}`,
+                            title: fxMeta.updatedAt || '',
+                            children: fxMeta.updatedAt ? `${fxSrcLabel} · ${fxMeta.updatedAt.slice(0, 10)}` : fxSrcLabel
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+                        children: [
+                          jsx('input', {
+                            className: `am-rinput ${pricingEdits.fxChanged ? 'is-dirty' : ''}`,
+                            style: { width: 82 },
+                            type: 'number',
+                            step: '0.01',
+                            min: '0.01',
+                            'aria-label': tr('ariaFxRate', lang),
+                            value: pricingCfg.usdToCny,
+                            onChange: e => {
+                              const val = e.target.value
+                              setPricingCfg(prev => ({ ...prev, usdToCny: val }))
+                              setPricingEdits(prev => ({ ...prev, fxChanged: true, fxMeta: null }))
+                            }
+                          }),
+                          jsx('span', {
+                            className: 'am-mono',
+                            children: tr('prFxPreviewHint', lang, { cny: effectiveFx.toFixed(2) })
+                          }),
+                          jsxs('div', {
+                            style: { display: 'flex', gap: 5, marginLeft: 'auto', flexWrap: 'wrap' },
+                            children: [
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                disabled: fxSyncLoading,
+                                onClick: handleFetchLiveFx,
+                                children: fxSyncLoading ? tr('prFxFetching', lang) : tr('prFxFetchBtn', lang)
+                              }),
+                              (pricingEdits.fxChanged || parseStrictNumber(pricingCfg.usdToCny, { allowZero: false, min: 0, max: 1000 }) === null || Math.abs(Number(pricingCfg.usdToCny) - defaultFx) > 1e-6) ? jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: () => {
+                                  setPricingCfg(prev => ({
+                                    ...prev,
+                                    usdToCny: defaultFx,
+                                    fxMeta: { source: 'builtin', updatedAt: '', manual: false }
+                                  }))
+                                  setPricingEdits(prev => ({
+                                    ...prev,
+                                    fxChanged: Math.abs(Number(pricingState.data?.usdToCny || defaultFx) - defaultFx) > 1e-6,
+                                    fxMeta: { source: 'builtin', updatedAt: '', manual: false }
+                                  }))
+                                  setFxPreview(null)
+                                },
+                                children: tr('prFxResetBtn', lang)
+                              }) : null
+                            ]
+                          })
+                        ]
+                      }),
+                      fxPreview ? jsxs('div', {
+                        className: 'am-info-banner',
+                        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', padding: '5px 8px', borderRadius: 'var(--am-radius-ctrl)', border: '1px solid var(--am-accent-border)' },
+                        children: [
+                          jsx('span', {
+                            className: 'am-mono',
+                            style: { color: 'var(--am-text)' },
+                            children: tr('prFxFetchedBanner', lang, { rate: fxPreview.usdToCny, source: fxPreview.sourceLabel || fxPreview.source })
+                          }),
+                          jsxs('div', {
+                            style: { display: 'flex', gap: 4 },
+                            children: [
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn active',
+                                disabled: fxSyncLoading,
+                                onClick: handleApplyFxPreview,
+                                children: pricingChangeCount > 0 ? tr('prFxStageToDraft', lang) : tr('prFxApplyNow', lang)
+                              }),
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: () => setFxPreview(null),
+                                children: tr('prCancelBtn', lang)
+                              })
+                            ]
+                          })
+                        ]
+                      }) : null
+                    ]
+                  }),
+
+                  // Card 2: Channel Multipliers
+                  jsxs('div', {
+                    className: 'am-pr-card',
+                    children: [
+                      jsxs('div', {
+                        className: 'am-pr-card-head',
+                        children: [
+                          jsxs('div', {
+                            style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
+                            children: [
+                              jsx('div', { className: 'am-ptitle', children: tr('prChCardTitle', lang) }),
+                              jsx('div', { className: 'am-mono', style: { fontSize: 9.5 }, children: tr('prChHelpText', lang) })
+                            ]
+                          }),
+                          jsxs('div', {
+                            style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+                            children: [
+                              allChannelEntries.length > primaryChannels.length ? jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: () => setPrExpandChannels(v => !v),
+                                children: prExpandChannels ? tr('prChCollapse', lang) : tr('prChExpandAll', lang, { n: allChannelEntries.length })
+                              }) : null,
+                              jsx('button', {
+                                type: 'button',
+                                className: `am-btn ${showAddChannel ? 'active' : ''}`,
+                                onClick: () => setShowAddChannel(v => !v),
+                                children: tr('prChAddBtn', lang)
+                              }),
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: handleResetAllChannelsDraft,
+                                children: tr('prChResetAll', lang)
+                              })
+                            ]
+                          })
+                        ]
+                      }),
+                      showAddChannel ? jsxs('div', {
+                        style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                        children: [
+                          jsx('input', {
+                            className: 'am-input',
+                            style: { width: 150 },
+                            placeholder: tr('prChNamePh', lang),
+                            value: newChannelDraft.name,
+                            onChange: e => setNewChannelDraft(prev => ({ ...prev, name: e.target.value }))
+                          }),
+                          jsx('input', {
+                            className: 'am-rinput',
+                            type: 'number',
+                            step: '0.05',
+                            min: '0',
+                            max: '100',
+                            value: newChannelDraft.mult,
+                            onChange: e => setNewChannelDraft(prev => ({ ...prev, mult: e.target.value }))
+                          }),
+                          jsx('button', { type: 'button', className: 'am-btn active', onClick: handleAddChannel, children: tr('prChAddBtn', lang) }),
+                          jsx('button', { type: 'button', className: 'am-btn', onClick: () => setShowAddChannel(false), children: tr('prCancelBtn', lang) })
+                        ]
+                      }) : null,
+                      jsx('div', {
+                        className: 'am-pr-ch-grid',
+                        children: visibleChannels.map(([ch, mv]) => {
+                          const isCustomCh = !builtinChSet.has(ch)
+                          const isObs = observedChSet.has(ch)
+                          const isMod = Math.abs(Number(mv) - 1) > 1e-6 || isCustomCh
+                          return jsxs('span', {
+                            className: `am-pr-ch-pill ${isMod ? 'is-modified' : (isObs ? 'is-observed' : '')}`,
+                            title: isObs ? tr('prChObservedTip', lang) : undefined,
+                            children: [
+                              isObs ? jsx('span', { className: 'am-dot am-dot-o' }) : null,
+                              jsx('span', { children: ch }),
+                              jsx('input', {
+                                className: 'am-rinput',
+                                type: 'number',
+                                step: '0.05',
+                                min: '0',
+                                max: '100',
+                                'aria-label': `${ch} ${tr('prChCardTitle', lang)}`,
+                                value: mv,
+                                onChange: e => {
+                                  const val = e.target.value
+                                  setPricingCfg(prev => ({
+                                    ...prev,
+                                    channelMultipliers: { ...prev.channelMultipliers, [ch]: val }
+                                  }))
+                                  setPricingEdits(prev => ({
+                                    ...prev,
+                                    dirtyChannels: addUnique(prev.dirtyChannels, ch),
+                                    deleteChannels: removeItem(prev.deleteChannels, ch),
+                                  }))
+                                }
+                              }),
+                              isCustomCh ? jsx('button', {
+                                type: 'button',
+                                className: 'am-pr-ch-del',
+                                title: tr('prRowDeleteTip', lang),
+                                onClick: () => handleDeleteChannel(ch),
+                                children: '×'
+                              }) : null
+                            ]
+                          }, ch)
+                        })
+                      })
+                    ]
+                  })
+                ]
+              }),
+
+              // UNMATCHED MODELS DISCOVERY BANNER
+              unmatchedList.length > 0 ? jsxs('div', {
+                className: 'am-pr-unmatched',
+                children: [
+                  jsx('span', { className: 'am-mono am-amber', style: { fontWeight: 600 }, children: tr('prUnmatchedBanner', lang, { n: unmatchedList.length }) }),
+                  ...unmatchedList.slice(0, 8).map(u =>
+                    jsxs('button', {
+                      type: 'button',
+                      className: 'am-pr-unmatched-chip',
+                      onClick: () => handlePrefillUnmatched(u),
+                      children: [
+                        jsx('strong', { children: u.canonicalModel }),
+                        jsx('span', { className: 'am-mono', children: `${formatCount(u.calls)}c · ${formatCount(u.tokens, { unit: 'tok' })}` }),
+                        u.suggestedRate ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prUnmatchedSugTag', lang) }) : null
+                      ]
+                    }, u.canonicalModel)
+                  )
+                ]
+              }) : null,
+
+              // TOOLBAR: SEARCH + VENDOR + VIEW FILTERS + SORT + ACTIONS
+              jsxs('div', {
+                className: 'am-pr-toolbar',
+                children: [
+                  jsxs('div', {
+                    className: 'am-pr-toolbar-left',
+                    children: [
+                      jsxs('div', {
+                        className: 'am-pr-search-wrap',
+                        children: [
+                          jsx('input', {
+                            ref: pricingSearchRef,
+                            className: 'am-input',
+                            type: 'text',
+                            'aria-label': tr('prSearchPh', lang),
+                            placeholder: tr('prSearchPh', lang),
+                            value: prSearch,
+                            onChange: e => setPrSearch(e.target.value)
+                          }),
+                          prSearch ? jsx('button', {
+                            type: 'button',
+                            className: 'am-pr-search-clr',
+                            'aria-label': tr('dismissBtn', lang),
+                            onClick: () => setPrSearch(''),
+                            children: '×'
+                          }) : null
+                        ]
+                      }),
+                      jsxs('select', {
+                        className: 'am-select',
+                        'aria-label': tr('ariaFilterVendor', lang),
+                        value: prVendor,
+                        onChange: e => setPrVendor(e.target.value),
+                        children: [
+                          jsx('option', { value: '', children: tr('prVendorAll', lang, { n: pricingViewData.counts.all }) }),
+                          ...pricingViewData.vendors.map(([vName, cnt]) =>
+                            jsx('option', { value: vName, children: `${vName} (${cnt})` }, vName)
+                          )
+                        ]
+                      }),
+                      jsx('div', {
+                        className: 'am-ftabs',
+                        role: 'tablist',
+                        children: [
+                          ['all', tr('prFilterAll', lang, { n: pricingViewData.counts.all })],
+                          ['used', tr('prFilterUsed', lang, { n: pricingViewData.counts.used })],
+                          ['custom', tr('prFilterCustom', lang, { n: pricingViewData.counts.custom })],
+                          ['tiered', tr('prFilterTiered', lang, { n: pricingViewData.counts.tiered })],
+                        ].map(([fid, label]) =>
+                          jsx('button', {
+                            type: 'button',
+                            role: 'tab',
+                            'aria-selected': prFilterMode === fid,
+                            className: prFilterMode === fid ? 'active' : '',
+                            onClick: () => setPrFilterMode(fid),
+                            children: label
+                          }, fid)
+                        )
+                      }),
+                      jsxs('select', {
+                        className: 'am-select',
+                        'aria-label': tr('prSortUsage', lang),
+                        value: prSort.key,
+                        onChange: e => {
+                          const k = e.target.value
+                          const defaultAsc = k === 'model' || k === 'provider'
+                          setPrSort({ key: k, dir: defaultAsc ? 'asc' : 'desc' })
+                        },
+                        children: [
+                          jsx('option', { value: 'usage', children: tr('prSortUsage', lang) }),
+                          jsx('option', { value: 'model', children: tr('prSortModel', lang) }),
+                          jsx('option', { value: 'provider', children: tr('prSortVendor', lang) }),
+                          jsx('option', { value: 'input', children: tr('prSortInput', lang) }),
+                          jsx('option', { value: 'output', children: tr('prSortOutput', lang) }),
+                          jsx('option', { value: 'cacheRead', children: tr('prSortCacheRead', lang) }),
+                          jsx('option', { value: 'cacheWrite', children: tr('prSortCacheWrite', lang) }),
+                        ]
+                      })
+                    ]
+                  }),
+                  jsxs('div', {
+                    className: 'am-pr-toolbar-right',
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: `am-btn ${showCnySub ? 'active' : ''}`,
+                        onClick: () => setPrShowCnyOverride(!showCnySub),
+                        children: tr('prShowCnySub', lang)
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: `am-btn ${showAddModel ? 'active' : ''}`,
+                        onClick: () => setShowAddModel(v => !v),
+                        children: tr('prAddModelToggle', lang)
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'am-btn active',
+                        onClick: () => {
+                          setSyncErr('')
+                          setSyncPreview(null)
+                          setSyncSelected(new Set())
+                          setSyncOverwriteLocked(false)
+                          setSyncModalOpen(true)
+                        },
+                        children: tr('prSyncCatalogBtn', lang)
+                      }),
+                      jsx('button', { type: 'button', className: 'am-btn', onClick: handleExportPricing, children: tr('prExportBtn', lang) }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'am-btn',
+                        onClick: () => {
+                          setImportErr('')
+                          setImportModalOpen(true)
+                        },
+                        children: tr('prImportBtn', lang)
+                      }),
+                      confirmResetAll
+                        ? jsxs('div', {
+                            style: { display: 'inline-flex', gap: 4 },
+                            children: [
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                style: { borderColor: 'var(--am-red-border)', color: 'var(--am-red)', background: 'var(--am-red-soft)' },
+                                disabled: pricingSaving,
+                                onClick: handleResetAllPricing,
+                                children: tr('prResetAllConfirm', lang)
+                              }),
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: () => setConfirmResetAll(false),
+                                children: tr('prCancelBtn', lang)
+                              })
+                            ]
+                          })
+                        : jsx('button', {
+                            type: 'button',
+                            className: 'am-btn',
+                            onClick: () => setConfirmResetAll(true),
+                            children: tr('prResetAllBtn', lang)
+                          })
+                    ]
+                  })
+                ]
+              }),
+
+              // STRUCTURED ADD / OVERRIDE CUSTOM MODEL DRAWER
+              showAddModel ? jsxs('div', {
+                className: 'am-pr-card',
+                children: [
+                  jsxs('div', {
+                    className: 'am-pr-card-head',
+                    children: [
+                      jsx('div', { className: 'am-ptitle', children: tr('prAddCardTitle', lang) }),
+                      jsx('span', { className: 'am-mono', children: tr('prAddHint', lang) })
+                    ]
+                  }),
+                  jsxs('div', {
+                    className: 'am-pr-add-grid',
+                    children: [
+                      jsxs('div', {
+                        className: 'am-field',
+                        children: [
+                          jsx('label', { className: 'am-field-label', htmlFor: 'am-add-model-key', children: tr('prFieldModelKey', lang) }),
+                          jsx('input', {
+                            id: 'am-add-model-key',
+                            className: 'am-field-input',
+                            placeholder: 'e.g. qwen3-max',
+                            value: newModelDraft.key,
+                            onChange: e => setNewModelDraft(prev => ({ ...prev, key: e.target.value }))
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-field',
+                        children: [
+                          jsx('label', { className: 'am-field-label', htmlFor: 'am-add-model-vendor', children: tr('prFieldVendor', lang) }),
+                          jsx('input', {
+                            id: 'am-add-model-vendor',
+                            className: 'am-field-input',
+                            placeholder: 'e.g. Qwen',
+                            value: newModelDraft.provider,
+                            onChange: e => setNewModelDraft(prev => ({ ...prev, provider: e.target.value }))
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-field',
+                        style: { gridColumn: 'span 2' },
+                        children: [
+                          jsx('label', { className: 'am-field-label', htmlFor: 'am-add-model-note', children: tr('prFieldNote', lang) }),
+                          jsx('input', {
+                            id: 'am-add-model-note',
+                            className: 'am-field-input',
+                            placeholder: 'e.g. Custom official / proxy list price',
+                            value: newModelDraft.note,
+                            onChange: e => setNewModelDraft(prev => ({ ...prev, note: e.target.value }))
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-field',
+                        children: [
+                          jsx('label', { className: 'am-field-label', htmlFor: 'am-add-model-input', children: tr('prFieldInput', lang) }),
+                          jsx('input', {
+                            id: 'am-add-model-input',
+                            className: 'am-field-input',
+                            type: 'number',
+                            step: '0.01',
+                            min: '0',
+                            value: newModelDraft.input,
+                            onChange: e => setNewModelDraft(prev => ({ ...prev, input: e.target.value }))
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-field',
+                        children: [
+                          jsx('label', { className: 'am-field-label', htmlFor: 'am-add-model-output', children: tr('prFieldOutput', lang) }),
+                          jsx('input', {
+                            id: 'am-add-model-output',
+                            className: 'am-field-input',
+                            type: 'number',
+                            step: '0.01',
+                            min: '0',
+                            value: newModelDraft.output,
+                            onChange: e => setNewModelDraft(prev => ({ ...prev, output: e.target.value }))
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-field',
+                        children: [
+                          jsx('label', { className: 'am-field-label', htmlFor: 'am-add-model-cr', children: tr('prFieldCacheRead', lang) }),
+                          jsx('input', {
+                            id: 'am-add-model-cr',
+                            className: 'am-field-input',
+                            type: 'number',
+                            step: '0.001',
+                            min: '0',
+                            value: newModelDraft.cacheRead,
+                            onChange: e => setNewModelDraft(prev => ({ ...prev, cacheRead: e.target.value }))
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-field',
+                        children: [
+                          jsx('label', { className: 'am-field-label', htmlFor: 'am-add-model-cw', children: tr('prFieldCacheWrite', lang) }),
+                          jsx('input', {
+                            id: 'am-add-model-cw',
+                            className: 'am-field-input',
+                            type: 'number',
+                            step: '0.01',
+                            min: '0',
+                            value: newModelDraft.cacheWrite,
+                            onChange: e => setNewModelDraft(prev => ({ ...prev, cacheWrite: e.target.value }))
+                          })
+                        ]
+                      })
+                    ]
+                  }),
+                  jsxs('div', {
+                    style: { display: 'flex', justifyContent: 'flex-end', gap: 6 },
+                    children: [
+                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => setShowAddModel(false), children: tr('prCancelBtn', lang) }),
+                      jsx('button', { type: 'button', className: 'am-btn active', onClick: handleAddCustomModel, children: tr('prAddConfirmBtn', lang) })
+                    ]
+                  })
+                ]
+              }) : null,
+
+              // STICKY-HEADER SORTABLE MODEL PRICING TABLE (Memoized rows; stable order while typing)
+              jsx('div', {
+                className: 'am-pr-table-wrap',
+                children: pricingViewData.keys.length === 0
+                  ? jsxs('div', {
+                      className: 'am-state-box compact',
+                      style: { padding: '28px 16px' },
+                      children: [
+                        jsx('div', { className: 'am-state-msg', children: tr('prEmptyMatch', lang) }),
+                        jsx('button', {
+                          type: 'button',
+                          className: 'am-btn',
+                          onClick: () => {
+                            setPrSearch('')
+                            setPrVendor('')
+                            setPrFilterMode('all')
+                          },
+                          children: tr('resetFilters', lang)
+                        })
+                      ]
+                    })
+                  : (() => {
+                      const ariaSortFor = (colKey) => prSort.key === colKey ? (prSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
+                      const dirtySet = new Set([...pricingEdits.dirtyModels, ...pricingEdits.resetModels])
+                      const usageMap = pricingCfg.usageStats?.byModel || {}
+                      const metaMap = pricingCfg.modelMeta || {}
+                      const defaultMeta = { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
+                      return jsxs('table', {
+                        className: 'am-table',
+                        children: [
+                          jsx('thead', {
+                            children: jsxs('tr', {
+                              children: [
+                                ...[
+                                  ['model', tr('thCanonicalModel', lang), ''],
+                                  ['provider', tr('thVendor', lang), ''],
+                                  ['usage', tr('thUsage', lang), 'am-num '],
+                                  ['input', tr('thInputRate', lang), 'am-num '],
+                                  ['output', tr('thOutputRate', lang), 'am-num '],
+                                  ['cacheRead', tr('thCacheRead', lang), 'am-num '],
+                                  ['cacheWrite', tr('thCacheWrite', lang), 'am-num '],
+                                ].map(([colKey, colLabel, numCls]) =>
+                                  jsx('th', {
+                                    className: `${numCls}am-th-sort ${prSort.key === colKey ? 'active' : ''}`,
+                                    'aria-sort': ariaSortFor(colKey),
+                                    children: jsx('button', {
+                                      type: 'button',
+                                      className: 'am-th-sort-btn',
+                                      onClick: () => togglePricingSort(colKey),
+                                      children: `${colLabel}${sortArrow(colKey)}`
+                                    })
+                                  }, colKey)
+                                ),
+                                jsx('th', { children: tr('thNote', lang) }),
+                                jsx('th', { className: 'am-num', children: tr('thRowActions', lang) })
+                              ]
+                            })
+                          }),
+                          jsx('tbody', {
+                            children: pricingViewData.keys.map(mk => {
+                              const m = pricingCfg.models?.[mk]
+                              if (!m) return null
+                              const meta = metaMap[mk] || defaultMeta
+                              const usage = usageMap[mk] || null
+                              return jsx(PricingModelRow, {
+                                mk,
+                                model: m,
+                                meta,
+                                usage,
+                                isDirty: dirtySet.has(mk),
+                                provider: String(m.provider || 'Other'),
+                                currency,
+                                effectiveFx,
+                                showCnySub,
+                                themeMode,
+                                lang,
+                                onFieldChange: handleModelFieldChange,
+                                onResetModel: handleResetSingleModel,
+                                onDeleteModel: handleDeleteSingleModel,
+                              }, mk)
+                            })
+                          })
+                        ]
+                      })
+                    })()
+              }),
+
+              // FOOTER SUMMARY
+              jsxs('div', {
+                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '0 2px' },
+                children: [
+                  jsx('span', {
+                    className: 'am-mono',
+                    children: tr('prFooterSummary', lang, { shown: pricingViewData.keys.length, total: pricingViewData.counts.all })
+                  }),
+                  pricingCfg.syncMeta?.source ? jsx('span', {
+                    className: 'am-mono',
+                    children: tr('prSyncMetaLabel', lang, {
+                      source: pricingCfg.syncMeta.source,
+                      count: pricingCfg.syncMeta.modelCount || 0,
+                      date: (pricingCfg.syncMeta.updatedAt || '').slice(0, 10),
+                    })
+                  }) : null
+                ]
+              })
+            ]
+          })
+        })()
+  )
+}
+
+// === module: ui-src/06f-modals.js ===
+// ---------------------------------------------------------------------------
+// Accessible Modals (Session Detail, Catalog Sync Diff, JSON Import, Unsaved Guard)
+// ---------------------------------------------------------------------------
+const SyncDiffRow = memo(function SyncDiffRow({ item, checked, disabledLocked, lang, onToggle }) {
+  const p = item.proposed || {}
+  const c = item.current
+  const delta = item.inputDeltaPct
+  return jsxs('label', {
+    className: 'am-pr-diff-row',
+    style: { cursor: disabledLocked ? 'not-allowed' : 'pointer', opacity: disabledLocked ? 0.6 : 1 },
+    title: disabledLocked ? tr('prSyncLockedDisabledTip', lang) : undefined,
+    children: [
+      jsx('input', {
+        type: 'checkbox',
+        disabled: disabledLocked,
+        checked: disabledLocked ? false : checked,
+        onChange: e => {
+          if (disabledLocked) return
+          onToggle(item.key, e.target.checked)
+        }
+      }),
+      jsxs('span', {
+        className: 'am-ellipsis',
+        style: { display: 'flex', alignItems: 'center', gap: 4 },
+        title: item.key,
+        children: [
+          jsx('strong', { children: item.key }),
+          item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('prSyncUnmatchedBadge', lang) }) : null,
+          item.isUsed && !item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prSyncUsedBadge', lang) }) : null
+        ]
+      }),
+      jsx('span', { className: 'am-chip am-ellipsis', children: item.provider }),
+      jsx('span', {
+        className: 'am-ellipsis',
+        children: c
+          ? `$${c.input}/$${c.output} → $${p.input}/$${p.output}`
+          : `In $${p.input} · Out $${p.output} · CR $${p.cacheRead}`
+      }),
+      jsx('span', {
+        className: `am-num ${delta != null ? (delta > 0 ? 'am-red' : 'am-green') : ''}`,
+        children: delta != null ? `${delta > 0 ? '+' : ''}${delta}%` : (item.locked ? tr('prBadgeOverride', lang) : tr('prSyncNewBadge', lang))
+      })
+    ]
+  })
+})
+
+function SessionDetailModal({
+  currency,
+  lang,
+  fx,
+  sessionModal,
+  setSessionModal,
+  openSessionSafe,
+  openSessionModal,
+}) {
+  return jsx(DialogShell, {
+    open: Boolean(sessionModal),
+    onClose: () => setSessionModal(null),
+    titleId: 'am-session-modal-title',
+    children: sessionModal ? jsxs(React.Fragment, {
+      children: [
+        jsxs('div', {
+          style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 10, marginBottom: 10, borderBottom: '1px solid var(--am-border)' },
+          children: [
+            jsx('strong', { id: 'am-session-modal-title', className: 'am-mono am-ellipsis', children: `${tr('sessionDetailTitle', lang)} · ${sessionModal.sessionId}` }),
+            jsxs('div', {
+              style: { display: 'flex', gap: 6, flexShrink: 0 },
+              children: [
+                jsx('button', { type: 'button', className: 'am-btn active', onClick: () => openSessionSafe(sessionModal.sessionId, sessionModal.agent), children: tr('openInHermes', lang) }),
+                jsx('button', { type: 'button', className: 'am-btn', onClick: () => setSessionModal(null), children: tr('closeBtn', lang) })
+              ]
+            })
+          ]
+        }),
+        sessionModal.loading
+          ? jsx(PanelState, { status: 'loading', compact: true, lang })
+          : sessionModal.error
+            ? jsx(PanelState, { status: 'error', compact: true, error: sessionModal.error, onRetry: () => openSessionModal(sessionModal.sessionId, sessionModal.agent), lang })
+            : jsxs('div', {
+                style: { display: 'flex', flexDirection: 'column', gap: 10 },
+                children: [
+                  jsxs('div', {
+                    className: 'am-bar',
+                    style: { flexWrap: 'wrap' },
+                    children: [
+                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('directCost', lang) + ' ', jsx('strong', { className: 'am-orange', children: formatMoney(sessionModal.data?.totalCostUsd, currency, fx) })] }) }),
+                      jsx('span', {
+                        className: 'am-mono',
+                        children: jsxs(React.Fragment, {
+                          children: [
+                            tr('totalTokens', lang) + ' ',
+                            jsx('strong', { children: formatCount(sessionModal.data?.totalTokens || 0, { unit: 'tok' }) }),
+                            ` (${formatCount(sessionModal.data?.totalApiCalls || 0)}c · ${tr('sessTokenBreakdown', lang, {
+                              inTok: formatCount(sessionModal.data?.totalInputTokens || 0),
+                              cacheTok: formatCount(sessionModal.data?.totalCacheReadTokens || 0),
+                              outTok: formatCount(sessionModal.data?.totalOutputTokens || 0),
+                            })})`
+                          ]
+                        })
+                      }),
+                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('cacheSaved', lang) + ' ', jsx('strong', { className: 'am-green', children: formatMoney(sessionModal.data?.totalCacheSavingsUsd, currency, fx) })] }) })
+                    ]
+                  }),
+                  jsxs('div', {
+                    className: 'am-modal-grid',
+                    children: [
+                      jsxs('div', {
+                        className: 'am-panel',
+                        style: { maxHeight: 320 },
+                        children: [
+                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('modelCallsTitle', lang)} (${sessionModal.data?.tasks?.length || 0}${(sessionModal.data?.totalTaskRows || 0) > (sessionModal.data?.tasks?.length || 0) ? ` / ${sessionModal.data.totalTaskRows}` : ''})` }),
+                          jsx('div', {
+                            className: 'am-scroll',
+                            style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
+                            children: (sessionModal.data?.tasks || []).length > 0
+                              ? (sessionModal.data?.tasks || []).map(t =>
+                                  jsxs('div', {
+                                    style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 0', borderBottom: '1px solid var(--am-row-divider)' },
+                                    children: [
+                                      jsxs('div', {
+                                        style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
+                                        children: [
+                                          jsx('span', { className: 'am-ellipsis', children: `${fmtTime(t.ts, true)} [${t.canonicalModel || t.model}] ${sanitizeDisplayTitle(t.title)}` }),
+                                          jsx('span', { className: 'am-orange', style: { flexShrink: 0, whiteSpace: 'nowrap' }, children: `${formatMoney(t.costUsd, currency, fx)} · ${formatCount(t.tokens, { unit: 'tok' })}` })
+                                        ]
+                                      }),
+                                      jsxs('div', {
+                                        style: { display: 'flex', justifyContent: 'space-between', gap: 6, fontSize: 9, color: 'var(--am-text-dim)' },
+                                        children: [
+                                          jsx('span', { className: 'am-ellipsis', children: t.detail || '' }),
+                                          jsx('span', {
+                                            style: { flexShrink: 0, whiteSpace: 'nowrap' },
+                                            children: tr('sessTokenBreakdown', lang, {
+                                              inTok: formatCount(t.inputTokens || 0),
+                                              cacheTok: formatCount(t.cacheReadTokens || 0),
+                                              outTok: formatCount(t.outputTokens || 0),
+                                            })
+                                          })
+                                        ]
+                                      })
+                                    ]
+                                  }, t.id)
+                                )
+                              : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCalls', lang), lang })
+                          })
+                        ]
+                      }),
+                      jsxs('div', {
+                        className: 'am-panel',
+                        style: { maxHeight: 320 },
+                        children: [
+                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('toolsTitle', lang)} (${sessionModal.data?.connectorCalls?.length || 0})` }),
+                          jsx('div', {
+                            className: 'am-scroll',
+                            style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
+                            children: (sessionModal.data?.connectorCalls || []).length > 0
+                              ? (sessionModal.data?.connectorCalls || []).slice(0, 60).map(c =>
+                                  jsxs('div', {
+                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--am-row-divider)' },
+                                    children: [
+                                      jsx('span', { className: 'am-ellipsis', children: `${fmtTime(c.ts, true)} · ${c.connector} · ${c.action}` }),
+                                      jsx('span', { className: 'am-mono', style: { flexShrink: 0 }, children: `×${c.call_count || 1}` })
+                                    ]
+                                  }, c.id)
+                                )
+                              : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noToolCalls', lang), lang })
+                          })
+                        ]
+                      })
+                    ]
+                  })
+                ]
+              })
+      ]
+    }) : null
+  })
+}
+
+function CatalogSyncModal({
+  lang,
+  pricingCfg,
+  syncModalOpen,
+  setSyncModalOpen,
+  syncSource,
+  setSyncSource,
+  syncCustomUrl,
+  setSyncCustomUrl,
+  syncLoading,
+  syncApplying,
+  syncErr,
+  setSyncErr,
+  syncPreview,
+  setSyncPreview,
+  syncDiffTab,
+  setSyncDiffTab,
+  syncDiffSearch,
+  setSyncDiffSearch,
+  syncSelected,
+  setSyncSelected,
+  syncOverwriteLocked,
+  setSyncOverwriteLocked,
+  syncVisibleLimit,
+  setSyncVisibleLimit,
+  pricingChangeCount,
+  handleDiscardPricing,
+  handlePreviewCatalogSync,
+  handleApplyCatalogSync,
+  handleToggleSyncSelect,
+}) {
+  return jsx(DialogShell, {
+    open: syncModalOpen,
+    onClose: () => setSyncModalOpen(false),
+    titleId: 'am-sync-modal-title',
+    children: syncModalOpen ? jsxs(React.Fragment, {
+      children: [
+        jsxs('div', {
+          style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 },
+          children: [
+            jsx('div', { id: 'am-sync-modal-title', className: 'am-ptitle', children: tr('prSyncModalTitle', lang) }),
+            jsx('button', { type: 'button', className: 'am-btn', onClick: () => setSyncModalOpen(false), children: tr('closeBtn', lang) })
+          ]
+        }),
+        jsxs('div', {
+          style: { display: 'flex', flexDirection: 'column', gap: 10 },
+          children: [
+            jsxs('div', {
+              className: 'am-field',
+              children: [
+                jsx('label', { className: 'am-field-label', children: tr('prSyncSourceLabel', lang) }),
+                jsx('div', {
+                  className: 'am-pr-src-grid',
+                  role: 'radiogroup',
+                  'aria-label': tr('prSyncSourceLabel', lang),
+                  children: [
+                    ['hermes_cache', tr('prSrcHermesCache', lang), pricingCfg?.localCache?.available ? tr('prSrcHermesCacheAvail', lang, { ts: (pricingCfg.localCache.updatedAt || '').slice(0, 16).replace('T', ' ') }) : tr('prSrcHermesCacheMissing', lang)],
+                    ['models_dev', tr('prSrcModelsDev', lang), 'https://models.dev/api.json'],
+                    ['openrouter', tr('prSrcOpenRouter', lang), 'https://openrouter.ai/api/v1/models'],
+                    ['litellm', tr('prSrcLiteLLM', lang), 'BerriAI/litellm model_prices_and_context_window.json'],
+                    ['custom_url', tr('prSrcCustomUrl', lang), tr('prCustomUrlPh', lang)],
+                  ].map(([sid, title, desc]) =>
+                    jsxs('button', {
+                      type: 'button',
+                      role: 'radio',
+                      'aria-checked': syncSource === sid,
+                      className: `am-radio-card ${syncSource === sid ? 'active' : ''}`,
+                      onClick: () => {
+                        setSyncSource(sid)
+                        setSyncPreview(null)
+                        setSyncSelected(new Set())
+                        setSyncOverwriteLocked(false)
+                        setSyncErr('')
+                      },
+                      children: [
+                        jsx('strong', { children: title }),
+                        jsx('span', { className: 'am-ellipsis', children: desc })
+                      ]
+                    }, sid)
+                  )
+                })
+              ]
+            }),
+            syncSource === 'custom_url' ? jsx('input', {
+              className: 'am-field-input',
+              'aria-label': tr('prSrcCustomUrl', lang),
+              placeholder: tr('prCustomUrlPh', lang),
+              value: syncCustomUrl,
+              onChange: e => {
+                setSyncCustomUrl(e.target.value)
+                setSyncPreview(null)
+                setSyncSelected(new Set())
+                setSyncOverwriteLocked(false)
+              }
+            }) : null,
+            pricingChangeCount > 0 ? jsxs('div', {
+              className: 'am-bar am-warn-banner',
+              children: [
+                jsx('span', { className: 'am-mono am-amber', children: tr('prSyncDirtyWarn', lang, { n: pricingChangeCount }) }),
+                jsx('button', { type: 'button', className: 'am-btn', onClick: handleDiscardPricing, children: tr('prDiscardChanges', lang) })
+              ]
+            }) : null,
+            jsxs('div', {
+              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+              children: [
+                jsx('button', {
+                  type: 'button',
+                  className: 'am-btn active',
+                  disabled: syncLoading || (syncSource === 'custom_url' && !syncCustomUrl.trim()),
+                  onClick: handlePreviewCatalogSync,
+                  children: syncLoading ? tr('prSyncPreviewing', lang) : tr('prSyncPreviewBtn', lang)
+                }),
+                syncPreview?.diff?.summary ? jsx('span', {
+                  className: 'am-mono',
+                  children: tr('prSyncSummary', lang, {
+                    fetched: syncPreview.diff.summary.fetchedCount,
+                    updated: syncPreview.diff.summary.updatedCount,
+                    added: syncPreview.diff.summary.addedCount,
+                    locked: syncPreview.diff.summary.lockedCount,
+                    unchanged: syncPreview.diff.summary.unchangedCount,
+                  })
+                }) : null
+              ]
+            }),
+            syncErr ? jsx('div', {
+              className: 'am-bar am-offline',
+              children: jsx('span', { className: 'am-mono am-red', children: syncErr })
+            }) : null,
+            syncPreview?.diff ? (() => {
+              const diff = syncPreview.diff
+              const tabItems = syncDiffTab === 'updated'
+                ? (diff.updated || [])
+                : (syncDiffTab === 'added' ? (diff.added || []) : (diff.lockedByUser || []))
+              const dq = syncDiffSearch.trim().toLowerCase()
+              const shownItems = dq
+                ? tabItems.filter(it => `${it.key} ${it.provider}`.toLowerCase().includes(dq))
+                : tabItems
+              const visibleItems = shownItems.slice(0, syncVisibleLimit)
+              const remainingCount = Math.max(0, shownItems.length - visibleItems.length)
+              return jsxs('div', {
+                style: { display: 'flex', flexDirection: 'column', gap: 8 },
+                children: [
+                  jsxs('div', {
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+                    children: [
+                      jsx('div', {
+                        className: 'am-ftabs',
+                        role: 'tablist',
+                        children: [
+                          ['updated', tr('prSyncTabUpdated', lang, { n: (diff.updated || []).length })],
+                          ['added', tr('prSyncTabAdded', lang, { n: (diff.added || []).length })],
+                          ['locked', tr('prSyncTabLocked', lang, { n: (diff.lockedByUser || []).length })],
+                        ].map(([tid, label]) =>
+                          jsx('button', {
+                            type: 'button',
+                            role: 'tab',
+                            'aria-selected': syncDiffTab === tid,
+                            className: syncDiffTab === tid ? 'active' : '',
+                            onClick: () => setSyncDiffTab(tid),
+                            children: label
+                          }, tid)
+                        )
+                      }),
+                      jsxs('div', {
+                        style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                        children: [
+                          jsx('input', {
+                            className: 'am-input',
+                            style: { width: 170 },
+                            'aria-label': tr('prSyncSearchPh', lang),
+                            placeholder: tr('prSyncSearchPh', lang),
+                            value: syncDiffSearch,
+                            onChange: e => setSyncDiffSearch(e.target.value)
+                          }),
+                          jsx('button', {
+                            type: 'button',
+                            className: 'am-btn',
+                            disabled: syncDiffTab === 'locked' && !syncOverwriteLocked,
+                            onClick: () => setSyncSelected(prev => {
+                              const next = new Set(prev)
+                              shownItems.forEach(it => {
+                                if (!it.locked || syncOverwriteLocked) next.add(it.key)
+                              })
+                              return next
+                            }),
+                            children: tr('prSyncSelectVisible', lang)
+                          }),
+                          jsx('button', {
+                            type: 'button',
+                            className: 'am-btn',
+                            onClick: () => setSyncSelected(new Set()),
+                            children: tr('prSyncClearSelection', lang)
+                          })
+                        ]
+                      })
+                    ]
+                  }),
+                  jsxs('div', {
+                    className: 'am-pr-diff-list',
+                    children: shownItems.length === 0
+                      ? [jsx('div', { className: 'am-state-box compact', children: jsx('span', { className: 'am-mono', children: tr('prSyncNoItems', lang) }) }, 'diff-empty')]
+                      : [
+                          ...visibleItems.map(it =>
+                            jsx(SyncDiffRow, {
+                              item: it,
+                              checked: syncSelected.has(it.key),
+                              disabledLocked: Boolean(it.locked && !syncOverwriteLocked),
+                              lang,
+                              onToggle: handleToggleSyncSelect,
+                            }, it.key)
+                          ),
+                          remainingCount > 0 ? jsxs('div', {
+                            style: { display: 'flex', justifyContent: 'center', gap: 8, padding: '8px 10px', borderTop: '1px solid var(--am-row-divider)' },
+                            children: [
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: () => setSyncVisibleLimit(prev => prev + SYNC_DIFF_PAGE_SIZE),
+                                children: tr('prSyncShowMore', lang, { n: Math.min(SYNC_DIFF_PAGE_SIZE, remainingCount), remaining: remainingCount })
+                              }),
+                              jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                onClick: () => setSyncVisibleLimit(shownItems.length),
+                                children: tr('prSyncShowAll', lang, { total: shownItems.length })
+                              })
+                            ]
+                          }, 'diff-more') : null
+                        ]
+                  }),
+                  jsxs('div', {
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+                    children: [
+                      jsxs('label', {
+                        style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--am-text-2)', cursor: 'pointer' },
+                        children: [
+                          jsx('input', {
+                            type: 'checkbox',
+                            checked: syncOverwriteLocked,
+                            onChange: e => {
+                              const on = e.target.checked
+                              setSyncOverwriteLocked(on)
+                              const lockedKeys = (diff.lockedByUser || []).map(x => x.key)
+                              setSyncSelected(prev => {
+                                const next = new Set(prev)
+                                lockedKeys.forEach(k => {
+                                  if (on) next.add(k)
+                                  else next.delete(k)
+                                })
+                                return next
+                              })
+                            }
+                          }),
+                          jsx('span', { children: tr('prSyncOverwriteLocked', lang) })
+                        ]
+                      }),
+                      jsxs('div', {
+                        style: { display: 'flex', gap: 6 },
+                        children: [
+                          jsx('button', { type: 'button', className: 'am-btn', onClick: () => setSyncModalOpen(false), children: tr('prCancelBtn', lang) }),
+                          jsx('button', {
+                            type: 'button',
+                            className: 'am-btn active',
+                            disabled: syncApplying || syncSelected.size === 0 || pricingChangeCount > 0,
+                            onClick: handleApplyCatalogSync,
+                            children: syncApplying ? tr('prSyncApplying', lang) : tr('prSyncApplyBtn', lang, { n: syncSelected.size })
+                          })
+                        ]
+                      })
+                    ]
+                  })
+                ]
+              })
+            })() : null
+          ]
+        })
+      ]
+    }) : null
+  })
+}
+
+function PricingImportModal({
+  lang,
+  importModalOpen,
+  setImportModalOpen,
+  importText,
+  setImportText,
+  importErr,
+  setImportErr,
+  importBusy,
+  importFileRef,
+  handleImportPricing,
+}) {
+  return jsx(DialogShell, {
+    open: importModalOpen,
+    onClose: () => setImportModalOpen(false),
+    titleId: 'am-import-modal-title',
+    widthStyle: 'min(640px, 92vw)',
+    children: importModalOpen ? jsxs(React.Fragment, {
+      children: [
+        jsxs('div', {
+          style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 },
+          children: [
+            jsx('div', { id: 'am-import-modal-title', className: 'am-ptitle', children: tr('prImportModalTitle', lang) }),
+            jsx('button', { type: 'button', className: 'am-btn', onClick: () => setImportModalOpen(false), children: tr('closeBtn', lang) })
+          ]
+        }),
+        jsxs('div', {
+          style: { display: 'flex', flexDirection: 'column', gap: 10 },
+          children: [
+            jsx('div', { className: 'am-mono', children: tr('prImportHint', lang) }),
+            jsxs('div', {
+              style: { display: 'flex', alignItems: 'center', gap: 8 },
+              children: [
+                jsx('input', {
+                  ref: importFileRef,
+                  type: 'file',
+                  accept: '.json,application/json',
+                  style: { display: 'none' },
+                  onChange: e => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    const MAX_IMPORT_BYTES = 2 * 1024 * 1024
+                    if (file.size > MAX_IMPORT_BYTES) {
+                      setImportErr(tr('prImportErrSize', lang))
+                      e.target.value = ''
+                      return
+                    }
+                    const reader = new FileReader()
+                    reader.onload = () => {
+                      setImportText(String(reader.result || ''))
+                      setImportErr('')
+                    }
+                    reader.onerror = () => {
+                      setImportErr(tr('prImportErrRead', lang))
+                    }
+                    reader.readAsText(file)
+                    e.target.value = ''
+                  }
+                }),
+                jsx('button', {
+                  type: 'button',
+                  className: 'am-btn',
+                  onClick: () => importFileRef.current?.click(),
+                  children: tr('prImportChooseFile', lang)
+                })
+              ]
+            }),
+            jsx('textarea', {
+              className: 'am-textarea',
+              style: { minHeight: 180 },
+              spellCheck: false,
+              'aria-label': tr('prImportModalTitle', lang),
+              placeholder: '{"schemaVersion": 2, "usdToCny": 7.25, ...}',
+              value: importText,
+              onChange: e => {
+                setImportText(e.target.value)
+                setImportErr('')
+              }
+            }),
+            importErr ? jsx('div', {
+              className: 'am-bar am-offline',
+              children: jsx('span', { className: 'am-mono am-red', children: importErr })
+            }) : null,
+            jsxs('div', {
+              style: { display: 'flex', justifyContent: 'flex-end', gap: 6 },
+              children: [
+                jsx('button', { type: 'button', className: 'am-btn', onClick: () => setImportModalOpen(false), children: tr('prCancelBtn', lang) }),
+                jsx('button', {
+                  type: 'button',
+                  className: 'am-btn active',
+                  disabled: importBusy || !importText.trim(),
+                  onClick: handleImportPricing,
+                  children: tr('prImportApplyBtn', lang)
+                })
+              ]
+            })
+          ]
+        })
+      ]
+    }) : null
+  })
+}
+
+function UnsavedNavModal({
+  lang,
+  pendingNavAction,
+  setPendingNavAction,
+  confirmPendingNavAction,
+}) {
+  return jsx(DialogShell, {
+    open: Boolean(pendingNavAction),
+    onClose: () => setPendingNavAction(null),
+    titleId: 'am-unsaved-nav-title',
+    widthStyle: 'min(440px, 92vw)',
+    children: pendingNavAction ? jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', gap: 12 },
+      children: [
+        jsx('div', { id: 'am-unsaved-nav-title', className: 'am-ptitle', children: tr('unsavedNavTitle', lang) }),
+        jsx('div', { className: 'am-mono', style: { color: 'var(--am-text-2)', lineHeight: 1.5 }, children: tr('unsavedNavMsg', lang) }),
+        jsxs('div', {
+          style: { display: 'flex', justifyContent: 'flex-end', gap: 8 },
+          children: [
+            jsx('button', { type: 'button', className: 'am-btn active', onClick: () => setPendingNavAction(null), children: tr('unsavedNavStay', lang) }),
+            jsx('button', {
+              type: 'button',
+              className: 'am-btn',
+              style: { borderColor: 'var(--am-red-border)', color: 'var(--am-red)', background: 'var(--am-red-soft)' },
+              onClick: confirmPendingNavAction,
+              children: tr('unsavedNavLeave', lang)
+            })
+          ]
+        })
+      ]
+    }) : null
+  })
+}
+
+// === module: ui-src/06g-page.js ===
 function AgentMonitorPage({ ctx }) {
   const [view, setView] = useState(() => $requestedView.get() || 'hud') // hud | cost | settings
+  const [lastDataView, setLastDataView] = useState(() => ($requestedView.get() === 'cost' ? 'cost' : 'hud'))
   const [costTab, setCostTab] = useState('projects') // projects | profiles | kanban | sessions
   const [settingsTab, setSettingsTab] = useState('guard') // guard | pricing | surfaces
+  const [prefsOpen, setPrefsOpen] = useState(false)
   const currency = useValue($currency)
   const lang = useValue($lang)
   const liveEventTick = useValue($liveEventTick)
+  const facetsEventTick = useValue($facetsEventTick)
   const requestedView = useValue($requestedView)
+  const backendMeta = useValue($backendMeta)
+  const backendHotReloaded = useValue($backendHotReloaded)
   const [themeMode, setThemeMode] = useState(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY)
@@ -3459,22 +7585,68 @@ function AgentMonitorPage({ ctx }) {
   })
   const [settingsState, setSettingsState] = useState({ status: 'idle', data: null, error: null })
   const [pricingState, setPricingState] = useState({ status: 'idle', data: null, error: null })
-  const [apiDrift, setApiDrift] = useState(null)
   const [actionError, setActionError] = useState('')
+  const [actionNotice, setActionNotice] = useState('')
+  const [hotReloadNotice, setHotReloadNotice] = useState('')
+  const [debouncedDesktopPairKey, setDebouncedDesktopPairKey] = useState('')
+  const [dismissedSyncPairKey, setDismissedSyncPairKey] = useState(() => {
+    try {
+      return localStorage.getItem(DISMISSED_SYNC_STORAGE_KEY) || ''
+    } catch {
+      return ''
+    }
+  })
 
   const [decidingTaskId, setDecidingTaskId] = useState('')
   const [emptyHintDismissed, setEmptyHintDismissed] = useState(false)
   const [syncText, setSyncText] = useState('')
+  const [syncStatus, setSyncStatus] = useState('idle') // idle | syncing | ok | error
   const [funnelMode, setFunnelMode] = useState('flow') // flow | tokens
-  const [spinState, setSpinState] = useState({ dragging: false, deg: 0 })
+  const [sessionsOffset, setSessionsOffset] = useState(0)
+  const [pendingNavAction, setPendingNavAction] = useState(null)
+  const [webPushActive, setWebPushActive] = useState(false)
 
   const [pricingCfg, setPricingCfg] = useState(null)
-  const [pricingDirty, setPricingDirty] = useState(false)
+  const [pricingEdits, setPricingEdits] = useState(EMPTY_PRICING_EDITS)
   const [pricingStale, setPricingStale] = useState(false)
   const [pricingSaving, setPricingSaving] = useState(false)
   const [pricingSaveMsg, setPricingSaveMsg] = useState('')
   const [pricingErr, setPricingErr] = useState('')
   const [newModelDraft, setNewModelDraft] = useState({ key: '', provider: '', input: '0.5', output: '2.0', cacheRead: '0.05', cacheWrite: '0.5', note: '' })
+  const [showAddModel, setShowAddModel] = useState(false)
+  const [prSearch, setPrSearch] = useState('')
+  const [prVendor, setPrVendor] = useState('')
+  const [prFilterMode, setPrFilterMode] = useState('all') // all | used | custom | tiered
+  const [prSort, setPrSort] = useState({ key: 'usage', dir: 'desc' })
+  const [prShowCnyOverride, setPrShowCnyOverride] = useState(null)
+  const [prExpandChannels, setPrExpandChannels] = useState(false)
+  const [showAddChannel, setShowAddChannel] = useState(false)
+  const [newChannelDraft, setNewChannelDraft] = useState({ name: '', mult: '1.0' })
+  const [confirmResetAll, setConfirmResetAll] = useState(false)
+
+  // Live FX sync state
+  const [fxSyncLoading, setFxSyncLoading] = useState(false)
+  const [fxPreview, setFxPreview] = useState(null)
+
+  // Catalog sync & diff preview modal state
+  const [syncModalOpen, setSyncModalOpen] = useState(false)
+  const [syncSource, setSyncSource] = useState('hermes_cache')
+  const [syncCustomUrl, setSyncCustomUrl] = useState('')
+  const [syncLoading, setSyncLoading] = useState(false)
+  const [syncApplying, setSyncApplying] = useState(false)
+  const [syncErr, setSyncErr] = useState('')
+  const [syncPreview, setSyncPreview] = useState(null)
+  const [syncDiffTab, setSyncDiffTab] = useState('updated') // updated | added | locked
+  const [syncDiffSearch, setSyncDiffSearch] = useState('')
+  const [syncSelected, setSyncSelected] = useState(() => new Set())
+  const [syncOverwriteLocked, setSyncOverwriteLocked] = useState(false)
+  const [syncVisibleLimit, setSyncVisibleLimit] = useState(SYNC_DIFF_PAGE_SIZE)
+
+  // JSON Import modal state
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importErr, setImportErr] = useState('')
+  const [importBusy, setImportBusy] = useState(false)
 
   const [settingsDraft, setSettingsDraft] = useState(null)
   const [settingsDirty, setSettingsDirty] = useState(false)
@@ -3486,32 +7658,43 @@ function AgentMonitorPage({ ctx }) {
   const [expandedChains, setExpandedChains] = useState(() => new Set())
   const [sessionModal, setSessionModal] = useState(null)
   const [winTopInset, setWinTopInset] = useState(0)
-  const [chartTip, setChartTip] = useState(null)
 
   const rootRef = useRef(null)
-  const dirtyModelsRef = useRef(new Set())
+  const prefsWrapRef = useRef(null)
+  const pricingSearchRef = useRef(null)
+  const importFileRef = useRef(null)
   const settingsDirtyRef = useRef(false)
   const pricingDirtyRef = useRef(false)
   const sessionModalOpenRef = useRef(false)
+  const lastHotReloadAtRef = useRef(backendHotReloaded?.at || 0)
+  const hiddenAtRef = useRef(0)
+  const hudHydratedRef = useRef(false)
+  const mountedRef = useRef(true)
   const timersRef = useRef({})
   const reqSeqRef = useRef({
     facets: 0,
     hud: 0,
     costSummary: 0,
     costKanban: 0,
-    costTab: 0,
+    costTab: { projects: 0, profiles: 0, sessions: 0 },
     settings: 0,
     pricing: 0,
     sessionModal: 0,
   })
 
+  const pricingChangeCount = useMemo(() => (
+    (pricingEdits.fxChanged ? 1 : 0)
+    + pricingEdits.dirtyModels.length
+    + pricingEdits.resetModels.length
+    + pricingEdits.deleteModels.length
+    + pricingEdits.dirtyChannels.length
+    + pricingEdits.deleteChannels.length
+  ), [pricingEdits])
+  const pricingDirty = pricingChangeCount > 0
+
   settingsDirtyRef.current = settingsDirty
   pricingDirtyRef.current = pricingDirty
   sessionModalOpenRef.current = Boolean(sessionModal)
-
-  const pinnedTip = chartTip && chartTip.pinned ? chartTip : null
-  const handleChartTip = useCallback((next) => setChartTip(next), [])
-  const clearChartTip = useCallback(() => setChartTip(null), [])
 
   const scheduleFeedbackClear = useCallback((key, fn, ms) => {
     if (timersRef.current[key]) clearTimeout(timersRef.current[key])
@@ -3522,7 +7705,9 @@ function AgentMonitorPage({ ctx }) {
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       for (const id of Object.values(timersRef.current)) {
         clearTimeout(id)
       }
@@ -3530,8 +7715,9 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [])
 
-  // Inject/update scoped stylesheet
+  // Inject/update scoped stylesheet (ref-counted for StrictMode / remount safety)
   useEffect(() => {
+    _amStyleMountCount += 1
     let el = document.getElementById(STYLE_ID)
     if (!el) {
       el = document.createElement('style')
@@ -3540,8 +7726,12 @@ function AgentMonitorPage({ ctx }) {
     }
     el.textContent = SCOPED_CSS
     return () => {
-      const existing = document.getElementById(STYLE_ID)
-      if (existing) existing.remove()
+      _amStyleMountCount = Math.max(0, _amStyleMountCount - 1)
+      if (_amStyleMountCount === 0) {
+        const existing = document.getElementById(STYLE_ID)
+        if (existing) existing.remove()
+        cleanupColorProbe()
+      }
     }
   }, [])
 
@@ -3610,28 +7800,16 @@ function AgentMonitorPage({ ctx }) {
     return sp.toString()
   }, [filters])
 
-  const buildSettingsDraftFromConfig = (cfg) => ({
-    approval_mode: cfg.approval_mode || 'observe',
-    approval_timeout_ms: String(Number(cfg.approval_timeout_ms || 25000)),
-    on_timeout: cfg.on_timeout || 'escalate',
-    retention_days: String(Number(cfg.retention_days ?? 90)),
-    patternsText: Array.isArray(cfg.high_risk_patterns) ? cfg.high_risk_patterns.join('\n') : '',
-    show_statusbar_chip: cfg.show_statusbar_chip !== false,
-    show_kanban_badges: cfg.show_kanban_badges !== false,
-    show_session_badges: cfg.show_session_badges !== false,
-    aliasesText: Object.entries(cfg.project_aliases || {}).map(([k, v]) => `${k}=${v}`).join('\n'),
-    ignoredText: Array.isArray(cfg.ignored_workspaces) ? cfg.ignored_workspaces.join(', ') : '',
-  })
 
   const loadFacets = useCallback(async () => {
     const seq = ++reqSeqRef.current.facets
     setFacetsState(prev => ({ ...prev, status: prev.data ? prev.status : 'loading' }))
     try {
       const f = await ctx.rest('/facets?range=all')
-      if (reqSeqRef.current.facets !== seq) return
+      if (!mountedRef.current || reqSeqRef.current.facets !== seq) return
       setFacetsState({ status: 'ready', data: f, error: null })
     } catch (err) {
-      if (reqSeqRef.current.facets !== seq) return
+      if (!mountedRef.current || reqSeqRef.current.facets !== seq) return
       setFacetsState(prev => ({ status: 'error', data: prev.data, error: classifyApiError(err, '/facets') }))
     }
   }, [ctx])
@@ -3641,12 +7819,12 @@ function AgentMonitorPage({ ctx }) {
     setHudState(prev => ({ ...prev, status: prev.data ? prev.status : 'loading' }))
     try {
       const data = await ctx.rest('/query?' + qs)
-      if (reqSeqRef.current.hud !== seq) return
-      setApiDrift(inspectApiVersion(data))
+      if (!mountedRef.current || reqSeqRef.current.hud !== seq) return
+      recordBackendMeta(data)
       if (data?.usdToCny) setFx(data.usdToCny)
       setHudState({ status: 'ready', data, error: null })
     } catch (err) {
-      if (reqSeqRef.current.hud !== seq) return
+      if (!mountedRef.current || reqSeqRef.current.hud !== seq) return
       setHudState(prev => ({ status: 'error', data: prev.data, error: classifyApiError(err, '/query') }))
     }
   }, [ctx, qs])
@@ -3661,6 +7839,7 @@ function AgentMonitorPage({ ctx }) {
       ctx.rest('/costs/summary?' + qs),
       ctx.rest('/costs/kanban?' + qs),
     ])
+    if (!mountedRef.current) return
     if (reqSeqRef.current.costSummary === sumSeq) {
       if (sumSettled.status === 'fulfilled') {
         const sum = sumSettled.value
@@ -3682,7 +7861,7 @@ function AgentMonitorPage({ ctx }) {
   const loadCostTab = useCallback(async () => {
     if (costTab === 'kanban') return
     const tab = costTab
-    const seq = ++reqSeqRef.current.costTab
+    const seq = ++reqSeqRef.current.costTab[tab]
     setCostTabStates(prev => ({
       ...prev,
       [tab]: { ...prev[tab], status: prev[tab].data ? prev[tab].status : 'loading' },
@@ -3691,19 +7870,19 @@ function AgentMonitorPage({ ctx }) {
       ? '/costs/projects?' + qs
       : tab === 'profiles'
         ? '/costs/profiles?' + qs
-        : '/costs/sessions?' + qs + '&limit=60'
+        : '/costs/sessions?' + qs + `&limit=${SESSIONS_PAGE_SIZE}&offset=${sessionsOffset}`
     try {
       const res = await ctx.rest(endpoint)
-      if (reqSeqRef.current.costTab !== seq) return
+      if (!mountedRef.current || reqSeqRef.current.costTab[tab] !== seq) return
       setCostTabStates(prev => ({ ...prev, [tab]: { status: 'ready', data: res, error: null } }))
     } catch (err) {
-      if (reqSeqRef.current.costTab !== seq) return
+      if (!mountedRef.current || reqSeqRef.current.costTab[tab] !== seq) return
       setCostTabStates(prev => ({
         ...prev,
         [tab]: { status: 'error', data: prev[tab].data, error: classifyApiError(err, endpoint) },
       }))
     }
-  }, [ctx, qs, costTab])
+  }, [ctx, qs, costTab, sessionsOffset])
 
   // Decoupled /settings and /pricing via Promise.allSettled + dirty draft protection
   const loadSettings = useCallback(async (opts) => {
@@ -3717,12 +7896,12 @@ function AgentMonitorPage({ ctx }) {
       ctx.rest('/settings'),
       ctx.rest('/pricing'),
     ])
+    if (!mountedRef.current) return
 
     if (reqSeqRef.current.settings === setSeq) {
       if (sSettled.status === 'fulfilled') {
         const sRes = sSettled.value
-        const drift = inspectApiVersion(sRes)
-        if (drift) setApiDrift(drift)
+        recordBackendMeta(sRes)
         setSettingsState({ status: 'ready', data: sRes, error: null })
         if (sRes?.config) {
           if (!force && settingsDirtyRef.current) {
@@ -3749,10 +7928,10 @@ function AgentMonitorPage({ ctx }) {
             setPricingStale(true)
           } else {
             setPricingCfg(pRes)
-            dirtyModelsRef.current.clear()
-            setPricingDirty(false)
+            setPricingEdits(EMPTY_PRICING_EDITS())
             setPricingStale(false)
             setPricingErr('')
+            setConfirmResetAll(false)
           }
         }
       } else {
@@ -3772,21 +7951,125 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [view, loadFacets, loadHud, loadCostBase, loadCostTab, loadSettings])
 
+  const performNavigateView = useCallback((nextView) => {
+    if (nextView === 'hud' || nextView === 'cost') {
+      setLastDataView(nextView)
+    }
+    setView(nextView)
+  }, [])
+
+  const navigateView = useCallback((nextView) => {
+    if (view === 'settings' && nextView !== 'settings' && (settingsDirtyRef.current || pricingDirtyRef.current)) {
+      setPendingNavAction({ type: 'view', target: nextView })
+      return
+    }
+    performNavigateView(nextView)
+  }, [view, performNavigateView])
+
+  const toggleSettingsView = useCallback(() => {
+    const next = view === 'settings' ? lastDataView : 'settings'
+    navigateView(next)
+  }, [view, lastDataView, navigateView])
+
+  const openSessionSafe = useCallback((sessionId, agentOrProfile) => {
+    if (!sessionId) return
+    if (IS_WEB_DASHBOARD && (settingsDirtyRef.current || pricingDirtyRef.current)) {
+      setPendingNavAction({ type: 'session', sessionId, agent: agentOrProfile })
+      return
+    }
+    openNativeSession(sessionId, agentOrProfile)
+  }, [])
+
+  const confirmPendingNavAction = useCallback(() => {
+    const act = pendingNavAction
+    setPendingNavAction(null)
+    if (!act) return
+    // Discard unsaved edits cleanly and restore server snapshots before leaving
+    setSettingsDirty(false)
+    setSettingsStale(false)
+    setSettingsErr('')
+    if (settingsState.data?.config) {
+      setSettingsDraft(buildSettingsDraftFromConfig(settingsState.data.config))
+    }
+    setPricingEdits(EMPTY_PRICING_EDITS())
+    setPricingStale(false)
+    setPricingErr('')
+    setConfirmResetAll(false)
+    if (pricingState.data) {
+      setPricingCfg(pricingState.data)
+    }
+    if (act.type === 'view') {
+      performNavigateView(act.target)
+    } else if (act.type === 'session') {
+      openNativeSession(act.sessionId, act.agent)
+    }
+  }, [pendingNavAction, performNavigateView, settingsState.data, pricingState.data])
+
+  const openVersionDiagnostics = useCallback(() => {
+    setSettingsTab('surfaces')
+    setView('settings')
+  }, [])
+
+  // Reset sessions pagination offset whenever filters change
+  useEffect(() => {
+    setSessionsOffset(0)
+  }, [filters])
+
+  // Auto-close pricing modals whenever view or settingsTab changes
+  useEffect(() => {
+    setSyncModalOpen(false)
+    setImportModalOpen(false)
+  }, [view, settingsTab])
+
+  // Reset incremental sync diff limit on tab/search/preview change
+  useEffect(() => {
+    setSyncVisibleLimit(SYNC_DIFF_PAGE_SIZE)
+  }, [syncDiffTab, syncDiffSearch, syncPreview])
+
   useEffect(() => {
     if (requestedView === 'hud' || requestedView === 'cost' || requestedView === 'settings') {
-      setView(requestedView)
+      navigateView(requestedView)
       $requestedView.set(null)
     }
-  }, [requestedView])
-
-  useEffect(() => { loadFacets() }, [loadFacets])
+  }, [requestedView, navigateView])
 
   useEffect(() => {
-    loadHud()
-    if (filters.range === 'live' && view === 'hud') {
-      const t = setInterval(loadHud, POLL_LIVE_MS)
-      return () => clearInterval(t)
+    if (!prefsOpen) return
+    const onKey = (e) => { if (e.key === 'Escape') setPrefsOpen(false) }
+    const onDown = (e) => {
+      if (prefsWrapRef.current?.contains(e.target)) return
+      setPrefsOpen(false)
     }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onDown)
+    }
+  }, [prefsOpen])
+
+  // Initial facets load + throttled facets event updates (never spammed on tool.complete)
+  useEffect(() => { loadFacets() }, [loadFacets, facetsEventTick])
+
+  // View-scoped HUD fetching & visibility-aware live polling
+  useEffect(() => {
+    if (view === 'hud') {
+      hudHydratedRef.current = true
+      loadHud()
+      if (filters.range === 'live') {
+        const t = setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return
+          loadHud()
+        }, POLL_LIVE_MS)
+        return () => clearInterval(t)
+      }
+      return undefined
+    }
+    if (!hudHydratedRef.current) {
+      hudHydratedRef.current = true
+      loadHud()
+    }
+    return undefined
   }, [loadHud, filters.range, view])
 
   useEffect(() => {
@@ -3801,74 +8084,207 @@ function AgentMonitorPage({ ctx }) {
     if (view === 'settings') loadSettings({ force: false })
   }, [view, loadSettings])
 
-  // Real-time event-driven refresh (respects dirty drafts in Settings)
+  // Web Dashboard event-bridge wiring (Contract C6) & calm fallback polling when push is unavailable
+  useEffect(() => {
+    if (!IS_WEB_DASHBOARD) return undefined
+    const onEvt = typeof ctx?.onEvent === 'function' ? ctx.onEvent.bind(ctx) : null
+    if (!onEvt) {
+      setWebPushActive(false)
+      return undefined
+    }
+    const disposers = []
+    let ok = true
+    const bumpLive = () => $liveEventTick.set($liveEventTick.get() + 1)
+    try {
+      disposers.push(
+        onEvt('plugin.agent-monitor.telemetry.updated', bumpLive),
+        onEvt('plugin.agent-monitor.approval.pending', bumpLive),
+        onEvt('plugin.agent-monitor.approval.decided', bumpLive),
+        onEvt('plugin.agent-monitor.settings.changed', () => {
+          bumpLive()
+          bumpFacetsEventTick(true)
+        }),
+        onEvt('turn.complete', () => {
+          bumpLive()
+          bumpFacetsEventTick(false)
+        }),
+        onEvt('message.complete', () => {
+          bumpLive()
+          bumpFacetsEventTick(false)
+        }),
+        onEvt('tool.complete', bumpLive)
+      )
+    } catch {
+      ok = false
+    }
+    setWebPushActive(ok && disposers.length > 0)
+    return () => {
+      for (const d of disposers) {
+        if (typeof d === 'function') {
+          try { d() } catch {}
+        }
+      }
+      setWebPushActive(false)
+    }
+  }, [ctx])
+
+  // Calm visibility-aware fallback refresh on Web when event push is unavailable
+  useEffect(() => {
+    if (!IS_WEB_DASHBOARD || webPushActive) return undefined
+    if (view === 'settings') return undefined
+    if (view === 'hud' && filters.range === 'live') return undefined
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (view === 'hud') {
+        loadHud()
+      } else if (view === 'cost') {
+        loadCostBase()
+        loadCostTab()
+      }
+    }, WEB_FALLBACK_POLL_MS)
+    return () => clearInterval(t)
+  }, [webPushActive, view, filters.range, loadHud, loadCostBase, loadCostTab])
+
+  // Visibility-change single debounced refresh after >5s hidden (scoped to active view)
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined
+    let visTimer = null
+    const onVis = () => {
+      if (document.hidden) {
+        hiddenAtRef.current = Date.now()
+        return
+      }
+      if (hiddenAtRef.current > 0 && (Date.now() - hiddenAtRef.current) > 5000) {
+        hiddenAtRef.current = 0
+        if (visTimer) clearTimeout(visTimer)
+        visTimer = setTimeout(() => {
+          visTimer = null
+          if (!mountedRef.current) return
+          if (view === 'hud') {
+            loadHud()
+          } else if (view === 'cost') {
+            loadCostBase()
+            loadCostTab()
+          } else if (view === 'settings') {
+            loadSettings({ force: false })
+          }
+        }, 350)
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      if (visTimer) clearTimeout(visTimer)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [view, loadHud, loadCostBase, loadCostTab, loadSettings])
+
+  // Real-time event-driven refresh (view-scoped; does NOT spam /facets on tool.complete)
   useEffect(() => {
     if (!liveEventTick) return
     if (view === 'hud') {
       loadHud()
-      loadFacets()
     } else if (view === 'cost') {
       loadCostBase()
       loadCostTab()
     } else if (view === 'settings') {
       loadSettings({ force: false })
     }
-  }, [liveEventTick, view, loadHud, loadFacets, loadCostBase, loadCostTab, loadSettings])
+  }, [liveEventTick, view, loadHud, loadCostBase, loadCostTab, loadSettings])
 
-  // Dismiss chart tooltips on ESC, outside click, scroll, or view/filter change
-  useEffect(() => {
-    setChartTip(null)
-  }, [view, filters, currency])
+  const versionSync = useMemo(
+    () => evaluateVersionSyncState(backendMeta, {
+      isWebDashboard: IS_WEB_DASHBOARD,
+      uiVersion: PLUGIN_VERSION,
+      uiBuild: UI_BUILD,
+      expectedApiVersion: EXPECTED_API_VERSION,
+    }),
+    [backendMeta]
+  )
 
+  // 2.5s debounce before showing Desktop-stale notice (avoids flicker while Electron auto-reloads)
   useEffect(() => {
-    if (!chartTip) return
-    const onKey = (e) => { if (e.key === 'Escape') setChartTip(null) }
-    const onOutside = () => { if (chartTip.pinned) setChartTip(null) }
-    const onScroll = () => { setChartTip(null) }
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('click', onOutside)
-    window.addEventListener('scroll', onScroll, true)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('click', onOutside)
-      window.removeEventListener('scroll', onScroll, true)
+    if (versionSync.state !== 'desktop-stale' || !versionSync.pairKey) {
+      setDebouncedDesktopPairKey('')
+      return
     }
-  }, [chartTip])
+    const targetKey = versionSync.pairKey
+    const id = setTimeout(() => setDebouncedDesktopPairKey(targetKey), DESKTOP_STALE_DEBOUNCE_MS)
+    return () => clearTimeout(id)
+  }, [versionSync.state, versionSync.pairKey])
 
-  // Close Session Modal on Escape key
+  // Silent refetch + subtle 3s toast when backend hot-reloads mid-session
   useEffect(() => {
-    if (!sessionModal) return
-    const onKey = (e) => { if (e.key === 'Escape') setSessionModal(null) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [sessionModal])
+    if (!backendHotReloaded || !backendHotReloaded.at) return
+    if (backendHotReloaded.at === lastHotReloadAtRef.current) return
+    lastHotReloadAtRef.current = backendHotReloaded.at
+    const buildTag = backendHotReloaded.nextBuild || 'live'
+    setHotReloadNotice(tr('hotReloadToast', lang, { build: buildTag }))
+    scheduleFeedbackClear('hotReload', () => setHotReloadNotice(''), 3000)
+    loadFacets()
+    loadHud()
+    if (view === 'cost') {
+      loadCostBase()
+      loadCostTab()
+    } else if (view === 'settings') {
+      loadSettings({ force: false })
+    }
+  }, [backendHotReloaded, lang, scheduleFeedbackClear, view, loadFacets, loadHud, loadCostBase, loadCostTab, loadSettings])
+
+  const dismissSyncPair = useCallback((pairKey) => {
+    if (!pairKey) return
+    setDismissedSyncPairKey(pairKey)
+    try { localStorage.setItem(DISMISSED_SYNC_STORAGE_KEY, pairKey) } catch {}
+  }, [])
+
+  // Dismiss chart tooltip on view, filter, or currency change (listeners live inside ChartTooltipOverlay)
+  useEffect(() => {
+    setSharedChartTip(null)
+  }, [view, filters, currency])
 
   const handleApproval = useCallback(async (taskId, decision) => {
     if (!taskId || decidingTaskId === taskId) return
     setDecidingTaskId(taskId)
     setActionError('')
+    setActionNotice('')
     try {
       const out = await ctx.rest('/approvals/' + encodeURIComponent(taskId) + '/decision', {
         method: 'POST',
         body: { decision },
       })
+      if (!mountedRef.current) return
       if (out && out.ok === false) {
-        setActionError(out.error || tr('approvalFailed', lang))
+        if (isApprovalConflict(out)) {
+          setActionNotice(tr('approvalAlreadyResolved', lang))
+          scheduleFeedbackClear('actionNotice', () => setActionNotice(''), 4000)
+          await loadHud()
+        } else {
+          setActionError(out.error || tr('approvalFailed', lang))
+        }
       } else {
         await loadHud()
       }
     } catch (err) {
-      setActionError(String(err?.message || err || tr('approvalFailed', lang)))
+      if (!mountedRef.current) return
+      if (isApprovalConflict(err)) {
+        setActionNotice(tr('approvalAlreadyResolved', lang))
+        scheduleFeedbackClear('actionNotice', () => setActionNotice(''), 4000)
+        await loadHud()
+      } else {
+        setActionError(String(err?.message || err || tr('approvalFailed', lang)))
+      }
     } finally {
-      setDecidingTaskId('')
+      if (mountedRef.current) setDecidingTaskId('')
     }
-  }, [ctx, decidingTaskId, lang, loadHud])
+  }, [ctx, decidingTaskId, lang, loadHud, scheduleFeedbackClear])
 
   const handleSyncHermes = useCallback(async () => {
+    setSyncStatus('syncing')
     setSyncText(tr('syncing', lang))
     try {
       const out = await ctx.rest('/admin/import/hermes', { method: 'POST', body: {} })
-      setSyncText(out?.ok ? `✓ ${formatCount(out.importedApiCalls || 0, { unit: 'calls' })}` : tr('syncFailed', lang))
+      const ok = Boolean(out?.ok)
+      setSyncStatus(ok ? 'ok' : 'error')
+      setSyncText(ok ? `✓ ${formatCount(out.importedApiCalls || 0, { unit: 'calls' })}` : tr('syncFailed', lang))
       await loadFacets()
       await loadHud()
       if (view === 'cost') {
@@ -3878,10 +8294,11 @@ function AgentMonitorPage({ ctx }) {
       if (view === 'settings') {
         await loadSettings({ force: false })
       }
-      scheduleFeedbackClear('sync', () => setSyncText(''), 2500)
+      scheduleFeedbackClear('sync', () => { setSyncText(''); setSyncStatus('idle') }, 2500)
     } catch {
+      setSyncStatus('error')
       setSyncText(tr('syncFailed', lang))
-      scheduleFeedbackClear('sync', () => setSyncText(''), 2500)
+      scheduleFeedbackClear('sync', () => { setSyncText(''); setSyncStatus('idle') }, 2500)
     }
   }, [ctx, lang, loadFacets, loadHud, loadCostBase, loadCostTab, loadSettings, view, scheduleFeedbackClear])
 
@@ -3892,50 +8309,102 @@ function AgentMonitorPage({ ctx }) {
     setSessionModal({ loading: true, sessionId, agent: agentOrProfile })
     try {
       const data = await ctx.rest('/sessions/' + encodeURIComponent(sessionId))
-      if (reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
+      if (!mountedRef.current || reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
       setSessionModal({ loading: false, sessionId, agent: agentOrProfile, data })
     } catch (err) {
-      if (reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
+      if (!mountedRef.current || reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
       setSessionModal({ loading: false, sessionId, agent: agentOrProfile, error: classifyApiError(err, '/sessions/' + sessionId) })
     }
   }, [ctx])
 
+  const refreshAfterPricingMutation = useCallback(async (nextConfig, feedbackMsg) => {
+    if (nextConfig) {
+      setPricingState({ status: 'ready', data: nextConfig, error: null })
+      setPricingCfg(nextConfig)
+      if (nextConfig.usdToCny) setFx(nextConfig.usdToCny)
+    }
+    setPricingEdits(EMPTY_PRICING_EDITS())
+    setPricingStale(false)
+    setConfirmResetAll(false)
+    if (feedbackMsg) {
+      setPricingSaveMsg(feedbackMsg)
+      scheduleFeedbackClear('pricing', () => setPricingSaveMsg(''), 2800)
+    }
+    await loadFacets()
+    await loadHud()
+    if (view === 'cost') {
+      await loadCostBase()
+      await loadCostTab()
+    }
+  }, [loadFacets, loadHud, loadCostBase, loadCostTab, view, scheduleFeedbackClear])
+
   const handleSavePricing = useCallback(async () => {
-    if (!pricingCfg || pricingSaving) return
+    if (!pricingCfg || pricingSaving || pricingChangeCount === 0) return
     setPricingErr('')
-    const usdToCny = Number(pricingCfg.usdToCny)
-    if (!Number.isFinite(usdToCny) || usdToCny <= 0) {
-      setPricingErr(tr('errInvalidNumber', lang))
-      return
-    }
-    const cleanMultipliers = {}
-    for (const [ch, mv] of Object.entries(pricingCfg.channelMultipliers || {})) {
-      const num = Number(mv)
-      if (!Number.isFinite(num) || num < 0) {
+    const patch = {}
+
+    if (pricingEdits.fxChanged) {
+      const usdToCny = parseStrictNumber(pricingCfg.usdToCny, { allowZero: false, min: 0, max: 1000 })
+      if (usdToCny === null) {
         setPricingErr(tr('errInvalidNumber', lang))
         return
       }
-      cleanMultipliers[ch] = num
+      patch.usdToCny = usdToCny
+      if (pricingEdits.fxMeta) patch.fxMeta = pricingEdits.fxMeta
     }
-    const cleanModels = {}
-    const dirty = dirtyModelsRef.current
-    for (const [k, m] of Object.entries(pricingCfg.models || {})) {
-      const inp = Number(m.input)
-      const outp = Number(m.output)
-      const cr = Number(m.cacheRead)
-      const cw = Number(m.cacheWrite)
-      if (![inp, outp, cr, cw].every(n => Number.isFinite(n) && n >= 0)) {
-        setPricingErr(tr('errInvalidNumber', lang))
-        return
+
+    if (pricingEdits.deleteChannels.length > 0) {
+      patch.deleteChannels = pricingEdits.deleteChannels
+    }
+
+    if (pricingEdits.dirtyChannels.length > 0) {
+      const cleanMultipliers = {}
+      for (const ch of pricingEdits.dirtyChannels) {
+        if (!(ch in (pricingCfg.channelMultipliers || {}))) continue
+        const num = parseStrictNumber(pricingCfg.channelMultipliers[ch], { allowZero: true, min: 0, max: 100 })
+        if (num === null) {
+          setPricingErr(tr('errInvalidNumber', lang))
+          return
+        }
+        cleanMultipliers[ch] = num
       }
-      cleanModels[k] = {
-        provider: m.provider || 'Custom',
-        note: m.note || '',
-        input: inp,
-        output: outp,
-        cacheRead: cr,
-        cacheWrite: cw,
-        clearTiers: dirty.has(k),
+      if (Object.keys(cleanMultipliers).length > 0) {
+        patch.channelMultipliers = cleanMultipliers
+      }
+    }
+
+    if (pricingEdits.resetModels.length > 0) {
+      patch.resetModels = pricingEdits.resetModels
+    }
+
+    if (pricingEdits.deleteModels.length > 0) {
+      patch.deleteModels = pricingEdits.deleteModels
+    }
+
+    if (pricingEdits.dirtyModels.length > 0) {
+      const cleanModels = {}
+      for (const k of pricingEdits.dirtyModels) {
+        const m = pricingCfg.models?.[k]
+        if (!m) continue
+        const inp = parseStrictNumber(m.input, { allowZero: true, min: 0, max: 100000 })
+        const outp = parseStrictNumber(m.output, { allowZero: true, min: 0, max: 100000 })
+        const cr = parseStrictNumber(m.cacheRead, { allowZero: true, min: 0, max: 100000 })
+        const cw = parseStrictNumber(m.cacheWrite, { allowZero: true, min: 0, max: 100000 })
+        if (inp === null || outp === null || cr === null || cw === null) {
+          setPricingErr(tr('errInvalidNumber', lang))
+          return
+        }
+        cleanModels[k] = {
+          provider: m.provider || 'Custom',
+          note: m.note || '',
+          input: inp,
+          output: outp,
+          cacheRead: cr,
+          cacheWrite: cw,
+        }
+      }
+      if (Object.keys(cleanModels).length > 0) {
+        patch.models = cleanModels
       }
     }
 
@@ -3944,25 +8413,10 @@ function AgentMonitorPage({ ctx }) {
     try {
       const out = await ctx.rest('/pricing', {
         method: 'PUT',
-        body: {
-          usdToCny,
-          channelMultipliers: cleanMultipliers,
-          models: cleanModels,
-        },
+        body: patch,
       })
       if (out?.ok) {
-        dirtyModelsRef.current.clear()
-        setPricingDirty(false)
-        setPricingStale(false)
-        if (out.config?.usdToCny) setFx(out.config.usdToCny)
-        setPricingSaveMsg(tr('savedOk', lang))
-        await loadFacets()
-        await loadHud()
-        if (view === 'cost') {
-          await loadCostBase()
-          await loadCostTab()
-        }
-        scheduleFeedbackClear('pricing', () => setPricingSaveMsg(''), 2600)
+        await refreshAfterPricingMutation(out.config, tr('savedOk', lang))
       } else {
         setPricingErr(out?.error ? `${tr('saveFailed', lang)}: ${out.error}` : tr('saveFailed', lang))
         setPricingSaveMsg('')
@@ -3973,38 +8427,565 @@ function AgentMonitorPage({ ctx }) {
     } finally {
       setPricingSaving(false)
     }
-  }, [ctx, lang, pricingCfg, pricingSaving, loadFacets, loadHud, loadCostBase, loadCostTab, view, scheduleFeedbackClear])
+  }, [ctx, lang, pricingCfg, pricingEdits, pricingSaving, pricingChangeCount, refreshAfterPricingMutation])
+
+  const handleDiscardPricing = useCallback(() => {
+    if (!pricingState.data) return
+    setPricingCfg(pricingState.data)
+    setPricingEdits(EMPTY_PRICING_EDITS())
+    setPricingErr('')
+    setFxPreview(null)
+    setConfirmResetAll(false)
+  }, [pricingState.data])
+
+  const handleResetAllPricing = useCallback(async () => {
+    if (pricingSaving) return
+    setPricingErr('')
+    setPricingSaving(true)
+    setPricingSaveMsg(tr('recalculating', lang))
+    try {
+      const out = await ctx.rest('/pricing', {
+        method: 'PUT',
+        body: { resetAll: true },
+      })
+      if (out?.ok) {
+        setFxPreview(null)
+        await refreshAfterPricingMutation(out.config, tr('savedOk', lang))
+      } else {
+        setPricingErr(out?.error || tr('saveFailed', lang))
+        setPricingSaveMsg('')
+      }
+    } catch (err) {
+      setPricingErr(String(err?.message || err || tr('saveFailed', lang)))
+      setPricingSaveMsg('')
+    } finally {
+      setPricingSaving(false)
+    }
+  }, [ctx, lang, pricingSaving, refreshAfterPricingMutation])
 
   const handleAddCustomModel = useCallback(() => {
     const mk = String(newModelDraft.key || '').trim().toLowerCase()
-    if (!mk || !pricingCfg) return
-    const inp = Number(newModelDraft.input)
-    const outp = Number(newModelDraft.output)
-    const cr = Number(newModelDraft.cacheRead)
-    const cw = Number(newModelDraft.cacheWrite)
-    if (![inp, outp, cr, cw].every(n => Number.isFinite(n) && n >= 0)) {
+    if (!pricingCfg) return
+    if (!mk) {
+      setPricingErr(tr('prErrModelKeyEmpty', lang))
+      return
+    }
+    const inp = parseStrictNumber(newModelDraft.input, { allowZero: true, min: 0, max: 100000 })
+    const outp = parseStrictNumber(newModelDraft.output, { allowZero: true, min: 0, max: 100000 })
+    const cr = parseStrictNumber(newModelDraft.cacheRead, { allowZero: true, min: 0, max: 100000 })
+    const cw = parseStrictNumber(newModelDraft.cacheWrite, { allowZero: true, min: 0, max: 100000 })
+    if (inp === null || outp === null || cr === null || cw === null) {
       setPricingErr(tr('errInvalidNumber', lang))
       return
     }
     setPricingErr('')
-    dirtyModelsRef.current.add(mk)
-    setPricingDirty(true)
+    setPricingEdits(prev => ({
+      ...prev,
+      dirtyModels: addUnique(prev.dirtyModels, mk),
+      resetModels: removeItem(prev.resetModels, mk),
+      deleteModels: removeItem(prev.deleteModels, mk),
+    }))
+    setPricingCfg(prev => {
+      const existingMeta = prev?.modelMeta?.[mk]
+      return {
+        ...prev,
+        models: {
+          ...(prev?.models || {}),
+          [mk]: {
+            ...(prev?.models?.[mk] || {}),
+            provider: String(newModelDraft.provider || existingMeta?.defaultValues?.provider || 'Custom').trim() || 'Custom',
+            input: inp,
+            output: outp,
+            cacheRead: cr,
+            cacheWrite: cw,
+            note: String(newModelDraft.note || 'Custom model').trim(),
+          },
+        },
+        modelMeta: {
+          ...(prev?.modelMeta || {}),
+          [mk]: existingMeta
+            ? { ...existingMeta, origin: 'override', hasTiers: false }
+            : { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '', syncedFrom: '' },
+        },
+      }
+    })
+    setNewModelDraft({ key: '', provider: '', input: '0.5', output: '2.0', cacheRead: '0.05', cacheWrite: '0.5', note: '' })
+    setShowAddModel(false)
+  }, [newModelDraft, pricingCfg, lang])
+
+  const handleResetSingleModel = useCallback((mk) => {
+    if (!pricingCfg) return
+    const meta = pricingCfg.modelMeta?.[mk]
+    const serverMeta = pricingState.data?.modelMeta?.[mk]
+    const defVals = meta?.defaultValues || serverMeta?.defaultValues
+    if (!defVals) return
+    setPricingErr('')
     setPricingCfg(prev => ({
       ...prev,
       models: {
         ...(prev?.models || {}),
         [mk]: {
-          provider: String(newModelDraft.provider || 'Custom').trim() || 'Custom',
-          input: inp,
-          output: outp,
-          cacheRead: cr,
-          cacheWrite: cw,
-          note: String(newModelDraft.note || 'Custom model').trim(),
+          ...(prev?.models?.[mk] || {}),
+          ...defVals,
+        },
+      },
+      modelMeta: {
+        ...(prev?.modelMeta || {}),
+        [mk]: {
+          ...(prev?.modelMeta?.[mk] || {}),
+          origin: 'builtin',
+          hasTiers: Boolean(serverMeta?.tiers?.length || meta?.tiers?.length),
         },
       },
     }))
-    setNewModelDraft({ key: '', provider: '', input: '0.5', output: '2.0', cacheRead: '0.05', cacheWrite: '0.5', note: '' })
-  }, [newModelDraft, pricingCfg, lang])
+    setPricingEdits(prev => {
+      const needsServerReset = serverMeta && serverMeta.origin !== 'builtin'
+      return {
+        ...prev,
+        dirtyModels: removeItem(prev.dirtyModels, mk),
+        resetModels: needsServerReset ? addUnique(prev.resetModels, mk) : removeItem(prev.resetModels, mk),
+      }
+    })
+  }, [pricingCfg, pricingState.data])
+
+  const handleDeleteSingleModel = useCallback((mk) => {
+    if (!pricingCfg) return
+    const meta = pricingCfg.modelMeta?.[mk]
+    if (meta?.isBuiltin) return
+    const existedOnServer = Boolean(pricingState.data?.models?.[mk])
+    setPricingErr('')
+    setPricingCfg(prev => {
+      const nextModels = { ...(prev?.models || {}) }
+      delete nextModels[mk]
+      const nextMeta = { ...(prev?.modelMeta || {}) }
+      delete nextMeta[mk]
+      return { ...prev, models: nextModels, modelMeta: nextMeta }
+    })
+    setPricingEdits(prev => ({
+      ...prev,
+      dirtyModels: removeItem(prev.dirtyModels, mk),
+      resetModels: removeItem(prev.resetModels, mk),
+      deleteModels: existedOnServer ? addUnique(prev.deleteModels, mk) : removeItem(prev.deleteModels, mk),
+    }))
+  }, [pricingCfg, pricingState.data])
+
+  const handleAddChannel = useCallback(() => {
+    const ch = String(newChannelDraft.name || '').trim().toLowerCase()
+    const mv = parseStrictNumber(newChannelDraft.mult, { allowZero: true, min: 0, max: 100 })
+    if (!ch) {
+      setPricingErr(tr('prErrChannelEmpty', lang))
+      return
+    }
+    const existingKeys = Object.keys(pricingCfg?.channelMultipliers || {})
+    if (existingKeys.some(k => k.toLowerCase() === ch)) {
+      setPricingErr(tr('prErrDuplicateChannel', lang, { name: ch }))
+      return
+    }
+    if (mv === null) {
+      setPricingErr(tr('errInvalidNumber', lang))
+      return
+    }
+    setPricingErr('')
+    setPricingCfg(prev => ({
+      ...prev,
+      channelMultipliers: { ...(prev?.channelMultipliers || {}), [ch]: mv },
+    }))
+    setPricingEdits(prev => ({
+      ...prev,
+      dirtyChannels: addUnique(prev.dirtyChannels, ch),
+      deleteChannels: removeItem(prev.deleteChannels, ch),
+    }))
+    setNewChannelDraft({ name: '', mult: '1.0' })
+    setShowAddChannel(false)
+  }, [newChannelDraft, pricingCfg, lang])
+
+  const handleDeleteChannel = useCallback((ch) => {
+    if (!pricingCfg) return
+    const builtins = pricingCfg.builtinChannels || []
+    if (builtins.includes(ch)) return
+    const existedOnServer = Boolean(pricingState.data?.channelMultipliers && ch in pricingState.data.channelMultipliers)
+    setPricingCfg(prev => {
+      const next = { ...(prev?.channelMultipliers || {}) }
+      delete next[ch]
+      return { ...prev, channelMultipliers: next }
+    })
+    setPricingEdits(prev => ({
+      ...prev,
+      dirtyChannels: removeItem(prev.dirtyChannels, ch),
+      deleteChannels: existedOnServer ? addUnique(prev.deleteChannels, ch) : removeItem(prev.deleteChannels, ch),
+    }))
+  }, [pricingCfg, pricingState.data])
+
+  const handleResetAllChannelsDraft = useCallback(() => {
+    if (!pricingCfg) return
+    if (!Array.isArray(pricingCfg.builtinChannels) || pricingCfg.builtinChannels.length === 0) {
+      setPricingErr(tr('prErrNoBuiltinChannels', lang))
+      return
+    }
+    setPricingErr('')
+    const builtins = pricingCfg.builtinChannels
+    const serverChs = pricingState.data?.channelMultipliers || {}
+    const currentChs = Object.keys(pricingCfg.channelMultipliers || {})
+    const nextMap = {}
+    const nextDirty = []
+    const nextDel = []
+    for (const b of builtins) {
+      nextMap[b] = 1
+      if (Math.abs(Number(serverChs[b] ?? 1) - 1) > 1e-6) nextDirty.push(b)
+    }
+    for (const ch of currentChs) {
+      if (!builtins.includes(ch) && ch in serverChs) {
+        nextDel.push(ch)
+      }
+    }
+    setPricingCfg(prev => ({ ...prev, channelMultipliers: nextMap }))
+    setPricingEdits(prev => ({
+      ...prev,
+      dirtyChannels: nextDirty,
+      deleteChannels: Array.from(new Set([...prev.deleteChannels, ...nextDel])),
+    }))
+  }, [pricingCfg, pricingState.data, lang])
+
+  const handleFetchLiveFx = useCallback(async () => {
+    if (fxSyncLoading) return
+    setPricingErr('')
+    setFxSyncLoading(true)
+    try {
+      const res = await ctx.rest('/pricing/sync/fx', { method: 'POST', body: { apply: false } })
+      if (res?.ok && res.usdToCny) {
+        setFxPreview(res)
+      } else {
+        setPricingErr(res?.error || tr('saveFailed', lang))
+      }
+    } catch (err) {
+      setPricingErr(String(err?.message || err || tr('saveFailed', lang)))
+    } finally {
+      setFxSyncLoading(false)
+    }
+  }, [ctx, fxSyncLoading, lang])
+
+  const handleApplyFxPreview = useCallback(async () => {
+    if (!fxPreview) return
+    setPricingErr('')
+    if (pricingChangeCount > 0) {
+      // Preserve other unsaved edits by staging FX into draft
+      setPricingCfg(prev => ({
+        ...prev,
+        usdToCny: fxPreview.usdToCny,
+        fxMeta: { source: fxPreview.source, updatedAt: fxPreview.updatedAt, manual: false },
+      }))
+      setPricingEdits(prev => ({
+        ...prev,
+        fxChanged: true,
+        fxMeta: { source: fxPreview.source, updatedAt: fxPreview.updatedAt, manual: false },
+      }))
+      setFxPreview(null)
+      return
+    }
+    setFxSyncLoading(true)
+    try {
+      const res = await ctx.rest('/pricing/sync/fx', { method: 'POST', body: { apply: true } })
+      if (res?.ok) {
+        setFxPreview(null)
+        await refreshAfterPricingMutation(res.config, tr('savedOk', lang))
+      } else {
+        setPricingErr(res?.error || tr('saveFailed', lang))
+      }
+    } catch (err) {
+      setPricingErr(String(err?.message || err || tr('saveFailed', lang)))
+    } finally {
+      setFxSyncLoading(false)
+    }
+  }, [ctx, fxPreview, pricingChangeCount, lang, refreshAfterPricingMutation])
+
+  const handlePreviewCatalogSync = useCallback(async () => {
+    if (syncLoading) return
+    setSyncErr('')
+    setSyncLoading(true)
+    const usedCustomUrl = syncSource === 'custom_url' ? syncCustomUrl : ''
+    try {
+      const res = await ctx.rest('/pricing/sync/catalog', {
+        method: 'POST',
+        body: {
+          source: syncSource,
+          customUrl: usedCustomUrl,
+          apply: false,
+        },
+      })
+      if (res?.ok && res.diff) {
+        setSyncPreview({ ...res, customUrl: usedCustomUrl })
+        setSyncOverwriteLocked(false)
+        const upd = res.diff.updated || []
+        const add = res.diff.added || []
+        const initialSel = new Set()
+        upd.forEach(item => initialSel.add(item.key))
+        add.forEach(item => { if (item.isUnmatched) initialSel.add(item.key) })
+        setSyncSelected(initialSel)
+        setSyncDiffTab(upd.length > 0 ? 'updated' : (add.length > 0 ? 'added' : 'locked'))
+        setSyncDiffSearch('')
+      } else {
+        setSyncErr(res?.error || tr('saveFailed', lang))
+      }
+    } catch (err) {
+      setSyncErr(String(err?.message || err || tr('saveFailed', lang)))
+    } finally {
+      setSyncLoading(false)
+    }
+  }, [ctx, syncLoading, syncSource, syncCustomUrl, lang])
+
+  const handleApplyCatalogSync = useCallback(async () => {
+    if (!syncPreview || syncApplying || syncSelected.size === 0 || pricingChangeCount > 0) return
+    setSyncErr('')
+    setSyncApplying(true)
+    try {
+      const res = await ctx.rest('/pricing/sync/catalog', {
+        method: 'POST',
+        body: {
+          source: syncPreview.source,
+          customUrl: syncPreview.source === 'custom_url' ? (syncPreview.customUrl || '') : '',
+          apply: true,
+          selectedKeys: Array.from(syncSelected),
+          overwriteLocked: syncOverwriteLocked,
+        },
+      })
+      if (res?.ok) {
+        setSyncModalOpen(false)
+        setSyncPreview(null)
+        setSyncSelected(new Set())
+        setSyncOverwriteLocked(false)
+        await refreshAfterPricingMutation(
+          res.config,
+          tr('prSyncDoneMsg', lang, { applied: res.applied || 0, skipped: res.skippedLocked || 0 })
+        )
+      } else {
+        setSyncErr(res?.error || tr('saveFailed', lang))
+      }
+    } catch (err) {
+      setSyncErr(String(err?.message || err || tr('saveFailed', lang)))
+    } finally {
+      setSyncApplying(false)
+    }
+  }, [ctx, syncPreview, syncApplying, syncSelected, syncOverwriteLocked, pricingChangeCount, lang, refreshAfterPricingMutation])
+
+  const handleExportPricing = useCallback(async () => {
+    setPricingErr('')
+    try {
+      const data = await ctx.rest('/pricing/export')
+      const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      const day = new Date().toISOString().slice(0, 10)
+      a.href = url
+      a.download = `agent-monitor-pricing-${day}.json`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      setTimeout(() => {
+        try { URL.revokeObjectURL(url) } catch {}
+      }, 1000)
+      setPricingSaveMsg(tr('prExportDone', lang))
+      scheduleFeedbackClear('pricing', () => setPricingSaveMsg(''), 2200)
+    } catch (err) {
+      setPricingErr(String(err?.message || err || tr('saveFailed', lang)))
+    }
+  }, [ctx, lang, scheduleFeedbackClear])
+
+  const handleImportPricing = useCallback(async () => {
+    if (importBusy) return
+    setImportErr('')
+    let parsed
+    try {
+      parsed = JSON.parse(importText)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Root must be a JSON object')
+      }
+    } catch {
+      setImportErr(tr('prImportErrJson', lang))
+      return
+    }
+    setImportBusy(true)
+    try {
+      const out = await ctx.rest('/pricing', {
+        method: 'PUT',
+        body: { importPayload: parsed },
+      })
+      if (out?.ok) {
+        setImportModalOpen(false)
+        setImportText('')
+        await refreshAfterPricingMutation(out.config, tr('savedOk', lang))
+      } else {
+        setImportErr(out?.error || tr('saveFailed', lang))
+      }
+    } catch (err) {
+      setImportErr(String(err?.message || err || tr('saveFailed', lang)))
+    } finally {
+      setImportBusy(false)
+    }
+  }, [ctx, importBusy, importText, lang, refreshAfterPricingMutation])
+
+  const handlePrefillUnmatched = useCallback((u) => {
+    const sug = u?.suggestedRate
+    setNewModelDraft({
+      key: u.canonicalModel || '',
+      provider: sug?.provider || (u.provider && u.provider !== 'OTHER' ? u.provider : ''),
+      input: sug ? String(sug.input) : '0.5',
+      output: sug ? String(sug.output) : '2.0',
+      cacheRead: sug ? String(sug.cacheRead) : '0.05',
+      cacheWrite: sug ? String(sug.cacheWrite) : '0.5',
+      note: sug?.note || 'Added from Hermes usage history',
+    })
+    setShowAddModel(true)
+    setPricingErr('')
+  }, [])
+
+  const togglePricingSort = useCallback((colKey) => {
+    setPrSort(prev => {
+      if (prev.key === colKey) {
+        return { key: colKey, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+      }
+      const defaultAsc = colKey === 'model' || colKey === 'provider'
+      return { key: colKey, dir: defaultAsc ? 'asc' : 'desc' }
+    })
+  }, [])
+
+  const handleModelFieldChange = useCallback((mk, field, val) => {
+    setPricingEdits(prev => ({
+      ...prev,
+      dirtyModels: addUnique(prev.dirtyModels, mk),
+      resetModels: removeItem(prev.resetModels, mk),
+      deleteModels: removeItem(prev.deleteModels, mk),
+    }))
+    setPricingCfg(prev => {
+      if (!prev?.models?.[mk]) return prev
+      return {
+        ...prev,
+        models: { ...prev.models, [mk]: { ...prev.models[mk], [field]: val } }
+      }
+    })
+  }, [])
+
+  const handleToggleSyncSelect = useCallback((key, checked) => {
+    setSyncSelected(prev => {
+      const next = new Set(prev)
+      if (checked) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }, [])
+
+  // Keyboard shortcut for Pricing tab ('/' focuses search; Escape handled by DialogShell)
+  useEffect(() => {
+    if (view !== 'settings' || settingsTab !== 'pricing') return undefined
+    const onKey = (e) => {
+      if (e.key === '/' && !syncModalOpen && !importModalOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = String(document.activeElement?.tagName || '').toUpperCase()
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return
+        if (pricingSearchRef.current) {
+          e.preventDefault()
+          pricingSearchRef.current.focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [view, settingsTab, syncModalOpen, importModalOpen])
+
+  // Stable key list signature so typing in a numeric rate cell never re-sorts rows under the user's cursor
+  const pricingModelKeysSig = useMemo(
+    () => (pricingCfg?.models ? Object.keys(pricingCfg.models).join('\0') : ''),
+    [pricingCfg?.models]
+  )
+  const pricingModelsRef = useRef(pricingCfg?.models)
+  pricingModelsRef.current = pricingCfg?.models
+
+  const pricingViewData = useMemo(() => {
+    const modelsObj = pricingModelsRef.current
+    if (!pricingCfg || !modelsObj) {
+      return { keys: [], vendors: [], counts: { all: 0, used: 0, custom: 0, tiered: 0 } }
+    }
+    const usageMap = pricingCfg.usageStats?.byModel || {}
+    const metaMap = pricingCfg.modelMeta || {}
+    const serverModels = pricingState.data?.models || {}
+    const dirtySet = new Set([...pricingEdits.dirtyModels, ...pricingEdits.resetModels])
+    const allRows = Object.entries(modelsObj).map(([mk, m]) => {
+      const meta = metaMap[mk] || { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
+      const usage = usageMap[mk] || null
+      const isDirty = dirtySet.has(mk)
+      const isUsed = Boolean(usage && (usage.calls > 0 || usage.tokens > 0))
+      const isCustomOrMod = meta.origin === 'override' || meta.origin === 'custom' || isDirty
+      const sortBase = serverModels[mk] || m
+      return {
+        key: mk,
+        sortBase,
+        meta,
+        usage,
+        isDirty,
+        isUsed,
+        isCustomOrMod,
+        provider: String(m.provider || 'Other'),
+        note: String(m.note || ''),
+      }
+    })
+
+    const vendorCounts = {}
+    let usedCount = 0
+    let customCount = 0
+    let tieredCount = 0
+    for (const r of allRows) {
+      vendorCounts[r.provider] = (vendorCounts[r.provider] || 0) + 1
+      if (r.isUsed) usedCount += 1
+      if (r.isCustomOrMod) customCount += 1
+      if (r.meta.hasTiers) tieredCount += 1
+    }
+    const vendors = Object.entries(vendorCounts).sort((a, b) => a[0].localeCompare(b[0]))
+
+    const q = prSearch.trim().toLowerCase()
+    const filtered = allRows.filter(r => {
+      if (prVendor && r.provider !== prVendor) return false
+      if (prFilterMode === 'used' && !r.isUsed) return false
+      if (prFilterMode === 'custom' && !r.isCustomOrMod) return false
+      if (prFilterMode === 'tiered' && !r.meta.hasTiers) return false
+      if (q) {
+        const hay = `${r.key} ${r.provider} ${r.note}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+
+    const mul = prSort.dir === 'asc' ? 1 : -1
+    filtered.sort((a, b) => {
+      if (prSort.key === 'usage') {
+        const ac = Number(a.usage?.costUsd || 0)
+        const bc = Number(b.usage?.costUsd || 0)
+        if (ac !== bc) return (ac - bc) * mul
+        const ak = Number(a.usage?.calls || 0)
+        const bk = Number(b.usage?.calls || 0)
+        if (ak !== bk) return (ak - bk) * mul
+        const pv = a.provider.localeCompare(b.provider)
+        return pv !== 0 ? pv : a.key.localeCompare(b.key)
+      }
+      if (prSort.key === 'model') return a.key.localeCompare(b.key) * mul
+      if (prSort.key === 'provider') {
+        const pv = a.provider.localeCompare(b.provider) * mul
+        return pv !== 0 ? pv : a.key.localeCompare(b.key)
+      }
+      if (['input', 'output', 'cacheRead', 'cacheWrite'].includes(prSort.key)) {
+        const av = Number(a.sortBase[prSort.key] || 0)
+        const bv = Number(b.sortBase[prSort.key] || 0)
+        if (av !== bv) return (av - bv) * mul
+        return a.key.localeCompare(b.key)
+      }
+      return a.key.localeCompare(b.key)
+    })
+
+    return {
+      keys: filtered.map(r => r.key),
+      vendors,
+      counts: { all: allRows.length, used: usedCount, custom: customCount, tiered: tieredCount },
+    }
+  }, [pricingModelKeysSig, pricingCfg?.usageStats, pricingCfg?.modelMeta, pricingState.data, pricingEdits.dirtyModels, pricingEdits.resetModels, prSearch, prVendor, prFilterMode, prSort])
+
+  const showCnySub = prShowCnyOverride !== null ? prShowCnyOverride : (currency === 'CNY')
 
   const handleSaveSettings = useCallback(async () => {
     if (!settingsDraft || settingsSaving) return
@@ -4059,6 +9040,7 @@ function AgentMonitorPage({ ctx }) {
         },
       })
       if (out?.ok) {
+        recordBackendMeta(out)
         setSettingsDirty(false)
         setSettingsStale(false)
         setSettingsSaveMsg(tr('savedOk', lang))
@@ -4083,10 +9065,10 @@ function AgentMonitorPage({ ctx }) {
     setSettingsDraft(prev => (prev ? { ...prev, ...patch } : prev))
   }
 
-  const toggleThemeMode = () => {
-    const next = themeMode === 'hermes' ? 'hud' : 'hermes'
-    setThemeMode(next)
-    try { localStorage.setItem(THEME_STORAGE_KEY, next) } catch {}
+  const setThemePreference = (next) => {
+    const val = next === 'hud' ? 'hud' : 'hermes'
+    setThemeMode(val)
+    try { localStorage.setItem(THEME_STORAGE_KEY, val) } catch {}
   }
 
   const facets = facetsState.data
@@ -4117,9 +9099,6 @@ function AgentMonitorPage({ ctx }) {
   const pendingApproval = snap?.pendingApprovals?.[0] || null
   const recentDone = (snap?.tasks || []).filter(t => t.status === 'DONE' || t.status === 'SENT').slice(0, 2)
   const funnelData = snap?.funnel || null
-  const funnelSummaryText = spinState.dragging
-    ? `SPIN ${spinState.deg.toFixed(1)}°`
-    : `${formatCount(funnelData?.activeSessions ?? k.activeSessions ?? 0)} SESS · ${Number(funnelData?.tokens?.cacheHitPct ?? k.cacheHitPct ?? 0).toFixed(1)}% CACHE · ${(funnelData?.toolsPerCall ?? 0).toFixed(1)} TOOLS/CALL`
 
   // Derive view-scoped error & header health badge (never clobbered by unrelated endpoints)
   const activeViewError = useMemo(() => {
@@ -4132,40 +9111,87 @@ function AgentMonitorPage({ ctx }) {
     return hudState.error || facetsState.error
   }, [view, settingsTab, pricingState.error, settingsState.error, costSummaryState.error, costKanbanState.error, costTab, costTabStates, hudState.error, facetsState.error])
 
+  // Suppress duplicate top error banner when active Settings tab already renders inline PanelState error
+  const settingsPanelShowsInlineError = view === 'settings' && (
+    settingsTab === 'pricing'
+      ? (pricingState.status === 'error' && !pricingCfg)
+      : (settingsState.status === 'error' && !settingsDraft)
+  )
+
+  const showVersionSyncBanner = useMemo(() => {
+    if (activeViewError) return null
+    if (versionSync.state === 'backend-behind') return versionSync
+    if (versionSync.state === 'web-stale' && dismissedSyncPairKey !== versionSync.pairKey) {
+      return versionSync
+    }
+    if (
+      versionSync.state === 'desktop-stale' &&
+      debouncedDesktopPairKey === versionSync.pairKey &&
+      dismissedSyncPairKey !== versionSync.pairKey
+    ) {
+      return versionSync
+    }
+    return null
+  }, [activeViewError, versionSync, debouncedDesktopPairKey, dismissedSyncPairKey])
+
+  const dualBuildSummary = useMemo(() => formatDualBuildSummary(backendMeta), [backendMeta])
+
   const headerHealth = useMemo(() => {
     if (activeViewError) {
       const is404 = activeViewError.code === '404'
       return {
         dotCls: 'am-dot am-dot-r',
-        chipCls: 'am-chip am-chip-err',
-        label: is404 ? tr('statusApi404', lang) : tr('statusOfflineShort', lang),
+        pillCls: 'am-ver-pill is-err',
+        alertLabel: is404 ? tr('statusApi404', lang) : tr('statusOfflineShort', lang),
       }
     }
-    if (apiDrift) {
+    if (versionSync.state === 'backend-behind') {
       return {
         dotCls: 'am-dot am-dot-a',
-        chipCls: 'am-chip am-chip-warn',
-        label: tr('statusVersionOld', lang),
+        pillCls: 'am-ver-pill is-warn',
+        alertLabel: tr('statusVersionOld', lang),
+      }
+    }
+    if (versionSync.state === 'web-stale' || (versionSync.state === 'desktop-stale' && debouncedDesktopPairKey === versionSync.pairKey)) {
+      return {
+        dotCls: 'am-dot am-dot-o',
+        pillCls: 'am-ver-pill is-info',
+        alertLabel: tr('statusUiUpdate', lang),
       }
     }
     if (filters.range === 'live') {
       return {
         dotCls: 'am-dot am-dot-g',
-        chipCls: 'am-chip am-chip-ok',
-        label: tr('statusLive', lang),
+        pillCls: 'am-ver-pill',
+        alertLabel: '',
       }
     }
     return {
       dotCls: 'am-dot am-dot-o',
-      chipCls: 'am-chip',
-      label: tr('statusHistory', lang, { range: filters.range.toUpperCase() }),
+      pillCls: 'am-ver-pill',
+      alertLabel: '',
     }
-  }, [activeViewError, apiDrift, filters.range, lang])
+  }, [activeViewError, versionSync.state, versionSync.pairKey, debouncedDesktopPairKey, filters.range, lang])
 
   const hudInitialLoading = hudState.status === 'loading' && !snap
   const saveSettingsDisabled = !settingsDraft || settingsSaving || settingsState.status !== 'ready'
   const savePricingDisabled = !pricingCfg || pricingSaving || pricingState.status !== 'ready'
   const envApprovalLocked = Boolean(settingsMeta?.envOverrides?.approval_mode)
+  const hasUnsavedSettings = Boolean(settingsDirty || pricingDirty)
+  const lastDataViewLabel = lastDataView === 'cost' ? tr('viewCost', lang) : tr('viewHud', lang)
+
+  const brandCanReturn = view !== 'hud'
+  const brandReturnTarget = view === 'settings' ? lastDataView : 'hud'
+  const brandReturnLabel = brandReturnTarget === 'cost' ? tr('viewCost', lang) : tr('viewHud', lang)
+  const brandBadgeEl = jsx('div', {
+    className: 'am-badge',
+    children: themeMode === 'hud'
+      ? 'AM'
+      : jsx('svg', {
+          viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 2.1, strokeLinecap: 'round', strokeLinejoin: 'round',
+          children: jsx('polyline', { points: '22 12 18 12 15 21 9 3 6 12 2 12' })
+        })
+  })
 
   return jsxs('div', {
     ref: rootRef,
@@ -4185,32 +9211,53 @@ function AgentMonitorPage({ ctx }) {
               jsxs('div', {
                 className: 'am-brand',
                 children: [
-                  jsx('div', {
-                    className: 'am-badge',
-                    children: themeMode === 'hud'
-                      ? 'AM'
-                      : jsx('svg', {
-                          viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 2.1, strokeLinecap: 'round', strokeLinejoin: 'round',
-                          children: jsx('polyline', { points: '22 12 18 12 15 21 9 3 6 12 2 12' })
-                        })
-                  }),
+                  brandCanReturn
+                    ? jsx('button', {
+                        type: 'button',
+                        className: 'am-brand-home clickable',
+                        onClick: () => navigateView(brandReturnTarget),
+                        title: tr('brandHomeTip', lang, { view: brandReturnLabel }),
+                        'aria-label': tr('brandHomeTip', lang, { view: brandReturnLabel }),
+                        children: brandBadgeEl
+                      })
+                    : brandBadgeEl,
                   jsxs('div', {
                     className: 'am-brand-text',
                     children: [
                       jsxs('div', {
-                        className: 'am-sub',
+                        className: 'am-brand-row',
                         children: [
-                          jsx('span', { className: headerHealth.dotCls }),
-                          jsx('span', { className: 'am-sub-txt', children: tr('subtitle', lang) }),
-                          jsx('span', { className: headerHealth.chipCls, children: headerHealth.label })
+                          brandCanReturn
+                            ? jsx('button', {
+                                type: 'button',
+                                className: 'am-brand-home clickable',
+                                onClick: () => navigateView(brandReturnTarget),
+                                title: tr('brandHomeTip', lang, { view: brandReturnLabel }),
+                                children: jsx('span', { className: 'am-title', children: 'Agent Monitor' })
+                              })
+                            : jsx('span', { className: 'am-title', children: 'Agent Monitor' }),
+                          jsxs('button', {
+                            type: 'button',
+                            className: headerHealth.pillCls,
+                            onClick: openVersionDiagnostics,
+                            title: tr('versionBadgeTip', lang, { summary: dualBuildSummary }),
+                            children: [
+                              jsx('span', { className: headerHealth.dotCls }),
+                              jsx('span', { children: `v${PLUGIN_VERSION}` }),
+                              headerHealth.alertLabel ? jsx('span', { children: `· ${headerHealth.alertLabel}` }) : null
+                            ]
+                          }),
+                          hotReloadNotice ? jsx('span', { className: 'am-toast-chip', children: hotReloadNotice }) : null
                         ]
                       }),
                       jsxs('div', {
-                        className: 'am-title',
+                        className: 'am-sub',
                         children: [
-                          jsx('span', { className: 'am-orange', children: snap?.host?.hostname || 'hermes' }),
-                          jsx('span', { style: { color: 'var(--am-text-muted)', margin: '0 5px' }, children: '·' }),
-                          'Agent Monitor'
+                          jsx('span', { className: 'am-sub-host', children: snap?.host?.hostname || 'hermes' }),
+                          jsx('span', { className: 'am-sub-sep', style: { color: 'var(--am-text-muted)' }, children: '·' }),
+                          jsx('span', { className: 'am-sub-txt', children: tr('rawDbTag', lang) }),
+                          themeMode === 'hud' ? jsx('span', { style: { color: 'var(--am-text-muted)' }, children: '·' }) : null,
+                          themeMode === 'hud' ? jsx(LiveClock, { themeMode }) : null
                         ]
                       })
                     ]
@@ -4218,60 +9265,169 @@ function AgentMonitorPage({ ctx }) {
                 ]
               }),
               jsxs('div', {
-                className: 'am-kpis',
+                className: 'am-bar-right',
                 children: [
-                  jsxs('div', {
-                    className: 'am-vsw',
+                  view !== 'settings' ? jsxs('div', {
+                    className: 'am-kpis',
                     children: [
-                      jsx('button', { type: 'button', className: view === 'hud' ? 'active' : '', onClick: () => setView('hud'), children: tr('viewHud', lang) }),
-                      jsx('button', { type: 'button', className: view === 'cost' ? 'active' : '', onClick: () => setView('cost'), children: tr('viewCost', lang) }),
-                      jsx('button', { type: 'button', className: view === 'settings' ? 'active' : '', onClick: () => setView('settings'), children: tr('viewSettings', lang) })
-                    ]
-                  }),
-                  jsxs('div', {
-                    className: 'am-kpi-group',
-                    title: tr('kpiScopeTip', lang, { range: filters.range.toUpperCase() }),
-                    children: [
-                      view === 'settings' ? jsxs('div', {
-                        style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 },
-                        children: [
-                          jsx('span', { className: 'am-chip', children: filters.range.toUpperCase() }),
-                          hasActiveFacetFilter ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('kpiFiltered', lang) }) : null
-                        ]
-                      }) : null,
-                      jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: 'CALLS' }), jsx('div', { className: 'am-kpi-v', children: formatCount(headerCalls) })] }),
-                      jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: 'TOKENS' }), jsx('div', { className: 'am-kpi-v', children: formatCount(headerTokens) })] }),
                       jsxs('div', {
-                        className: 'am-kpi am-kpi-cost',
-                        role: 'button',
-                        tabIndex: 0,
-                        onClick: () => setView('cost'),
-                        onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView('cost') } },
-                        title: tr('costKpiTooltip', lang),
+                        className: 'am-vsw',
+                        role: 'tablist',
                         children: [
-                          jsx('div', { className: 'am-kpi-l', children: 'EST. COST' }),
-                          jsx('div', { className: 'am-kpi-v am-orange', children: formatMoney(headerCostUsd, currency, fx) })
+                          jsx('button', { type: 'button', role: 'tab', 'aria-selected': view === 'hud', className: view === 'hud' ? 'active' : '', onClick: () => navigateView('hud'), children: tr('viewHud', lang) }),
+                          jsx('button', { type: 'button', role: 'tab', 'aria-selected': view === 'cost', className: view === 'cost' ? 'active' : '', onClick: () => navigateView('cost'), children: tr('viewCost', lang) })
                         ]
                       }),
-                      jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: 'APPROVED' }), jsx('div', { className: 'am-kpi-v am-amber', children: k.approvedPct.toFixed(1) + '%' })] }),
+                      jsxs('div', {
+                        className: 'am-kpi-group',
+                        title: tr('kpiScopeTip', lang, { range: filters.range.toUpperCase() }),
+                        children: [
+                          jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiCalls', lang) }), jsx('div', { className: 'am-kpi-v', children: formatCount(headerCalls) })] }),
+                          jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiTokens', lang) }), jsx('div', { className: 'am-kpi-v', children: formatCount(headerTokens) })] }),
+                          jsxs('div', {
+                            className: 'am-kpi am-kpi-cost',
+                            role: 'button',
+                            tabIndex: 0,
+                            onClick: () => navigateView('cost'),
+                            onKeyDown: onKeyActivate(() => navigateView('cost')),
+                            title: tr('costKpiTooltip', lang),
+                            children: [
+                              jsx('div', { className: 'am-kpi-l', children: tr('kpiEstCost', lang) }),
+                              jsx('div', { className: 'am-kpi-v am-orange', children: formatMoney(headerCostUsd, currency, fx) })
+                            ]
+                          }),
+                          jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiApproved', lang) }), jsx('div', { className: 'am-kpi-v am-amber', children: Number(k.approvedPct ?? 100).toFixed(1) + '%' })] }),
+                        ]
+                      })
+                    ]
+                  }) : jsxs('div', {
+                    className: 'am-settings-nav',
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: 'am-btn',
+                        onClick: () => navigateView(lastDataView),
+                        children: tr('backToView', lang, { view: lastDataViewLabel })
+                      }),
+                      jsx('span', { style: { color: 'var(--am-text-muted)' }, children: '·' }),
+                      jsx('span', { className: 'am-settings-crumb', children: tr('settingsPageTitle', lang) }),
+                      hasUnsavedSettings ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('settingsUnsavedTip', lang) }) : null
                     ]
                   }),
+
                   jsxs('div', {
-                    className: 'am-bar-actions',
+                    className: 'am-bar-tools',
                     children: [
-                      jsx(LiveClock, { themeMode }),
                       jsxs('div', {
-                        className: 'am-bar-btns',
+                        ref: prefsWrapRef,
+                        className: 'am-popover-wrap',
                         children: [
                           jsx('button', {
                             type: 'button',
-                            className: 'am-btn',
-                            onClick: toggleThemeMode,
-                            children: themeMode === 'hermes' ? tr('themeNative', lang) : tr('themeHud', lang)
+                            className: `am-icon-btn${prefsOpen ? ' active' : ''}`,
+                            onClick: () => setPrefsOpen(v => !v),
+                            title: tr('prefsBtnTitle', lang),
+                            'aria-label': tr('prefsBtnTitle', lang),
+                            'aria-expanded': prefsOpen,
+                            'aria-haspopup': 'dialog',
+                            children: jsxs('svg', {
+                              viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                              children: [
+                                jsx('line', { x1: 4, y1: 6, x2: 20, y2: 6 }),
+                                jsx('circle', { cx: 9, cy: 6, r: 2, fill: 'var(--am-surface)' }),
+                                jsx('line', { x1: 4, y1: 12, x2: 20, y2: 12 }),
+                                jsx('circle', { cx: 15, cy: 12, r: 2, fill: 'var(--am-surface)' }),
+                                jsx('line', { x1: 4, y1: 18, x2: 20, y2: 18 }),
+                                jsx('circle', { cx: 10, cy: 18, r: 2, fill: 'var(--am-surface)' })
+                              ]
+                            })
                           }),
-                          jsx('button', { type: 'button', className: 'am-btn', onClick: toggleSharedCurrency, children: currency === 'CNY' ? 'CNY ¥' : 'USD $' }),
-                          jsx('button', { type: 'button', className: 'am-btn', onClick: toggleSharedLang, children: lang === 'zh' ? '中文' : 'EN' }),
-                          jsx('button', { type: 'button', className: 'am-btn', onClick: handleSyncHermes, children: syncText || tr('syncBtn', lang) })
+                          prefsOpen ? jsxs('div', {
+                            className: 'am-prefs-pop',
+                            role: 'dialog',
+                            'aria-label': tr('prefsPopoverTitle', lang),
+                            children: [
+                              jsx('div', { className: 'am-prefs-head', children: tr('prefsPopoverTitle', lang) }),
+                              jsxs('div', {
+                                className: 'am-prefs-row',
+                                children: [
+                                  jsx('span', { className: 'am-prefs-label', children: tr('prefsThemeLabel', lang) }),
+                                  jsxs('div', {
+                                    className: 'am-prefs-seg',
+                                    children: [
+                                      jsx('button', { type: 'button', className: themeMode === 'hermes' ? 'active' : '', onClick: () => setThemePreference('hermes'), children: tr('prefsThemeNative', lang) }),
+                                      jsx('button', { type: 'button', className: themeMode === 'hud' ? 'active' : '', onClick: () => setThemePreference('hud'), children: tr('prefsThemeHud', lang) })
+                                    ]
+                                  })
+                                ]
+                              }),
+                              jsxs('div', {
+                                className: 'am-prefs-row',
+                                children: [
+                                  jsx('span', { className: 'am-prefs-label', children: tr('prefsCurrencyLabel', lang) }),
+                                  jsxs('div', {
+                                    className: 'am-prefs-seg',
+                                    children: [
+                                      jsx('button', { type: 'button', className: currency === 'CNY' ? 'active' : '', onClick: () => setSharedCurrency('CNY'), children: 'CNY ¥' }),
+                                      jsx('button', { type: 'button', className: currency === 'USD' ? 'active' : '', onClick: () => setSharedCurrency('USD'), children: 'USD $' })
+                                    ]
+                                  })
+                                ]
+                              }),
+                              jsxs('div', {
+                                className: 'am-prefs-row',
+                                children: [
+                                  jsx('span', { className: 'am-prefs-label', children: tr('prefsLangLabel', lang) }),
+                                  jsxs('div', {
+                                    className: 'am-prefs-seg',
+                                    children: [
+                                      jsx('button', { type: 'button', className: lang === 'zh' ? 'active' : '', onClick: () => setSharedLang('zh'), children: '中文' }),
+                                      jsx('button', { type: 'button', className: lang === 'en' ? 'active' : '', onClick: () => setSharedLang('en'), children: 'EN' })
+                                    ]
+                                  })
+                                ]
+                              })
+                            ]
+                          }) : null
+                        ]
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: `am-icon-btn${syncStatus === 'ok' ? ' is-ok' : syncStatus === 'error' ? ' is-err' : ''}`,
+                        onClick: handleSyncHermes,
+                        disabled: syncStatus === 'syncing',
+                        title: syncText || tr('refreshTooltip', lang),
+                        'aria-label': tr('refreshTooltip', lang),
+                        children: jsxs('svg', {
+                          className: syncStatus === 'syncing' ? 'am-spin' : undefined,
+                          viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                          children: [
+                            jsx('path', { d: 'M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8' }),
+                            jsx('path', { d: 'M3 3v5h5' }),
+                            jsx('path', { d: 'M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16' }),
+                            jsx('path', { d: 'M16 16h5v5' })
+                          ]
+                        })
+                      }),
+                      jsx('span', { className: 'am-tool-sep', 'aria-hidden': 'true' }),
+                      jsxs('button', {
+                        type: 'button',
+                        className: `am-icon-btn${view === 'settings' ? ' active' : ''}`,
+                        onClick: toggleSettingsView,
+                        title: view === 'settings'
+                          ? tr('settingsBtnCloseTitle', lang)
+                          : (hasUnsavedSettings ? tr('settingsUnsavedTip', lang) : tr('settingsBtnTitle', lang)),
+                        'aria-label': tr('viewSettings', lang),
+                        'aria-pressed': view === 'settings',
+                        children: [
+                          jsxs('svg', {
+                            viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                            children: [
+                              jsx('circle', { cx: 12, cy: 12, r: 3 }),
+                              jsx('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' })
+                            ]
+                          }),
+                          hasUnsavedSettings ? jsx('span', { className: 'am-dirty-dot', 'aria-hidden': 'true' }) : null
                         ]
                       })
                     ]
@@ -4292,7 +9448,7 @@ function AgentMonitorPage({ ctx }) {
                     type: 'button',
                     className: `am-rbtn ${r === 'live' ? 'live' : ''} ${filters.range === r ? 'active' : ''}`,
                     onClick: () => setFilters(prev => ({ ...prev, range: r })),
-                    children: r === 'live' ? '● LIVE' : r.toUpperCase()
+                    children: r === 'live' ? tr('liveBadge', lang) : r.toUpperCase()
                   }, r)
                 )
               }),
@@ -4301,6 +9457,7 @@ function AgentMonitorPage({ ctx }) {
                 children: [
                   jsxs('select', {
                     className: 'am-select',
+                    'aria-label': tr('ariaFilterProject', lang),
                     value: filters.workspace,
                     onChange: e => setFilters(prev => ({ ...prev, workspace: e.target.value })),
                     children: [
@@ -4312,6 +9469,7 @@ function AgentMonitorPage({ ctx }) {
                   }),
                   jsxs('select', {
                     className: 'am-select',
+                    'aria-label': tr('ariaFilterVendor', lang),
                     value: filters.provider,
                     onChange: e => setFilters(prev => ({ ...prev, provider: e.target.value })),
                     children: [
@@ -4323,6 +9481,7 @@ function AgentMonitorPage({ ctx }) {
                   }),
                   jsxs('select', {
                     className: 'am-select',
+                    'aria-label': tr('ariaFilterModel', lang),
                     value: filters.model,
                     onChange: e => setFilters(prev => ({ ...prev, model: e.target.value })),
                     children: [
@@ -4334,6 +9493,7 @@ function AgentMonitorPage({ ctx }) {
                   }),
                   jsxs('select', {
                     className: 'am-select',
+                    'aria-label': tr('ariaFilterAgent', lang),
                     value: filters.agent,
                     onChange: e => setFilters(prev => ({ ...prev, agent: e.target.value })),
                     children: [
@@ -4346,6 +9506,7 @@ function AgentMonitorPage({ ctx }) {
                   jsx('input', {
                     className: 'am-input am-search-input',
                     type: 'search',
+                    'aria-label': tr('ariaSearchFilter', lang),
                     placeholder: tr('searchPlaceholder', lang),
                     value: searchDraft,
                     onChange: e => setSearchDraft(e.target.value),
@@ -4366,27 +9527,83 @@ function AgentMonitorPage({ ctx }) {
             ]
           }) : null,
 
-          // BACKEND ERROR / VERSION DRIFT BANNER (scoped to active view, never clobbered by other endpoints)
-          activeViewError ? jsxs('div', {
+          // BACKEND ERROR / 4-STATE VERSION HANDSHAKE BANNER (deduplicated against Settings inline PanelState)
+          (activeViewError && !settingsPanelShowsInlineError) ? jsxs('div', {
             className: 'am-bar am-offline',
             children: [
               jsx('span', { className: 'am-mono am-red', style: { flex: 1 }, children: formatApiErrorText(activeViewError, lang) }),
               jsx('button', { type: 'button', className: 'am-btn', onClick: retryCurrentView, children: tr('retryConnect', lang) })
             ]
-          }) : (apiDrift ? jsxs('div', {
-            className: 'am-bar am-warn-banner',
-            children: [
-              jsx('span', { className: 'am-mono am-amber', style: { flex: 1 }, children: formatApiErrorText(apiDrift, lang) }),
-              jsx('button', { type: 'button', className: 'am-btn', onClick: retryCurrentView, children: tr('retryConnect', lang) })
-            ]
-          }) : null),
+          }) : (showVersionSyncBanner ? (
+            showVersionSyncBanner.state === 'backend-behind' ? jsxs('div', {
+              className: 'am-bar am-warn-banner',
+              children: [
+                jsx('span', {
+                  className: 'am-mono am-amber',
+                  style: { flex: 1 },
+                  children: tr('syncBackendBehind', lang, {
+                    serverVer: showVersionSyncBanner.serverVersion === 'legacy'
+                      ? 'legacy'
+                      : `v${showVersionSyncBanner.serverVersion}`,
+                    actual: showVersionSyncBanner.actualApiVersion,
+                    uiVer: showVersionSyncBanner.uiVersion,
+                    expected: showVersionSyncBanner.expectedApiVersion,
+                  })
+                }),
+                jsx('button', { type: 'button', className: 'am-btn', onClick: retryCurrentView, children: tr('retryConnect', lang) })
+              ]
+            }) : showVersionSyncBanner.state === 'web-stale' ? jsxs('div', {
+              className: 'am-bar am-info-banner',
+              children: [
+                jsx('span', {
+                  className: 'am-mono',
+                  style: { flex: 1, color: 'var(--am-text)' },
+                  children: tr('syncWebStale', lang, {
+                    serverVer: showVersionSyncBanner.serverVersion,
+                    serverUiBuild: showVersionSyncBanner.serverUiBuild || 'latest',
+                    uiVer: showVersionSyncBanner.uiVersion,
+                    uiBuild: showVersionSyncBanner.uiBuild,
+                  })
+                }),
+                jsxs('div', {
+                  style: { display: 'flex', gap: 6, flexShrink: 0 },
+                  children: [
+                    jsx('button', { type: 'button', className: 'am-btn active', onClick: () => { try { window.location.reload() } catch {} }, children: tr('reloadPageBtn', lang) }),
+                    jsx('button', { type: 'button', className: 'am-btn', onClick: () => dismissSyncPair(showVersionSyncBanner.pairKey), children: tr('dismissBtn', lang) })
+                  ]
+                })
+              ]
+            }) : jsxs('div', {
+              className: 'am-bar am-info-banner',
+              children: [
+                jsx('span', {
+                  className: 'am-mono',
+                  style: { flex: 1, color: 'var(--am-text)' },
+                  children: tr(showVersionSyncBanner.isDevBuildDiff ? 'syncDesktopStaleDev' : 'syncDesktopStaleRelease', lang, {
+                    serverVer: showVersionSyncBanner.serverVersion,
+                    serverUiBuild: showVersionSyncBanner.serverUiBuild || 'latest',
+                    uiVer: showVersionSyncBanner.uiVersion,
+                    uiBuild: showVersionSyncBanner.uiBuild,
+                  })
+                }),
+                jsx('button', { type: 'button', className: 'am-btn', onClick: () => dismissSyncPair(showVersionSyncBanner.pairKey), children: tr('dismissBtn', lang) })
+              ]
+            })
+          ) : null),
 
-          // INLINE ACTION ERROR BANNER (e.g., approval submission failure — isolated from backend offline state)
+          // INLINE ACTION ERROR / INFO NOTICE BANNERS (isolated from backend offline state)
           actionError ? jsxs('div', {
             className: 'am-bar am-offline',
             children: [
               jsx('span', { className: 'am-mono am-red', style: { flex: 1 }, children: actionError }),
               jsx('button', { type: 'button', className: 'am-btn', onClick: () => setActionError(''), children: tr('dismissBtn', lang) })
+            ]
+          }) : null,
+          actionNotice ? jsxs('div', {
+            className: 'am-bar am-info-banner',
+            children: [
+              jsx('span', { className: 'am-mono', style: { flex: 1, color: 'var(--am-text)' }, children: actionNotice }),
+              jsx('button', { type: 'button', className: 'am-btn', onClick: () => setActionNotice(''), children: tr('dismissBtn', lang) })
             ]
           }) : null,
 
@@ -4407,816 +9624,57 @@ function AgentMonitorPage({ ctx }) {
           }) : null,
 
           // VIEW 1: LIVE HUD
-          view === 'hud' ? (
-            hudInitialLoading
-              ? jsx(PanelState, { status: 'loading', lang })
-              : jsxs('div', {
-                  className: 'am-grid',
-                  children: [
-                    // WORKER CARD
-                    jsxs('div', {
-                      className: 'am-panel am-p-worker',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-phead',
-                          children: [
-                            jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), `WORKER · ${(snap?.host?.hostname || 'LOCAL').toUpperCase()}`] }),
-                            jsx('span', { className: 'am-mono am-green', children: isHistory ? filters.range.toUpperCase() : '● LIVE' })
-                          ]
-                        }),
-                        jsxs('div', {
-                          style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginBottom: 4, flexWrap: 'wrap' },
-                          children: [
-                            jsxs('div', {
-                              style: { display: 'flex', alignItems: 'baseline', gap: 6 },
-                              title: tr('hoursSavedTooltip', lang),
-                              children: [
-                                jsx('span', { className: 'am-orange', style: { fontFamily: 'var(--am-mono)', fontSize: 21, fontWeight: 800 }, children: `+${Number(k.hoursSaved || 0).toFixed(1)} h` }),
-                                jsx('span', { className: 'am-mono', style: { fontSize: 9.5 }, children: tr('estHoursSaved', lang) })
-                              ]
-                            }),
-                            jsx('span', { className: 'am-mono am-amber', children: `${formatMoney(k.totalCostUsd, currency, fx)} · ${tr('savedLabel', lang)} ${formatMoney(k.totalCacheSavingsUsd, currency, fx)}` })
-                          ]
-                        }),
-                        jsxs('div', {
-                          style: { display: 'flex', gap: 16, marginBottom: 4, fontFamily: 'var(--am-mono)' },
-                          children: [
-                            jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('callsPerHr', lang) }), jsx('div', { style: { fontWeight: 700 }, children: formatCount(k.tasksPerHour) })] }),
-                            jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('autoOk', lang) }), jsx('div', { className: 'am-orange', style: { fontWeight: 700 }, children: Number(k.autoRate ?? 100).toFixed(1) + '%' })] }),
-                            jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('askedLabel', lang) }), jsx('div', { style: { fontWeight: 700 }, children: String(k.askedCount || 0) })] })
-                          ]
-                        }),
-                        jsx(WorkerSparkChart, {
-                          series: snap?.series,
-                          bucketMs: snap?.filters?.bucketMs,
-                          range: filters.range,
-                          currency,
-                          fx,
-                          onTip: handleChartTip,
-                          pinnedTip,
-                        })
-                      ]
-                    }),
-
-                    // THROUGHPUT CARD
-                    jsxs('div', {
-                      className: 'am-panel am-p-tp',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-phead',
-                          children: [
-                            jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('throughputTitle', lang)] }),
-                            jsxs('span', {
-                              className: 'am-mono',
-                              style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 },
-                              children: [
-                                `${tr('zRiskLabel', lang)} ${Number(k.zRisk || 0).toFixed(2)}`,
-                                jsx('span', {
-                                  className: Number(k.zRisk || 0) >= 0.55 || Number(k.askedCount || 0) > 0 || Number(k.blockedSandbox || 0) > 0 ? 'am-chip am-chip-err' : 'am-chip am-chip-ok',
-                                  children: k.zone || 'AUTO ZONE'
-                                })
-                              ]
-                            })
-                          ]
-                        }),
-                        jsxs('div', {
-                          style: { flex: 1, display: 'flex', gap: 10, minHeight: 0 },
-                          children: [
-                            jsx(ThroughputChart, {
-                              series: snap?.series,
-                              bucketMs: snap?.filters?.bucketMs,
-                              range: filters.range,
-                              currency,
-                              fx,
-                              themeMode,
-                              onTip: handleChartTip,
-                              pinnedTip,
-                            }),
-                            jsxs('div', {
-                              style: { width: 96, borderLeft: '1px solid var(--am-border)', paddingLeft: 10, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontFamily: 'var(--am-mono)', flexShrink: 0 },
-                              children: [
-                                jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('autoAskLabel', lang) }), jsx('div', { className: 'am-orange', style: { fontSize: 13, fontWeight: 700 }, children: Number(k.autoRate ?? 100).toFixed(1) + '%' })] }),
-                                jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('callsPerMinLabel', lang) }), jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: String(k.recentTasksPerMin || 0) })] }),
-                                jsxs('div', { children: [jsx('div', { className: 'am-kpi-l', children: tr('avgLatLabel', lang) }), jsx('div', { style: { fontSize: 13, fontWeight: 700 }, children: formatLatency(k.avgLatencyMs) })] })
-                              ]
-                            })
-                          ]
-                        })
-                      ]
-                    }),
-
-                    // 3D WORK FUNNEL
-                    jsxs('div', {
-                      className: 'am-panel am-p-funnel',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-phead',
-                          children: [
-                            jsxs('div', {
-                              style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
-                              children: [
-                                jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('funnelTitle', lang)] }),
-                                jsxs('div', {
-                                  className: 'am-ftabs',
-                                  children: [
-                                    jsx('button', { type: 'button', className: funnelMode === 'flow' ? 'active' : '', onClick: () => setFunnelMode('flow'), children: tr('funnelFlow', lang) }),
-                                    jsx('button', { type: 'button', className: funnelMode === 'tokens' ? 'active' : '', onClick: () => setFunnelMode('tokens'), children: tr('funnelTokens', lang) })
-                                  ]
-                                })
-                              ]
-                            }),
-                            jsx('span', { className: 'am-mono am-ellipsis', children: funnelSummaryText })
-                          ]
-                        }),
-                        jsx(Funnel3D, {
-                          pendingApproval,
-                          decidingTaskId,
-                          onDecision: handleApproval,
-                          recentDone,
-                          funnel: funnelData,
-                          funnelMode,
-                          kpis: k,
-                          filters,
-                          currency,
-                          fx,
-                          onSpinState: setSpinState,
-                          onToggleWorkspace: ws => setFilters(prev => ({ ...prev, workspace: prev.workspace === ws ? '' : ws })),
-                          onToggleModel: m => setFilters(prev => ({ ...prev, model: prev.model === m ? '' : m })),
-                          onOpenSession: openNativeSession,
-                          onOpenDetail: openSessionModal,
-                          themeMode,
-                        })
-                      ]
-                    }),
-
-                    // MID RIGHT: LIVE TASKS + MODEL MIX
-                    jsxs('div', {
-                      className: 'am-mid-right',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-panel',
-                          style: { flex: 1.3 },
-                          children: [
-                            jsxs('div', {
-                              className: 'am-phead',
-                              children: [
-                                jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('liveTasksTitle', lang)] }),
-                                (() => {
-                                  const mode = String(snap?.approvalMode || 'observe').toLowerCase()
-                                  const cls = mode === 'block' ? 'am-mono am-red' : mode === 'gate' ? 'am-mono am-amber' : 'am-mono am-green'
-                                  const lbl = mode === 'block' ? tr('guardBadgeBlock', lang) : mode === 'gate' ? tr('guardBadgeGate', lang) : tr('guardBadgeObserve', lang)
-                                  return jsx('span', { className: cls, style: { cursor: 'pointer', flexShrink: 0 }, onClick: () => { setView('settings'); setSettingsTab('guard') }, title: tr('settingsTabGuard', lang), children: lbl })
-                                })()
-                              ]
-                            }),
-                            jsx('div', {
-                              className: 'am-scroll',
-                              children: (snap?.tasks || []).length > 0
-                                ? [
-                                    ...(snap?.tasks || []).slice(0, 14).map(t => {
-                                      const cleanTitle = sanitizeDisplayTitle(t.title)
-                                      const wsLabel = formatWorkspaceLabel(t.workspace, lang)
-                                      return jsxs('div', {
-                                        className: `am-task ${t.status}`,
-                                        children: [
-                                          jsxs('div', {
-                                            style: { display: 'flex', justifyContent: 'space-between', gap: 6, fontFamily: 'var(--am-mono)', fontSize: 10 },
-                                            children: [
-                                              jsxs('div', {
-                                                style: { display: 'flex', gap: 5, alignItems: 'center', minWidth: 0 },
-                                                children: [
-                                                  jsx('span', { className: 'am-chip', children: wsLabel }),
-                                                  jsx('span', { className: 'am-mono am-ellipsis', children: `${t.agent} · ${fmtTime(t.ts, isHistory)}` })
-                                                ]
-                                              }),
-                                              jsx('span', {
-                                                className: 'am-mono',
-                                                style: { flexShrink: 0, whiteSpace: 'nowrap' },
-                                                children: jsxs(React.Fragment, {
-                                                  children: [
-                                                    jsx('strong', { className: 'am-orange', children: formatMoney(t.costUsd, currency, fx) }),
-                                                    ` · ${formatCount(t.tokens, { unit: 'tok' })}`
-                                                  ]
-                                                })
-                                              })
-                                            ]
-                                          }),
-                                          jsxs('div', {
-                                            style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 3 },
-                                            children: [
-                                              jsx('div', { className: 'am-ellipsis', style: { fontSize: 11, fontWeight: 500, minWidth: 0 }, title: cleanTitle, children: cleanTitle }),
-                                              jsxs('div', {
-                                                style: { display: 'flex', gap: 4, flexShrink: 0 },
-                                                children: [
-                                                  t.status === 'ASK' ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-ok', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'approve'), children: decidingTaskId === t.id ? '...' : tr('approvePass', lang) }) : null,
-                                                  t.status === 'ASK' ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-no', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'deny'), children: decidingTaskId === t.id ? '...' : tr('denyBlock', lang) }) : null,
-                                                  t.sessionId ? jsx('button', { type: 'button', className: 'am-btn', onClick: () => openNativeSession(t.sessionId, t.agent), title: tr('openInHermes', lang), children: tr('openChat', lang) }) : null,
-                                                  t.sessionId ? jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(t.sessionId, t.agent), children: tr('detailBtn', lang) }) : null
-                                                ]
-                                              })
-                                            ]
-                                          })
-                                        ]
-                                      }, t.id)
-                                    }),
-                                    (snap?.tasks?.length || 0) > 14
-                                      ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '4px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 14, total: snap.tasks.length }) }, 'tasks-trunc')
-                                      : null
-                                  ]
-                                : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noTasksData', lang), lang })
-                            })
-                          ]
-                        }),
-
-                        jsxs('div', {
-                          className: 'am-panel',
-                          style: { flex: 0.85 },
-                          children: [
-                            jsxs('div', {
-                              className: 'am-phead',
-                              children: [
-                                jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('modelMixTitle', lang)] }),
-                                jsx('span', { className: 'am-mono', children: tr('tokensAndCost', lang) })
-                              ]
-                            }),
-                            jsx('div', {
-                              className: 'am-scroll',
-                              style: { display: 'flex', flexDirection: 'column', gap: 5, flex: 1, justifyContent: (snap?.providerMix?.length || 0) <= 5 ? 'center' : 'flex-start', fontFamily: 'var(--am-mono)', fontSize: 10 },
-                              children: (snap?.providerMix || []).length > 0
-                                ? (snap?.providerMix || []).map(p => {
-                                    const isActive = filters.provider === p.name
-                                    return jsxs('div', {
-                                      className: `am-prov-row ${isActive ? 'active' : ''}`,
-                                      onClick: () => setFilters(prev => ({ ...prev, provider: prev.provider === p.name ? '' : p.name })),
-                                      title: `${p.name} · ${formatCount(p.tokens, { unit: 'tok' })} (${p.pct}%) · ${formatMoney(p.costUsd || 0, currency, fx)}${p.costPct != null ? ` (${p.costPct}%)` : ''}`,
-                                      children: [
-                                        jsx('span', { className: 'am-ellipsis', style: { fontWeight: isActive ? 700 : 500 }, children: p.name }),
-                                        jsx('div', {
-                                          className: 'am-bar-track',
-                                          children: jsx('div', { style: { height: '100%', borderRadius: 3, width: `${Math.max(p.pct, p.tokens > 0 ? 4 : 0)}%`, background: getProviderColor(p.name, themeMode) } })
-                                        }),
-                                        jsx('span', { className: 'am-num', children: `${p.pct}%` }),
-                                        jsx('span', { className: 'am-num am-orange', children: formatMoney(p.costUsd || 0, currency, fx) })
-                                      ]
-                                    }, p.name)
-                                  })
-                                : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noProviderData', lang), lang })
-                            })
-                          ]
-                        })
-                      ]
-                    }),
-
-                    // DECISION TRACE
-                    jsxs('div', {
-                      className: 'am-panel am-p-trace',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-phead',
-                          children: [
-                            jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('decisionTraceTitle', lang)] }),
-                            jsx('span', { className: 'am-mono am-green', children: isHistory ? filters.range.toUpperCase() : '● LIVE' })
-                          ]
-                        }),
-                        jsx('div', {
-                          className: 'am-scroll',
-                          style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                          children: (snap?.traces || []).length > 0
-                            ? [
-                                ...(snap?.traces || []).slice(0, 16).map(trItem =>
-                                  jsxs('div', {
-                                    style: { display: 'grid', gridTemplateColumns: '68px 42px 1fr', gap: 6 },
-                                    children: [
-                                      jsx('span', { className: 'am-mono', children: fmtTime(trItem.ts, isHistory) }),
-                                      jsx('span', { className: trItem.action === 'lock' || trItem.action === 'ask' ? 'am-red' : 'am-orange', style: { fontWeight: 700 }, children: trItem.action }),
-                                      jsx('span', { className: 'am-ellipsis', style: { color: 'var(--am-text-2)' }, title: trItem.message, children: trItem.message })
-                                    ]
-                                  }, trItem.id)
-                                ),
-                                (snap?.traces?.length || 0) > 16
-                                  ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 16, total: snap.traces.length }) }, 'tr-trunc')
-                                  : null
-                              ]
-                            : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noTracesData', lang), lang })
-                        })
-                      ]
-                    }),
-
-                    // CONNECTOR HEATMAP
-                    jsxs('div', {
-                      className: 'am-panel am-p-conn',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-phead',
-                          children: [
-                            jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('connectorCallsTitle', lang)] }),
-                            jsx('span', { className: 'am-mono', children: `${k.activeApps || 0}/${k.totalConnectors || 0} ${tr('appsUnit', lang)}` })
-                          ]
-                        }),
-                        jsx(ConnectorHeatmapChart, {
-                          heatmap: snap?.heatmap,
-                          range: filters.range,
-                          themeMode,
-                          onTip: handleChartTip,
-                          pinnedTip,
-                        }),
-                        jsxs('div', {
-                          className: 'am-mono',
-                          style: { display: 'flex', justifyContent: 'space-between', marginTop: 5, paddingTop: 4, borderTop: '1px solid var(--am-border)' },
-                          children: [
-                            jsx('span', { children: `calls/m: ${k.connCallsPerMin || 0}` }),
-                            jsx('span', { children: `avg lat: ${formatLatency(k.connAvgLatencyMs)}` })
-                          ]
-                        })
-                      ]
-                    }),
-
-                    // SANDBOX AUDIT
-                    jsxs('div', {
-                      className: 'am-panel am-p-sb',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-phead',
-                          children: [
-                            jsxs('div', { className: 'am-ptitle', children: [jsx('span', { className: 'am-dot am-dot-o' }), tr('sandboxAuditTitle', lang)] }),
-                            jsx('span', { className: 'am-mono am-red', children: `${k.blockedSandbox || 0} BLK` })
-                          ]
-                        }),
-                        jsx('div', {
-                          className: 'am-scroll',
-                          style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                          children: (snap?.sandboxLogs || []).length > 0
-                            ? [
-                                ...(snap?.sandboxLogs || []).slice(0, 12).map(sb =>
-                                  jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', gap: 8 },
-                                    children: [
-                                      jsx('span', { className: 'am-ellipsis', style: { color: 'var(--am-text-2)' }, title: sb.command, children: '$ ' + sb.command }),
-                                      jsx('span', { className: sb.verdict === 'BLOCKED' ? 'am-red' : sb.verdict === 'SBOX' ? 'am-amber' : 'am-green', style: { fontWeight: 700, flexShrink: 0 }, children: sb.verdict })
-                                    ]
-                                  }, sb.id)
-                                ),
-                                (snap?.sandboxLogs?.length || 0) > 12
-                                  ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 12, total: snap.sandboxLogs.length }) }, 'sb-trunc')
-                                  : null
-                              ]
-                            : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noSandboxData', lang), lang })
-                        })
-                      ]
-                    })
-                  ]
-                })
-          ) : null,
+          view === 'hud' ? jsx(HudView, {
+            setView,
+            setSettingsTab,
+            currency,
+            lang,
+            themeMode,
+            fx,
+            filters,
+            setFilters,
+            decidingTaskId,
+            funnelMode,
+            setFunnelMode,
+            openSessionSafe,
+            handleApproval,
+            openSessionModal,
+            snap,
+            k,
+            isHistory,
+            pendingApproval,
+            recentDone,
+            funnelData,
+            hudInitialLoading,
+          }) : null,
 
           // VIEW 2: COST LEDGER
-          view === 'cost' ? (
-            costSummaryState.status === 'loading' && !costSummary
-              ? jsx(PanelState, { status: 'loading', lang })
-              : jsxs('div', {
-                  style: { display: 'flex', flexDirection: 'column', gap: 8, flex: 1 },
-                  children: [
-                    // 4 HERO COST CARDS
-                    jsxs('div', {
-                      className: 'am-cost-kpis',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-panel',
-                          children: [
-                            jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costTotalTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('pricedSuffix', lang, { pct: costSummary?.totals?.pricedCoveragePct ?? 100 }) })] }),
-                            jsx('div', { className: 'am-cost-hero am-orange', children: formatMoney(costSummary?.totals?.totalCostUsd, currency, fx) }),
-                            jsx('div', { className: 'am-mono', children: `${formatCount(costSummary?.totals?.apiCalls, { unit: 'calls' })} · ${formatCount(costSummary?.totals?.totalTokens, { unit: 'tok' })}` })
-                          ]
-                        }),
-                        jsxs('div', {
-                          className: 'am-panel',
-                          children: [
-                            jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costCacheSavingsTitle', lang) }), jsx('span', { className: 'am-mono', children: 'PROMPT CACHE' })] }),
-                            jsx('div', { className: 'am-cost-hero am-green', children: formatMoney(costSummary?.totals?.totalCacheSavingsUsd, currency, fx) }),
-                            jsx('div', { className: 'am-mono', children: tr('cacheReadPrefix', lang, { tokens: formatCount(costSummary?.totals?.cacheReadTokens, { unit: 'tok' }) }) })
-                          ]
-                        }),
-                        jsxs('div', {
-                          className: 'am-panel',
-                          children: [
-                            jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costKanbanTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('chainsSuffix', lang, { n: costKanban?.matchedChains || 0 }) })] }),
-                            jsx('div', { className: 'am-cost-hero', children: formatMoney(costKanban?.totalChainCostUsd, currency, fx) }),
-                            jsx('div', { className: 'am-mono', children: tr('linkedSessionsNote', lang, { n: costKanban?.totalChainSessions || 0 }) })
-                          ]
-                        }),
-                        jsxs('div', {
-                          className: 'am-panel',
-                          children: [
-                            jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costBurnRateTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('avgPerSession', lang) })] }),
-                            jsx('div', { className: 'am-cost-hero am-amber', children: formatMoney(costSummary?.totals?.avgCostPerSessionUsd, currency, fx) }),
-                            jsx('div', { className: 'am-mono', children: tr('dailyBurnPrefix', lang, { cost: formatMoney(costSummary?.totals?.dailyBurnUsd, currency, fx), n: costSummary?.totals?.sessions || 0 }) })
-                          ]
-                        })
-                      ]
-                    }),
-
-                    // COST TREND + MODEL BREAKDOWN
-                    jsxs('div', {
-                      className: 'am-cost-charts',
-                      children: [
-                        jsxs('div', {
-                          className: 'am-panel',
-                          children: [
-                            jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costTrendTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('costTrendLegend', lang) })] }),
-                            jsx(CostTrendChart, {
-                              series: costSummary?.series,
-                              bucketMs: costSummary?.filters?.bucketMs,
-                              range: filters.range,
-                              currency,
-                              fx,
-                              totalCostUsd: costSummary?.totals?.totalCostUsd,
-                              onTip: handleChartTip,
-                              pinnedTip,
-                            })
-                          ]
-                        }),
-                        jsxs('div', {
-                          className: 'am-panel',
-                          children: [
-                            jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('modelCostTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('officialList', lang) })] }),
-                            jsx('div', {
-                              className: 'am-scroll',
-                              style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                              children: (() => {
-                                const models = costSummary?.byModel || []
-                                if (models.length === 0) {
-                                  return jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCostData', lang), lang })
-                                }
-                                const maxC = Math.max(0.01, ...models.map(m => m.costUsd || 0))
-                                const totC = costSummary?.totals?.totalCostUsd || 0
-                                return [
-                                  ...models.slice(0, 12).map(m =>
-                                    jsxs('div', {
-                                      style: { display: 'grid', gridTemplateColumns: '136px 1fr 72px 48px', alignItems: 'center', gap: 7 },
-                                      title: `${m.model} (${m.provider}) · ${formatCount(m.apiCalls, { unit: 'calls' })} · ${formatCount(m.tokens, { unit: 'tok' })} · ${formatMoney(m.costUsd, currency, fx)}`,
-                                      children: [
-                                        jsx('span', { className: 'am-ellipsis', children: m.model }),
-                                        jsx('div', { className: 'am-bar-track', children: jsx('div', { className: 'am-bar-fill', style: { width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%`, background: getProviderColor(m.provider, themeMode) } }) }),
-                                        jsx('span', { className: 'am-num am-orange', children: formatMoney(m.costUsd, currency, fx) }),
-                                        jsx('span', { className: 'am-num am-mono', children: totC > 0 ? ((m.costUsd / totC) * 100).toFixed(1) + '%' : '0%' })
-                                      ]
-                                    }, m.model + m.provider)
-                                  ),
-                                  models.length > 12
-                                    ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 12, total: models.length }) }, 'models-trunc')
-                                    : null
-                                ]
-                              })()
-                            })
-                          ]
-                        })
-                      ]
-                    }),
-
-                    // 4 DIMENSION TABS
-                    jsxs('div', {
-                      className: 'am-panel',
-                      style: { flex: 1, minHeight: 340 },
-                      children: [
-                        jsxs('div', {
-                          style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 8, marginBottom: 8, borderBottom: '1px solid var(--am-border)', flexWrap: 'wrap' },
-                          children: [
-                            jsx('div', {
-                              style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
-                              children: [
-                                ['projects', tr('tabProjects', lang)],
-                                ['profiles', tr('tabProfiles', lang)],
-                                ['kanban', tr('tabKanban', lang)],
-                                ['sessions', tr('tabSessions', lang)],
-                              ].map(([id, label]) =>
-                                jsx('button', {
-                                  type: 'button',
-                                  className: `am-btn ${costTab === id ? 'active' : ''}`,
-                                  style: { padding: '5px 10px', fontSize: 11 },
-                                  onClick: () => setCostTab(id),
-                                  children: label
-                                }, id)
-                              )
-                            }),
-                            jsx('span', {
-                              className: 'am-mono',
-                              children: costTab === 'projects'
-                                ? tr('crossProfileNote', lang, {
-                                    n: costProjects?.projects?.length || 0,
-                                    extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
-                                  })
-                                : costTab === 'profiles'
-                                  ? tr('profileDimNote', lang, { n: (costProfiles?.profiles || costSummary?.byAgent || []).length })
-                                  : tr('clickChatHint', lang)
-                            })
-                          ]
-                        }),
-
-                        // TAB: PROJECTS
-                        costTab === 'projects' ? (
-                          costTabStates.projects.status === 'loading' && !costProjects
-                            ? jsx(PanelState, { status: 'loading', lang })
-                            : costTabStates.projects.status === 'error' && !costProjects
-                              ? jsx(PanelState, { status: 'error', error: costTabStates.projects.error, onRetry: loadCostTab, lang })
-                              : (costProjects?.projects || []).length === 0
-                                ? jsx(PanelState, { status: 'empty', emptyText: tr('noProjectsData', lang), lang })
-                                : jsx('div', {
-                                    style: { overflow: 'auto', flex: 1 },
-                                    children: jsxs('table', {
-                                      className: 'am-table',
-                                      children: [
-                                        jsx('thead', {
-                                          children: jsxs('tr', {
-                                            children: [
-                                              jsx('th', { children: tr('thProject', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thKanbanChains', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thDirectChat', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
-                                              jsx('th', { children: tr('thTopModel', lang) })
-                                            ]
-                                          })
-                                        }),
-                                        jsx('tbody', {
-                                          children: (costProjects?.projects || []).map(p => {
-                                            const pKey = p.project || p.workspace
-                                            const pLabel = p.displayName || formatWorkspaceLabel(pKey, lang)
-                                            const pTitle = [
-                                              pLabel !== pKey ? `${pLabel} (${pKey})` : pKey,
-                                              p.primaryPath || '',
-                                              p.profiles?.length ? `Profiles (${p.profiles.length}): ${p.profiles.join(', ')}` : '',
-                                            ].filter(Boolean).join(' · ')
-                                            return jsxs('tr', {
-                                              className: 'am-click',
-                                              title: pTitle,
-                                              onClick: () => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey })),
-                                              children: [
-                                                jsxs('td', { children: [jsx('strong', { children: pLabel }), jsx('span', { className: 'am-mono', children: ` (${p.sessions} sess)` })] }),
-                                                jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(p.costUsd, currency, fx) }) }),
-                                                jsx('td', { className: 'am-num', children: `${p.sharePct}%` }),
-                                                jsx('td', { className: 'am-num am-green', children: formatMoney(p.cacheSavingsUsd, currency, fx) }),
-                                                jsx('td', { className: 'am-num', children: `${formatMoney(p.kanbanCostUsd, currency, fx)} (${p.kanbanChains})` }),
-                                                jsx('td', { className: 'am-num', children: formatMoney(p.directCostUsd, currency, fx) }),
-                                                jsx('td', { className: 'am-num', children: `${formatCount(p.apiCalls)} / ${formatCount(p.tokens, { unit: 'tok' })}` }),
-                                                jsx('td', { children: jsx('span', { className: 'am-chip', children: p.topModel }) })
-                                              ]
-                                            }, pKey)
-                                          })
-                                        })
-                                      ]
-                                    })
-                                  })
-                        ) : null,
-
-                        // TAB: PROFILES
-                        costTab === 'profiles' ? (
-                          costTabStates.profiles.status === 'loading' && !costProfiles
-                            ? jsx(PanelState, { status: 'loading', lang })
-                            : (() => {
-                                const rows = costProfiles?.profiles || costSummary?.byAgent || []
-                                if (costTabStates.profiles.status === 'error' && rows.length === 0) {
-                                  return jsx(PanelState, { status: 'error', error: costTabStates.profiles.error, onRetry: loadCostTab, lang })
-                                }
-                                if (rows.length === 0) {
-                                  return jsx(PanelState, { status: 'empty', emptyText: tr('noProfilesData', lang), lang })
-                                }
-                                return jsx('div', {
-                                  style: { overflow: 'auto', flex: 1 },
-                                  children: jsxs('table', {
-                                    className: 'am-table',
-                                    children: [
-                                      jsx('thead', {
-                                        children: jsxs('tr', {
-                                          children: [
-                                            jsx('th', { children: tr('thProfile', lang) }),
-                                            jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
-                                            jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
-                                            jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
-                                            jsx('th', { className: 'am-num', children: tr('thProjectCost', lang) }),
-                                            jsx('th', { className: 'am-num', children: tr('thGeneralCost', lang) }),
-                                            jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
-                                            jsx('th', { children: tr('thTopModel', lang) }),
-                                            jsx('th', { children: tr('thTopProjects', lang) })
-                                          ]
-                                        })
-                                      }),
-                                      jsx('tbody', {
-                                        children: rows.map(pr => {
-                                          const agentKey = pr.agent
-                                          const profName = pr.profile || (String(agentKey || '').startsWith('hermes:') ? String(agentKey).slice(7) : agentKey)
-                                          const topProjs = pr.topProjects || []
-                                          return jsxs('tr', {
-                                            className: 'am-click',
-                                            title: `${agentKey} · ${tr('avgPerSession', lang)} ${formatMoney(pr.avgCostPerSessionUsd || 0, currency, fx)}`,
-                                            onClick: () => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey })),
-                                            children: [
-                                              jsxs('td', { children: [jsx('strong', { children: profName }), jsx('span', { className: 'am-mono', children: ` (${pr.sessions || 0} sess)` })] }),
-                                              jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(pr.costUsd, currency, fx) }) }),
-                                              jsx('td', { className: 'am-num', children: `${pr.sharePct ?? 0}%` }),
-                                              jsx('td', { className: 'am-num am-green', children: formatMoney(pr.cacheSavingsUsd, currency, fx) }),
-                                              jsx('td', { className: 'am-num', children: `${formatMoney(pr.projectCostUsd || 0, currency, fx)} (${pr.projectCount || 0})` }),
-                                              jsx('td', { className: 'am-num', children: formatMoney(pr.generalCostUsd || 0, currency, fx) }),
-                                              jsx('td', { className: 'am-num', children: `${formatCount(pr.apiCalls)} / ${formatCount(pr.tokens, { unit: 'tok' })}` }),
-                                              jsx('td', { children: jsx('span', { className: 'am-chip', children: pr.topModel || '-' }) }),
-                                              jsx('td', {
-                                                children: topProjs.length > 0
-                                                  ? jsx('div', {
-                                                      style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-                                                      children: topProjs.map(tp =>
-                                                        jsx('span', {
-                                                          className: 'am-chip',
-                                                          style: { cursor: 'pointer' },
-                                                          title: `${tp.displayName} · ${tr('clickToFilter', lang)}`,
-                                                          onClick: e => {
-                                                            e.stopPropagation()
-                                                            setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
-                                                          },
-                                                          children: `${tp.displayName} ${formatMoney(tp.costUsd, currency, fx)}`
-                                                        }, tp.project)
-                                                      )
-                                                    })
-                                                  : jsx('span', { className: 'am-mono', children: '-' })
-                                              })
-                                            ]
-                                          }, agentKey)
-                                        })
-                                      })
-                                    ]
-                                  })
-                                })
-                              })()
-                        ) : null,
-
-                        // TAB: KANBAN CHAINS
-                        costTab === 'kanban' ? (
-                          costKanbanState.status === 'loading' && !costKanban
-                            ? jsx(PanelState, { status: 'loading', lang })
-                            : costKanbanState.status === 'error' && !costKanban
-                              ? jsx(PanelState, { status: 'error', error: costKanbanState.error, onRetry: loadCostBase, lang })
-                              : (costKanban?.chains || []).length === 0
-                                ? jsx(PanelState, { status: 'empty', emptyText: tr('noKanbanData', lang), lang })
-                                : jsx('div', {
-                                    style: { overflow: 'auto', flex: 1 },
-                                    children: jsxs('table', {
-                                      className: 'am-table',
-                                      children: [
-                                        jsx('thead', {
-                                          children: jsxs('tr', {
-                                            children: [
-                                              jsx('th', { children: tr('thProjectReqId', lang) }),
-                                              jsx('th', { children: tr('thKanbanTitle', lang) }),
-                                              jsx('th', { children: tr('thStatus', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thChainCost', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thChildSessions', lang) }),
-                                              jsx('th', { children: tr('thRoleBreakdown', lang) })
-                                            ]
-                                          })
-                                        }),
-                                        jsx('tbody', {
-                                          children: (costKanban?.chains || []).flatMap(c => {
-                                            const key = `${c.board}::${c.taskId}`
-                                            const open = expandedChains.has(key)
-                                            const cleanTitle = sanitizeDisplayTitle(c.title)
-                                            const mainRow = jsxs('tr', {
-                                              className: 'am-click',
-                                              onClick: () => {
-                                                const next = new Set(expandedChains)
-                                                if (next.has(key)) next.delete(key)
-                                                else next.add(key)
-                                                setExpandedChains(next)
-                                              },
-                                              children: [
-                                                jsxs('td', { children: [jsx('span', { className: 'am-mono', children: open ? '▾ ' : '▸ ' }), jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(c.workspace, lang) }), ' ', jsx('span', { className: 'am-mono', children: c.taskId })] }),
-                                                jsx('td', { className: 'am-cell-title', title: cleanTitle, children: jsx('strong', { children: cleanTitle }) }),
-                                                jsx('td', { children: jsx('span', { className: 'am-chip', children: c.status }) }),
-                                                jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(c.chainCostUsd, currency, fx) }) }),
-                                                jsx('td', { className: 'am-num', children: `${c.childCount} / ${c.sessionCount}` }),
-                                                jsx('td', {
-                                                  children: jsx('div', {
-                                                    style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-                                                    children: Object.entries(c.byRole || {}).sort((a, b) => b[1] - a[1]).map(([role, amt]) =>
-                                                      jsx('span', { className: 'am-chip', children: `${role}: ${formatMoney(amt, currency, fx)}` }, role)
-                                                    )
-                                                  })
-                                                })
-                                              ]
-                                            }, key)
-
-                                            if (!open) return [mainRow]
-
-                                            const detailRow = jsx('tr', {
-                                              children: jsx('td', {
-                                                colSpan: 6,
-                                                className: 'am-chain-detail',
-                                                children: jsxs('div', {
-                                                  style: { display: 'flex', flexDirection: 'column', gap: 5, borderLeft: '2px solid var(--am-border-hi)', paddingLeft: 10 },
-                                                  children: [
-                                                    ...(c.children || []).map(ch =>
-                                                      jsxs('div', {
-                                                        className: 'am-chain-card',
-                                                        children: [
-                                                          jsxs('div', { children: [jsx('span', { className: 'am-chip', children: ch.taskId }), ' ', jsx('strong', { children: sanitizeDisplayTitle(ch.title) }), jsx('span', { className: 'am-mono', children: ` (${ch.status})` })] }),
-                                                          jsx('div', { className: 'am-orange', children: `${formatMoney(ch.costUsd, currency, fx)} · ${formatCount(ch.tokens, { unit: 'tok' })}` })
-                                                        ]
-                                                      }, ch.taskId)
-                                                    ),
-                                                    ...(c.sessions || []).map(s =>
-                                                      jsxs('div', {
-                                                        className: 'am-chain-card',
-                                                        children: [
-                                                          jsxs('div', { className: 'am-ellipsis', children: [jsx('span', { className: 'am-chip', children: s.profile }), ' ', sanitizeDisplayTitle(s.title || s.sessionId), s.sharedBy ? jsx('span', { className: 'am-mono', children: tr('sharedSplit', lang, { n: s.sharedBy }) }) : null] }),
-                                                          jsxs('div', {
-                                                            style: { display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 },
-                                                            children: [
-                                                              jsx('strong', { className: 'am-orange', children: formatMoney(s.costUsd, currency, fx) }),
-                                                              jsx('button', { type: 'button', className: 'am-btn', onClick: e => { e.stopPropagation(); openNativeSession(s.sessionId, s.profile) }, children: tr('openChat', lang) }),
-                                                              jsx('button', { type: 'button', className: 'am-btn', onClick: e => { e.stopPropagation(); openSessionModal(s.sessionId, s.profile) }, children: tr('detailBtn', lang) })
-                                                            ]
-                                                          })
-                                                        ]
-                                                      }, s.sessionId + s.profile)
-                                                    )
-                                                  ]
-                                                })
-                                              })
-                                            }, key + '-detail')
-
-                                            return [mainRow, detailRow]
-                                          })
-                                        })
-                                      ]
-                                    })
-                                  })
-                        ) : null,
-
-                        // TAB: SESSIONS
-                        costTab === 'sessions' ? (
-                          costTabStates.sessions.status === 'loading' && !costSessions
-                            ? jsx(PanelState, { status: 'loading', lang })
-                            : costTabStates.sessions.status === 'error' && !costSessions
-                              ? jsx(PanelState, { status: 'error', error: costTabStates.sessions.error, onRetry: loadCostTab, lang })
-                              : (costSessions?.sessions || []).length === 0
-                                ? jsx(PanelState, { status: 'empty', emptyText: tr('noSessionsData', lang), lang })
-                                : jsx('div', {
-                                    style: { overflow: 'auto', flex: 1 },
-                                    children: jsxs('table', {
-                                      className: 'am-table',
-                                      children: [
-                                        jsx('thead', {
-                                          children: jsxs('tr', {
-                                            children: [
-                                              jsx('th', { children: tr('thSessionTitle', lang) }),
-                                              jsx('th', { children: tr('thProjectRole', lang) }),
-                                              jsx('th', { children: tr('thKanbanCard', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thTreeCost', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thDirectSessionCost', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thTokensCalls', lang) }),
-                                              jsx('th', { className: 'am-num', children: tr('thActions', lang) })
-                                            ]
-                                          })
-                                        }),
-                                        jsx('tbody', {
-                                          children: (costSessions?.sessions || []).map(s => {
-                                            const cleanTitle = sanitizeDisplayTitle(s.title || s.sessionId)
-                                            return jsxs('tr', {
-                                              children: [
-                                                jsxs('td', {
-                                                  className: 'am-cell-title',
-                                                  title: cleanTitle,
-                                                  children: [
-                                                    jsx('strong', { children: cleanTitle }),
-                                                    jsx('div', { className: 'am-mono', children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} sub` : ''}` })
-                                                  ]
-                                                }),
-                                                jsxs('td', { children: [jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(s.workspace, lang) }), ' ', jsx('span', { className: 'am-mono', children: s.agent })] }),
-                                                jsx('td', { children: s.kanbanTask ? jsx('span', { className: 'am-chip', title: s.kanbanTask.title, children: s.kanbanTask.taskId }) : jsx('span', { className: 'am-mono', children: '—' }) }),
-                                                jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(s.treeCostUsd, currency, fx) }) }),
-                                                jsx('td', { className: 'am-num', children: formatMoney(s.directCostUsd, currency, fx) }),
-                                                jsx('td', { className: 'am-num', children: `${formatCount(s.tokens, { unit: 'tok' })} (${formatCount(s.apiCalls)}c)` }),
-                                                jsx('td', {
-                                                  className: 'am-num',
-                                                  children: jsxs('div', {
-                                                    style: { display: 'inline-flex', gap: 4 },
-                                                    children: [
-                                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openNativeSession(s.sessionId, s.agent), children: tr('openChat', lang) }),
-                                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(s.sessionId, s.agent), children: tr('detailBtn', lang) })
-                                                    ]
-                                                  })
-                                                })
-                                              ]
-                                            }, s.sessionId + s.agent)
-                                          })
-                                        })
-                                      ]
-                                    })
-                                  })
-                        ) : null
-                      ]
-                    })
-                  ]
-                })
-          ) : null,
+          view === 'cost' ? jsx(CostLedgerView, {
+            costTab,
+            setCostTab,
+            currency,
+            lang,
+            themeMode,
+            fx,
+            filters,
+            setFilters,
+            costSummaryState,
+            costKanbanState,
+            costTabStates,
+            sessionsOffset,
+            setSessionsOffset,
+            expandedChains,
+            setExpandedChains,
+            loadCostBase,
+            loadCostTab,
+            openSessionSafe,
+            openSessionModal,
+            costSummary,
+            costKanban,
+            costProjects,
+            costProfiles,
+            costSessions,
+          }) : null,
 
           // VIEW 3: STANDALONE PLUGIN SETTINGS (Guard & Approvals + Model Pricing + UI Surfaces & Data Sources)
           view === 'settings' ? jsxs('div', {
@@ -5231,6 +9689,7 @@ function AgentMonitorPage({ ctx }) {
                     children: [
                       jsx('div', {
                         style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
+                        role: 'tablist',
                         children: [
                           ['guard', tr('settingsTabGuard', lang)],
                           ['pricing', tr('settingsTabPricing', lang)],
@@ -5238,6 +9697,8 @@ function AgentMonitorPage({ ctx }) {
                         ].map(([id, label]) =>
                           jsx('button', {
                             type: 'button',
+                            role: 'tab',
+                            'aria-selected': settingsTab === id,
                             className: `am-btn ${settingsTab === id ? 'active' : ''}`,
                             style: { padding: '5px 11px', fontSize: 11 },
                             onClick: () => setSettingsTab(id),
@@ -5245,20 +9706,34 @@ function AgentMonitorPage({ ctx }) {
                           }, id)
                         )
                       }),
-                      settingsTab !== 'pricing'
-                        ? jsx('button', {
-                            type: 'button',
-                            className: 'am-btn active',
-                            disabled: saveSettingsDisabled,
-                            onClick: handleSaveSettings,
-                            children: settingsSaveMsg || tr('saveSettingsBtn', lang)
+                      settingsTab === 'pricing'
+                        ? jsxs('div', {
+                            style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                            children: [
+                              pricingChangeCount > 0 ? jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                disabled: pricingSaving,
+                                onClick: handleDiscardPricing,
+                                children: tr('prDiscardChanges', lang)
+                              }) : null,
+                              jsx('button', {
+                                type: 'button',
+                                className: `am-btn ${pricingChangeCount > 0 || pricingSaveMsg ? 'active' : ''}`,
+                                style: { padding: '5px 14px', fontSize: 11, minWidth: 96 },
+                                disabled: savePricingDisabled || (pricingChangeCount === 0 && !pricingSaveMsg),
+                                onClick: handleSavePricing,
+                                children: pricingSaveMsg || (pricingChangeCount > 0 ? tr('prSaveCountBtn', lang, { n: pricingChangeCount }) : tr('prNoPendingChanges', lang))
+                              })
+                            ]
                           })
                         : jsx('button', {
                             type: 'button',
                             className: 'am-btn active',
-                            disabled: savePricingDisabled,
-                            onClick: handleSavePricing,
-                            children: pricingSaveMsg || tr('savePricingBtn', lang)
+                            style: { padding: '5px 14px', fontSize: 11, minWidth: 64 },
+                            disabled: saveSettingsDisabled,
+                            onClick: handleSaveSettings,
+                            children: settingsSaveMsg || tr('saveBtn', lang)
                           })
                     ]
                   }),
@@ -5280,383 +9755,90 @@ function AgentMonitorPage({ ctx }) {
                   }) : null,
 
                   // SETTINGS TAB 1: GUARD & APPROVALS
-                  settingsTab === 'guard' ? (
-                    settingsState.status === 'error' && !settingsDraft
-                      ? jsx(PanelState, { status: 'error', error: settingsState.error, onRetry: () => loadSettings({ force: true }), lang })
-                      : !settingsDraft
-                        ? jsx(PanelState, { status: 'loading', lang })
-                        : jsxs('div', {
-                            style: { display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto', flex: 1 },
-                            children: [
-                              jsxs('div', {
-                                className: 'am-set-card',
-                                children: [
-                                  jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-                                    children: [
-                                      jsx('div', { className: 'am-ptitle', children: tr('guardPolicyTitle', lang) }),
-                                      envApprovalLocked
-                                        ? jsx('span', { className: 'am-chip am-chip-warn', children: `${tr('envLockedHint', lang)}: ${settingsMeta.envOverrides.approval_mode}` })
-                                        : jsx('span', { className: 'am-mono', children: settingsMeta?.settingsPath || '' })
-                                    ]
-                                  }),
-                                  jsx('div', {
-                                    className: 'am-radio-group',
-                                    children: [
-                                      ['observe', tr('modeObserveTitle', lang), tr('modeObserveDesc', lang)],
-                                      ['gate', tr('modeGateTitle', lang), tr('modeGateDesc', lang)],
-                                      ['block', tr('modeBlockTitle', lang), tr('modeBlockDesc', lang)],
-                                    ].map(([val, title, desc]) =>
-                                      jsxs('button', {
-                                        type: 'button',
-                                        disabled: envApprovalLocked,
-                                        title: envApprovalLocked ? tr('envLockedDisabledHint', lang, { val: settingsMeta.envOverrides.approval_mode }) : undefined,
-                                        className: `am-radio-card ${settingsDraft.approval_mode === val ? 'active' : ''}`,
-                                        onClick: () => updateSettingsField({ approval_mode: val }),
-                                        children: [
-                                          jsx('strong', { children: title }),
-                                          jsx('span', { children: desc })
-                                        ]
-                                      }, val)
-                                    )
-                                  })
-                                ]
-                              }),
+                  settingsTab === 'guard' ? jsx(SettingsGuardTab, {
+                    lang,
+                    settingsState,
+                    settingsDraft,
+                    loadSettings,
+                    updateSettingsField,
+                    settingsMeta,
+                    envApprovalLocked,
+                  }) : null,
 
-                              jsxs('div', {
-                                className: 'am-set-grid',
-                                children: [
-                                  jsxs('div', {
-                                    className: 'am-set-card',
-                                    children: [
-                                      jsx('div', { className: 'am-ptitle', children: tr('timeoutRetentionTitle', lang) }),
-                                      jsxs('div', {
-                                        className: 'am-field',
-                                        children: [
-                                          jsx('label', { className: 'am-field-label', children: tr('timeoutLabel', lang) }),
-                                          jsx('input', {
-                                            className: 'am-field-input',
-                                            type: 'number',
-                                            min: 2000,
-                                            max: 26000,
-                                            step: 1000,
-                                            value: settingsDraft.approval_timeout_ms,
-                                            onChange: e => updateSettingsField({ approval_timeout_ms: e.target.value })
-                                          })
-                                        ]
-                                      }),
-                                      jsxs('div', {
-                                        className: 'am-field',
-                                        children: [
-                                          jsx('label', { className: 'am-field-label', children: tr('fallbackTimeoutLabel', lang) }),
-                                          jsxs('select', {
-                                            className: 'am-field-select',
-                                            value: settingsDraft.on_timeout,
-                                            onChange: e => updateSettingsField({ on_timeout: e.target.value }),
-                                            children: [
-                                              jsx('option', { value: 'escalate', children: tr('timeoutEscalate', lang) }),
-                                              jsx('option', { value: 'allow', children: tr('timeoutAllow', lang) }),
-                                              jsx('option', { value: 'block', children: tr('timeoutBlock', lang) })
-                                            ]
-                                          })
-                                        ]
-                                      }),
-                                      jsxs('div', {
-                                        className: 'am-field',
-                                        children: [
-                                          jsx('label', { className: 'am-field-label', children: tr('retentionLabel', lang) }),
-                                          jsx('input', {
-                                            className: 'am-field-input',
-                                            type: 'number',
-                                            min: 0,
-                                            max: 3650,
-                                            value: settingsDraft.retention_days,
-                                            onChange: e => updateSettingsField({ retention_days: e.target.value })
-                                          })
-                                        ]
-                                      })
-                                    ]
-                                  }),
-
-                                  jsxs('div', {
-                                    className: 'am-set-card',
-                                    children: [
-                                      jsxs('div', {
-                                        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-                                        children: [
-                                          jsx('div', { className: 'am-ptitle', children: tr('regexPatternsTitle', lang) }),
-                                          jsx('button', {
-                                            type: 'button',
-                                            className: 'am-btn',
-                                            onClick: () => updateSettingsField({
-                                              patternsText: (settingsMeta?.defaults?.high_risk_patterns || []).join('\n')
-                                            }),
-                                            children: tr('resetPatternsBtn', lang)
-                                          })
-                                        ]
-                                      }),
-                                      jsx('textarea', {
-                                        className: 'am-textarea',
-                                        spellCheck: false,
-                                        value: settingsDraft.patternsText,
-                                        onChange: e => updateSettingsField({ patternsText: e.target.value })
-                                      })
-                                    ]
-                                  })
-                                ]
-                              })
-                            ]
-                          })
-                  ) : null,
-
-                  // SETTINGS TAB 2: MODEL PRICING & FX (independent from /settings!)
-                  settingsTab === 'pricing' ? (
-                    pricingState.status === 'error' && !pricingCfg
-                      ? jsx(PanelState, { status: 'error', error: pricingState.error, onRetry: () => loadSettings({ force: true }), lang })
-                      : !pricingCfg
-                        ? jsx(PanelState, { status: 'loading', lang })
-                        : jsxs('div', {
-                            style: { overflow: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 8 },
-                            children: [
-                              jsxs('div', {
-                                className: 'am-bar',
-                                children: [
-                                  jsxs('div', {
-                                    style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontFamily: 'var(--am-mono)', fontSize: 10 },
-                                    children: [
-                                      jsxs('label', {
-                                        children: [
-                                          `${tr('fxRateLabel', lang)} `,
-                                          jsx('input', {
-                                            className: 'am-rinput', type: 'number', step: '0.01', min: '0.01',
-                                            value: pricingCfg.usdToCny,
-                                            onChange: e => {
-                                              setPricingDirty(true)
-                                              setPricingCfg(prev => ({ ...prev, usdToCny: e.target.value }))
-                                            }
-                                          })
-                                        ]
-                                      }),
-                                      ...Object.entries(pricingCfg.channelMultipliers || {}).map(([ch, mv]) =>
-                                        jsxs('label', {
-                                          children: [
-                                            `${ch}: `,
-                                            jsx('input', {
-                                              className: 'am-rinput', type: 'number', step: '0.05', min: '0', value: mv,
-                                              onChange: e => {
-                                                setPricingDirty(true)
-                                                setPricingCfg(prev => ({
-                                                  ...prev,
-                                                  channelMultipliers: { ...prev.channelMultipliers, [ch]: e.target.value }
-                                                }))
-                                              }
-                                            })
-                                          ]
-                                        }, ch)
-                                      )
-                                    ]
-                                  })
-                                ]
-                              }),
-
-                              // Add custom model row
-                              jsxs('div', {
-                                className: 'am-bar',
-                                style: { gap: 6, flexWrap: 'wrap' },
-                                children: [
-                                  jsx('input', { className: 'am-input', style: { width: 156 }, placeholder: 'model-key (e.g. qwen3-max)', value: newModelDraft.key, onChange: e => setNewModelDraft(prev => ({ ...prev, key: e.target.value })) }),
-                                  jsx('input', { className: 'am-input', style: { width: 100 }, placeholder: 'Vendor (e.g. Qwen)', value: newModelDraft.provider, onChange: e => setNewModelDraft(prev => ({ ...prev, provider: e.target.value })) }),
-                                  jsx('input', { className: 'am-rinput', type: 'number', step: '0.01', min: '0', title: tr('thInputRate', lang), value: newModelDraft.input, onChange: e => setNewModelDraft(prev => ({ ...prev, input: e.target.value })) }),
-                                  jsx('input', { className: 'am-rinput', type: 'number', step: '0.01', min: '0', title: tr('thOutputRate', lang), value: newModelDraft.output, onChange: e => setNewModelDraft(prev => ({ ...prev, output: e.target.value })) }),
-                                  jsx('input', { className: 'am-rinput', type: 'number', step: '0.001', min: '0', title: tr('thCacheRead', lang), value: newModelDraft.cacheRead, onChange: e => setNewModelDraft(prev => ({ ...prev, cacheRead: e.target.value })) }),
-                                  jsx('input', { className: 'am-rinput', type: 'number', step: '0.01', min: '0', title: tr('thCacheWrite', lang), value: newModelDraft.cacheWrite, onChange: e => setNewModelDraft(prev => ({ ...prev, cacheWrite: e.target.value })) }),
-                                  jsx('button', { type: 'button', className: 'am-btn', onClick: handleAddCustomModel, children: tr('addModelBtn', lang) })
-                                ]
-                              }),
-
-                              jsxs('table', {
-                                className: 'am-table',
-                                children: [
-                                  jsx('thead', {
-                                    children: jsxs('tr', {
-                                      children: [
-                                        jsx('th', { children: tr('thCanonicalModel', lang) }),
-                                        jsx('th', { children: tr('thVendor', lang) }),
-                                        jsx('th', { className: 'am-num', children: tr('thInputRate', lang) }),
-                                        jsx('th', { className: 'am-num', children: tr('thOutputRate', lang) }),
-                                        jsx('th', { className: 'am-num', children: tr('thCacheRead', lang) }),
-                                        jsx('th', { className: 'am-num', children: tr('thCacheWrite', lang) }),
-                                        jsx('th', { children: tr('thNote', lang) })
-                                      ]
-                                    })
-                                  }),
-                                  jsx('tbody', {
-                                    children: Object.entries(pricingCfg.models || {}).map(([mk, m]) =>
-                                      jsxs('tr', {
-                                        children: [
-                                          jsx('td', { children: jsx('strong', { children: mk }) }),
-                                          jsx('td', { children: jsx('span', { className: 'am-chip', children: m.provider || '-' }) }),
-                                          ...['input', 'output', 'cacheRead', 'cacheWrite'].map(field =>
-                                            jsx('td', {
-                                              className: 'am-num',
-                                              children: jsx('input', {
-                                                className: 'am-rinput',
-                                                type: 'number',
-                                                min: '0',
-                                                step: field === 'cacheRead' ? '0.001' : '0.01',
-                                                value: m[field],
-                                                onChange: e => {
-                                                  dirtyModelsRef.current.add(mk)
-                                                  setPricingDirty(true)
-                                                  setPricingCfg(prev => ({
-                                                    ...prev,
-                                                    models: { ...prev.models, [mk]: { ...prev.models[mk], [field]: e.target.value } }
-                                                  }))
-                                                }
-                                              })
-                                            }, field)
-                                          ),
-                                          jsx('td', { className: 'am-mono', children: m.note || '' })
-                                        ]
-                                      }, mk)
-                                    )
-                                  })
-                                ]
-                              })
-                            ]
-                          })
-                  ) : null,
+                  // SETTINGS TAB 2: MODEL PRICING & FX
+                  settingsTab === 'pricing' ? jsx(SettingsPricingTab, {
+                    currency,
+                    lang,
+                    themeMode,
+                    pricingState,
+                    pricingCfg,
+                    setPricingCfg,
+                    pricingEdits,
+                    setPricingEdits,
+                    pricingSaving,
+                    newModelDraft,
+                    setNewModelDraft,
+                    showAddModel,
+                    setShowAddModel,
+                    prSearch,
+                    setPrSearch,
+                    prVendor,
+                    setPrVendor,
+                    prFilterMode,
+                    setPrFilterMode,
+                    prSort,
+                    setPrSort,
+                    setPrShowCnyOverride,
+                    prExpandChannels,
+                    setPrExpandChannels,
+                    showAddChannel,
+                    setShowAddChannel,
+                    newChannelDraft,
+                    setNewChannelDraft,
+                    confirmResetAll,
+                    setConfirmResetAll,
+                    fxSyncLoading,
+                    fxPreview,
+                    setFxPreview,
+                    setSyncModalOpen,
+                    setSyncErr,
+                    setSyncPreview,
+                    setSyncSelected,
+                    setSyncOverwriteLocked,
+                    setImportModalOpen,
+                    setImportErr,
+                    pricingSearchRef,
+                    pricingChangeCount,
+                    loadSettings,
+                    handleResetAllPricing,
+                    handleAddCustomModel,
+                    handleResetSingleModel,
+                    handleDeleteSingleModel,
+                    handleAddChannel,
+                    handleDeleteChannel,
+                    handleResetAllChannelsDraft,
+                    handleFetchLiveFx,
+                    handleApplyFxPreview,
+                    handleExportPricing,
+                    handlePrefillUnmatched,
+                    togglePricingSort,
+                    handleModelFieldChange,
+                    pricingViewData,
+                    showCnySub,
+                  }) : null,
 
                   // SETTINGS TAB 3: UI SURFACES & DATA SOURCES
-                  settingsTab === 'surfaces' ? (
-                    settingsState.status === 'error' && !settingsDraft
-                      ? jsx(PanelState, { status: 'error', error: settingsState.error, onRetry: () => loadSettings({ force: true }), lang })
-                      : !settingsDraft
-                        ? jsx(PanelState, { status: 'loading', lang })
-                        : jsxs('div', {
-                            style: { display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto', flex: 1 },
-                            children: [
-                              jsxs('div', {
-                                className: 'am-set-grid',
-                                style: IS_WEB_DASHBOARD ? { gridTemplateColumns: '1fr' } : undefined,
-                                children: [
-                                  !IS_WEB_DASHBOARD ? jsxs('div', {
-                                    className: 'am-set-card',
-                                    children: [
-                                      jsx('div', { className: 'am-ptitle', children: tr('desktopSurfacesCardTitle', lang) }),
-                                      ...[
-                                        ['show_statusbar_chip', tr('toggleStatusbarChip', lang)],
-                                        ['show_kanban_badges', tr('toggleKanbanBadges', lang)],
-                                        ['show_session_badges', tr('toggleSessionBadges', lang)],
-                                      ].map(([key, label]) =>
-                                        jsxs('label', {
-                                          className: 'am-toggle-row',
-                                          children: [
-                                            jsx('span', { style: { fontSize: 11 }, children: label }),
-                                            jsx('input', {
-                                              type: 'checkbox',
-                                              checked: Boolean(settingsDraft[key]),
-                                              onChange: e => updateSettingsField({ [key]: e.target.checked })
-                                            })
-                                          ]
-                                        }, key)
-                                      )
-                                    ]
-                                  }) : jsxs('div', {
-                                    className: 'am-set-card',
-                                    children: [
-                                      jsx('div', { className: 'am-ptitle', children: tr('desktopSurfacesCardTitle', lang) }),
-                                      jsx('div', { className: 'am-mono', children: tr('webSurfacesHiddenHint', lang) })
-                                    ]
-                                  }),
-
-                                  jsxs('div', {
-                                    className: 'am-set-card',
-                                    children: [
-                                      jsx('div', { className: 'am-ptitle', children: tr('projectAliasesCardTitle', lang) }),
-                                      jsxs('div', {
-                                        className: 'am-field',
-                                        children: [
-                                          jsx('label', { className: 'am-field-label', children: tr('projectAliasesLabel', lang) }),
-                                          jsx('textarea', {
-                                            className: 'am-textarea',
-                                            style: { minHeight: 72 },
-                                            spellCheck: false,
-                                            placeholder: 'myrepo=my-project',
-                                            value: settingsDraft.aliasesText,
-                                            onChange: e => updateSettingsField({ aliasesText: e.target.value })
-                                          })
-                                        ]
-                                      }),
-                                      jsxs('div', {
-                                        className: 'am-field',
-                                        children: [
-                                          jsx('label', { className: 'am-field-label', children: tr('ignoredWorkspacesLabel', lang) }),
-                                          jsx('input', {
-                                            className: 'am-field-input',
-                                            placeholder: 'scratch, playground',
-                                            value: settingsDraft.ignoredText,
-                                            onChange: e => updateSettingsField({ ignoredText: e.target.value })
-                                          })
-                                        ]
-                                      })
-                                    ]
-                                  })
-                                ]
-                              }),
-
-                              settingsMeta?.diagnostics ? jsxs('div', {
-                                className: 'am-set-card',
-                                children: [
-                                  jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-                                    children: [
-                                      jsx('div', { className: 'am-ptitle', children: tr('rawSourcesDiagTitle', lang) }),
-                                      jsx('span', { className: 'am-chip am-chip-ok', children: 'SOURCE OF TRUTH · ZERO TELEMETRY.DB' })
-                                    ]
-                                  }),
-                                  jsxs('div', {
-                                    className: 'am-diag-grid',
-                                    children: [
-                                      jsxs('div', {
-                                        className: 'am-diag-box',
-                                        children: [
-                                          jsx('div', { className: 'am-kpi-l', children: 'PROFILES (state.db)' }),
-                                          jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: String(settingsMeta.diagnostics.rawSources?.profileCount ?? 0) }),
-                                          jsx('div', { className: 'am-mono am-ellipsis', title: (settingsMeta.diagnostics.rawSources?.profiles || []).join(', '), children: (settingsMeta.diagnostics.rawSources?.profiles || []).join(', ') || '-' })
-                                        ]
-                                      }),
-                                      jsxs('div', {
-                                        className: 'am-diag-box',
-                                        children: [
-                                          jsx('div', { className: 'am-kpi-l', children: 'KANBAN BOARDS' }),
-                                          jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: String(settingsMeta.diagnostics.rawSources?.kanbanBoardCount ?? 0) }),
-                                          jsx('div', { className: 'am-mono', children: `${formatCount(settingsMeta.diagnostics.rawSources?.usageRecordCount || 0)} usage rows` })
-                                        ]
-                                      }),
-                                      jsxs('div', {
-                                        className: 'am-diag-box',
-                                        children: [
-                                          jsx('div', { className: 'am-kpi-l', children: 'RAW HERMES DB SIZE' }),
-                                          jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: `${((settingsMeta.diagnostics.rawSources?.rawDbSizeBytes || 0) / (1024 * 1024)).toFixed(1)} MB` }),
-                                          jsx('div', { className: 'am-mono', children: `build ${settingsMeta.diagnostics.rawSources?.lastBuildMs ?? 0} ms` })
-                                        ]
-                                      }),
-                                      jsxs('div', {
-                                        className: 'am-diag-box',
-                                        children: [
-                                          jsx('div', { className: 'am-kpi-l', children: 'RUNTIME.DB (CONTROL)' }),
-                                          jsx('div', { style: { fontSize: 15, fontWeight: 700 }, children: `${((settingsMeta.diagnostics.runtimeStore?.sizeBytes || 0) / 1024).toFixed(1)} KB` }),
-                                          jsx('div', { className: 'am-mono', children: `ask:${settingsMeta.diagnostics.runtimeStore?.counts?.approvals || 0} tr:${settingsMeta.diagnostics.runtimeStore?.counts?.traces || 0} sb:${settingsMeta.diagnostics.runtimeStore?.counts?.sandbox_logs || 0}` })
-                                        ]
-                                      })
-                                    ]
-                                  })
-                                ]
-                              }) : null
-                            ]
-                          })
-                  ) : null
+                  settingsTab === 'surfaces' ? jsx(SettingsSurfacesTab, {
+                    lang,
+                    backendMeta,
+                    settingsState,
+                    settingsDraft,
+                    loadSettings,
+                    versionSync,
+                    updateSettingsField,
+                    settingsMeta,
+                    dualBuildSummary,
+                  }) : null
                 ]
               })
             ]
@@ -5664,111 +9846,70 @@ function AgentMonitorPage({ ctx }) {
         ]
       }),
 
-      // SESSION DETAIL MODAL
-      sessionModal ? jsx('div', {
-        className: 'am-modal-bg',
-        onClick: e => { if (e.target === e.currentTarget) setSessionModal(null) },
-        children: jsxs('div', {
-          className: 'am-modal',
-          children: [
-            jsxs('div', {
-              style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 10, marginBottom: 10, borderBottom: '1px solid var(--am-border)' },
-              children: [
-                jsx('strong', { className: 'am-mono am-ellipsis', children: `${tr('sessionDetailTitle', lang)} · ${sessionModal.sessionId}` }),
-                jsxs('div', {
-                  style: { display: 'flex', gap: 6, flexShrink: 0 },
-                  children: [
-                    jsx('button', { type: 'button', className: 'am-btn active', onClick: () => openNativeSession(sessionModal.sessionId, sessionModal.agent), children: tr('openInHermes', lang) }),
-                    jsx('button', { type: 'button', className: 'am-btn', onClick: () => setSessionModal(null), children: tr('closeBtn', lang) })
-                  ]
-                })
-              ]
-            }),
-            sessionModal.loading
-              ? jsx(PanelState, { status: 'loading', compact: true, lang })
-              : sessionModal.error
-                ? jsx(PanelState, { status: 'error', compact: true, error: sessionModal.error, onRetry: () => openSessionModal(sessionModal.sessionId, sessionModal.agent), lang })
-                : jsxs('div', {
-                    style: { display: 'flex', flexDirection: 'column', gap: 10 },
-                    children: [
-                      jsxs('div', {
-                        className: 'am-bar',
-                        style: { flexWrap: 'wrap' },
-                        children: [
-                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('directCost', lang) + ' ', jsx('strong', { className: 'am-orange', children: formatMoney(sessionModal.data?.totalCostUsd, currency, fx) })] }) }),
-                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('totalTokens', lang) + ' ', jsx('strong', { children: formatCount(sessionModal.data?.totalTokens || 0, { unit: 'tok' }) }), ` (${formatCount(sessionModal.data?.totalApiCalls || 0)}c · in ${formatCount(sessionModal.data?.totalInputTokens || 0)} / cache ${formatCount(sessionModal.data?.totalCacheReadTokens || 0)} / out ${formatCount(sessionModal.data?.totalOutputTokens || 0)})`] }) }),
-                          jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('cacheSaved', lang) + ' ', jsx('strong', { className: 'am-green', children: formatMoney(sessionModal.data?.totalCacheSavingsUsd, currency, fx) })] }) })
-                        ]
-                      }),
-                      jsxs('div', {
-                        className: 'am-modal-grid',
-                        children: [
-                          jsxs('div', {
-                            className: 'am-panel',
-                            style: { maxHeight: 320 },
-                            children: [
-                              jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('modelCallsTitle', lang)} (${sessionModal.data?.tasks?.length || 0}${(sessionModal.data?.totalTaskRows || 0) > (sessionModal.data?.tasks?.length || 0) ? ` / ${sessionModal.data.totalTaskRows}` : ''})` }),
-                              jsx('div', {
-                                className: 'am-scroll',
-                                style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                                children: (sessionModal.data?.tasks || []).length > 0
-                                  ? (sessionModal.data?.tasks || []).map(t =>
-                                      jsxs('div', {
-                                        style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 0', borderBottom: '1px solid var(--am-row-divider)' },
-                                        children: [
-                                          jsxs('div', {
-                                            style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
-                                            children: [
-                                              jsx('span', { className: 'am-ellipsis', children: `${fmtTime(t.ts, true)} [${t.canonicalModel || t.model}] ${sanitizeDisplayTitle(t.title)}` }),
-                                              jsx('span', { className: 'am-orange', style: { flexShrink: 0, whiteSpace: 'nowrap' }, children: `${formatMoney(t.costUsd, currency, fx)} · ${formatCount(t.tokens, { unit: 'tok' })}` })
-                                            ]
-                                          }),
-                                          jsxs('div', {
-                                            style: { display: 'flex', justifyContent: 'space-between', gap: 6, fontSize: 9, color: 'var(--am-text-dim)' },
-                                            children: [
-                                              jsx('span', { className: 'am-ellipsis', children: t.detail || '' }),
-                                              jsx('span', { style: { flexShrink: 0, whiteSpace: 'nowrap' }, children: `in ${formatCount(t.inputTokens || 0)} / cache ${formatCount(t.cacheReadTokens || 0)} / out ${formatCount(t.outputTokens || 0)}` })
-                                            ]
-                                          })
-                                        ]
-                                      }, t.id)
-                                    )
-                                  : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCalls', lang), lang })
-                              })
-                            ]
-                          }),
-                          jsxs('div', {
-                            className: 'am-panel',
-                            style: { maxHeight: 320 },
-                            children: [
-                              jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('toolsTitle', lang)} (${sessionModal.data?.connectorCalls?.length || 0})` }),
-                              jsx('div', {
-                                className: 'am-scroll',
-                                style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                                children: (sessionModal.data?.connectorCalls || []).length > 0
-                                  ? (sessionModal.data?.connectorCalls || []).slice(0, 60).map(c =>
-                                      jsxs('div', {
-                                        style: { display: 'flex', justifyContent: 'space-between', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--am-row-divider)' },
-                                        children: [
-                                          jsx('span', { className: 'am-ellipsis', children: `${fmtTime(c.ts, true)} · ${c.connector} · ${c.action}` }),
-                                          jsx('span', { className: 'am-mono', style: { flexShrink: 0 }, children: `×${c.call_count || 1}` })
-                                        ]
-                                      }, c.id)
-                                    )
-                                  : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noToolCalls', lang), lang })
-                              })
-                            ]
-                          })
-                        ]
-                      })
-                    ]
-                  })
-          ]
-        })
-      }) : null,
+      jsx(SessionDetailModal, {
+        currency,
+        lang,
+        fx,
+        sessionModal,
+        setSessionModal,
+        openSessionSafe,
+        openSessionModal,
+      }),
 
-      // GLOBAL CHART HOVER / PINNED TOOLTIP OVERLAY
-      jsx(ChartTooltipOverlay, { tip: chartTip, onUnpin: clearChartTip })
+      jsx(CatalogSyncModal, {
+        lang,
+        pricingCfg,
+        syncModalOpen,
+        setSyncModalOpen,
+        syncSource,
+        setSyncSource,
+        syncCustomUrl,
+        setSyncCustomUrl,
+        syncLoading,
+        syncApplying,
+        syncErr,
+        setSyncErr,
+        syncPreview,
+        setSyncPreview,
+        syncDiffTab,
+        setSyncDiffTab,
+        syncDiffSearch,
+        setSyncDiffSearch,
+        syncSelected,
+        setSyncSelected,
+        syncOverwriteLocked,
+        setSyncOverwriteLocked,
+        syncVisibleLimit,
+        setSyncVisibleLimit,
+        pricingChangeCount,
+        handleDiscardPricing,
+        handlePreviewCatalogSync,
+        handleApplyCatalogSync,
+        handleToggleSyncSelect,
+      }),
+
+      jsx(PricingImportModal, {
+        lang,
+        importModalOpen,
+        setImportModalOpen,
+        importText,
+        setImportText,
+        importErr,
+        setImportErr,
+        importBusy,
+        importFileRef,
+        handleImportPricing,
+      }),
+
+      jsx(UnsavedNavModal, {
+        lang,
+        pendingNavAction,
+        setPendingNavAction,
+        confirmPendingNavAction,
+      }),
+
+      // GLOBAL CHART HOVER / PINNED TOOLTIP OVERLAY (Subscribed directly to $chartTip)
+      jsx(ChartTooltipOverlay, {})
     ]
   })
 }

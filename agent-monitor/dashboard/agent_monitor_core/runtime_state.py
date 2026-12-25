@@ -182,12 +182,12 @@ def classify_connector(tool_name: Any = "", platform: Any = "") -> str:
             return "GCAL"
         if any(k in t for k in ("drive", "docs", "sheet")):
             return "DRIVE"
-        if any(k in t for k in ("web_", "browser", "search", "fetch", "url", "http")):
-            return "WEB"
-        if any(k in t for k in ("file", "patch", "read", "write", "grep", "find", "edit", "diff")):
-            return "FILES"
         if any(k in t for k in ("memory", "session_search", "skill", "corkboard")):
             return "MEMORY"
+        if any(k in t for k in ("file", "patch", "read", "write", "grep", "find", "edit", "diff", "glob")):
+            return "FILES"
+        if any(k in t for k in ("web_", "browser", "search", "fetch", "url", "http")):
+            return "WEB"
         if any(k in t for k in ("delegate", "subagent", "spawn", "swarm", "agent")):
             return "DELEGATE"
         if any(k in t for k in ("vision", "image", "screenshot", "media")):
@@ -202,6 +202,14 @@ def classify_connector(tool_name: Any = "", platform: Any = "") -> str:
             return _PLATFORM_CONNECTOR[plat]
         return classify_connector(plat, "")
     return "SHELL"
+
+
+_SCHEMA_VERSION = 2
+_ABANDONED_ASK_TTL_MS = 24 * 3600_000
+
+
+def _escape_like(q: str) -> str:
+    return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class RuntimeStateStore:
@@ -232,8 +240,12 @@ class RuntimeStateStore:
 
     def _init_schema(self) -> None:
         with self._lock:
+            row = self.conn.execute("PRAGMA user_version").fetchone()
+            cur_ver = int(row[0]) if row else 0
+            if cur_ver >= _SCHEMA_VERSION:
+                return
             self.conn.executescript(
-                """
+                f"""
                 CREATE TABLE IF NOT EXISTS approvals (
                   id TEXT PRIMARY KEY,
                   ts INTEGER NOT NULL,
@@ -294,7 +306,9 @@ class RuntimeStateStore:
                 CREATE INDEX IF NOT EXISTS idx_approvals_session ON approvals (session_id, ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_traces_ts ON traces (ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_sandbox_ts ON sandbox_logs (ts DESC);
+                CREATE INDEX IF NOT EXISTS idx_sandbox_verdict_ts ON sandbox_logs (verdict, ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_lat_kind_ts ON live_latencies (kind, ts DESC);
+                PRAGMA user_version = {_SCHEMA_VERSION};
                 """
             )
 
@@ -358,8 +372,8 @@ class RuntimeStateStore:
         rec_id = str(p.get("id") or f"ask-{ts}-{uuid.uuid4().hex[:8]}")
         status = str(p.get("status") or "ASK").upper()
         mode = str(p.get("mode") or "ASK").upper()
-        agent = str(p.get("agent") or "hermes:default").lower()[:28]
-        workspace = str(p.get("workspace") or "default")[:32]
+        agent = str(p.get("agent") or "hermes:default").lower()[:128]
+        workspace = str(p.get("workspace") or "default")[:128]
         workspace_path = str(p.get("workspacePath") or p.get("workspace_path") or "")
         project = str(p.get("project") or "")
         session_id = str(p.get("sessionId") or p.get("session_id") or "")
@@ -379,10 +393,8 @@ class RuntimeStateStore:
                   session_id, provider, model, channel, title, detail, source, resolved_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
-                  status = excluded.status,
-                  mode = excluded.mode,
-                  detail = excluded.detail,
-                  resolved_at = COALESCE(excluded.resolved_at, approvals.resolved_at)
+                  detail = excluded.detail
+                WHERE approvals.status = 'ASK'
                 """,
                 (
                     rec_id, ts, status, mode, agent, workspace, workspace_path, project,
@@ -397,67 +409,101 @@ class RuntimeStateStore:
         normalized = str(decision or "").strip().lower()
         if normalized not in ("approve", "deny"):
             raise ValueError("decision must be 'approve' or 'deny'")
+        now = _now_ms()
+        next_status = "DONE" if normalized == "approve" else "LOCK"
+        next_mode = "APPROVED" if normalized == "approve" else "DENIED"
         with self._lock:
-            existing = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
-            if existing is None:
-                return None
-            now = _now_ms()
-            next_status = "DONE" if normalized == "approve" else "LOCK"
-            next_mode = "APPROVED" if normalized == "approve" else "DENIED"
-            self.conn.execute(
-                "UPDATE approvals SET status = ?, mode = ?, resolved_at = ? WHERE id = ?",
-                (next_status, next_mode, now, task_id),
-            )
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self.conn.execute(
+                    "UPDATE approvals SET status = ?, mode = ?, resolved_at = ? WHERE id = ? AND status = 'ASK'",
+                    (next_status, next_mode, now, task_id),
+                )
+                row = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
+                if row is None:
+                    self.conn.execute("COMMIT")
+                    return None
+                if cur.rowcount == 0:
+                    self.conn.execute("COMMIT")
+                    existing_fmt = self.format_approval_row(row) or {"id": task_id, "status": row["status"]}
+                    return {**existing_fmt, "alreadyResolved": True}
+                trace_id = f"tr-{now}-{uuid.uuid4().hex[:8]}"
+                trace_msg = f"{task_id} {'approved' if normalized == 'approve' else 'denied'}{f' ({note})' if note else ''}"
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO traces (id, ts, agent, workspace, session_id, action, message, level, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        trace_id,
+                        now,
+                        row["agent"],
+                        row["workspace"],
+                        row["session_id"] or "",
+                        "ok" if normalized == "approve" else "lock",
+                        trace_msg,
+                        "ok" if normalized == "approve" else "warn",
+                        "operator",
+                    ),
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
+                raise
             self._write_gen += 1
-            self.record_trace(
-                {
-                    "ts": now,
-                    "agent": existing["agent"],
-                    "workspace": existing["workspace"],
-                    "sessionId": existing["session_id"],
-                    "action": "ok" if normalized == "approve" else "lock",
-                    "message": f"{task_id} {'approved' if normalized == 'approve' else 'denied'}{f' ({note})' if note else ''}",
-                    "level": "ok" if normalized == "approve" else "warn",
-                    "source": "operator",
-                }
-            )
-            updated = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
-            return self.format_approval_row(updated)
+            return self.format_approval_row(row)
 
     def expire_approval(self, task_id: str, outcome: str = "escalate", note: str = "") -> Optional[dict[str, Any]]:
+        out_norm = str(outcome or "escalate").lower()
+        now = _now_ms()
+        if out_norm == "allow":
+            next_status, next_mode = "DONE", "TIMEOUT_ALLOW"
+        elif out_norm == "block":
+            next_status, next_mode = "LOCK", "TIMEOUT_BLOCK"
+        else:
+            next_status, next_mode = "TIMEOUT", "ESCALATED"
         with self._lock:
-            existing = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
-            if existing is None:
-                return None
-            if existing["status"] != "ASK":
-                return self.format_approval_row(existing)
-            out_norm = str(outcome or "escalate").lower()
-            now = _now_ms()
-            if out_norm == "allow":
-                next_status, next_mode = "DONE", "TIMEOUT_ALLOW"
-            elif out_norm == "block":
-                next_status, next_mode = "LOCK", "TIMEOUT_BLOCK"
-            else:
-                next_status, next_mode = "TIMEOUT", "ESCALATED"
-            self.conn.execute(
-                "UPDATE approvals SET status = ?, mode = ?, resolved_at = ? WHERE id = ?",
-                (next_status, next_mode, now, task_id),
-            )
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self.conn.execute(
+                    "UPDATE approvals SET status = ?, mode = ?, resolved_at = ? WHERE id = ? AND status = 'ASK'",
+                    (next_status, next_mode, now, task_id),
+                )
+                row = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
+                if row is None:
+                    self.conn.execute("COMMIT")
+                    return None
+                if cur.rowcount == 0:
+                    self.conn.execute("COMMIT")
+                    existing_fmt = self.format_approval_row(row) or {"id": task_id, "status": row["status"]}
+                    return {**existing_fmt, "alreadyResolved": True}
+                trace_id = f"tr-{now}-{uuid.uuid4().hex[:8]}"
+                trace_msg = f"{task_id} approval timed out ({out_norm}){f' · {note}' if note else ''}"
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO traces (id, ts, agent, workspace, session_id, action, message, level, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        trace_id,
+                        now,
+                        row["agent"],
+                        row["workspace"],
+                        row["session_id"] or "",
+                        "lock" if out_norm == "block" else "ask",
+                        trace_msg,
+                        "warn",
+                        "hermes",
+                    ),
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
+                raise
             self._write_gen += 1
-            self.record_trace(
-                {
-                    "ts": now,
-                    "agent": existing["agent"],
-                    "workspace": existing["workspace"],
-                    "sessionId": existing["session_id"],
-                    "action": "lock" if out_norm == "block" else "ask",
-                    "message": f"{task_id} approval timed out ({out_norm}){f' · {note}' if note else ''}",
-                    "level": "warn",
-                    "source": "hermes",
-                }
-            )
-            updated = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
-            return self.format_approval_row(updated)
+            return self.format_approval_row(row)
 
     def wait_for_approval(self, task_id: str, timeout_ms: int = 25_000, poll_interval: float = 0.2) -> dict[str, Any]:
         deadline = time.monotonic() + max(0.2, timeout_ms / 1000.0)
@@ -506,14 +552,14 @@ class RuntimeStateStore:
         clauses = ["ts >= ?", "ts <= ?"]
         params: list[Any] = [from_ms, to_ms]
         if workspace:
-            clauses.append("(workspace = ? OR project = ?)")
+            clauses.append("(LOWER(workspace) = LOWER(?) OR LOWER(project) = LOWER(?))")
             params.extend([workspace, workspace])
         if agent:
             clauses.append("agent = ?")
             params.append(agent)
         if q:
-            like = f"%{q}%"
-            clauses.append("(title LIKE ? OR detail LIKE ? OR workspace LIKE ?)")
+            like = f"%{_escape_like(q)}%"
+            clauses.append(r"(title LIKE ? ESCAPE '\' OR detail LIKE ? ESCAPE '\' OR workspace LIKE ? ESCAPE '\')")
             params.extend([like, like, like])
         with self._lock:
             rows = self.conn.execute(
@@ -537,8 +583,8 @@ class RuntimeStateStore:
         p = payload or {}
         ts = int(safe_float(p.get("ts"), 0)) or _now_ms()
         rec_id = str(p.get("id") or f"tr-{ts}-{uuid.uuid4().hex[:8]}")
-        agent = str(p.get("agent") or "hermes:default").lower()[:28]
-        workspace = str(p.get("workspace") or "default")[:32]
+        agent = str(p.get("agent") or "hermes:default").lower()[:128]
+        workspace = str(p.get("workspace") or "default")[:128]
         session_id = str(p.get("sessionId") or p.get("session_id") or "")
         action = str(p.get("action") or p.get("verb") or "plan").lower()[:10]
         message = str(p.get("message") or p.get("detail") or "")
@@ -570,8 +616,8 @@ class RuntimeStateStore:
         p = payload or {}
         ts = int(safe_float(p.get("ts"), 0)) or _now_ms()
         rec_id = str(p.get("id") or f"sb-{ts}-{uuid.uuid4().hex[:8]}")
-        agent = str(p.get("agent") or "hermes:default").lower()[:28]
-        workspace = str(p.get("workspace") or "default")[:32]
+        agent = str(p.get("agent") or "hermes:default").lower()[:128]
+        workspace = str(p.get("workspace") or "default")[:128]
         session_id = str(p.get("sessionId") or p.get("session_id") or "")
         command = str(p.get("command") or "").strip()
         if not command:
@@ -609,8 +655,8 @@ class RuntimeStateStore:
         ts = int(safe_float(p.get("ts"), 0)) or _now_ms()
         rec_id = f"lat-{ts}-{uuid.uuid4().hex[:8]}"
         kind = "tool" if str(p.get("kind") or "").lower() == "tool" else "api"
-        agent = str(p.get("agent") or "hermes:default").lower()[:28]
-        workspace = str(p.get("workspace") or "default")[:32]
+        agent = str(p.get("agent") or "hermes:default").lower()[:128]
+        workspace = str(p.get("workspace") or "default")[:128]
         session_id = str(p.get("sessionId") or p.get("session_id") or "")
         connector = str(p.get("connector") or "")[:12]
         tool_name = str(p.get("toolName") or "")[:64]
@@ -644,8 +690,8 @@ class RuntimeStateStore:
             clauses.append("agent = ?")
             params.append(agent)
         if q:
-            like = f"%{q}%"
-            clauses.append("(message LIKE ? OR action LIKE ? OR workspace LIKE ?)")
+            like = f"%{_escape_like(q)}%"
+            clauses.append(r"(message LIKE ? ESCAPE '\' OR action LIKE ? ESCAPE '\' OR workspace LIKE ? ESCAPE '\')")
             params.extend([like, like, like])
         with self._lock:
             rows = self.conn.execute(
@@ -674,8 +720,8 @@ class RuntimeStateStore:
             clauses.append("agent = ?")
             params.append(agent)
         if q:
-            like = f"%{q}%"
-            clauses.append("(command LIKE ? OR verdict LIKE ? OR workspace LIKE ?)")
+            like = f"%{_escape_like(q)}%"
+            clauses.append(r"(command LIKE ? ESCAPE '\' OR verdict LIKE ? ESCAPE '\' OR workspace LIKE ? ESCAPE '\')")
             params.extend([like, like, like])
         where_sql = " AND ".join(clauses)
         with self._lock:
@@ -684,7 +730,7 @@ class RuntimeStateStore:
                 [*params, limit],
             ).fetchall()
             blk_rows = self.conn.execute(
-                f"SELECT ts FROM sandbox_logs WHERE {where_sql} AND verdict = 'BLOCKED'",
+                f"SELECT ts FROM sandbox_logs WHERE {where_sql} AND verdict = 'BLOCKED' ORDER BY ts DESC LIMIT 2000",
                 params,
             ).fetchall()
         return [dict(r) for r in rows], len(blk_rows), [(int(r["ts"]), 1) for r in blk_rows]
@@ -753,9 +799,10 @@ class RuntimeStateStore:
         }
 
     def prune_old_records(self, retention_days: int = 90) -> dict[str, int]:
-        """Prune old runtime logs (and enforce ring-buffer caps)."""
+        """Prune old runtime logs (and enforce fast cutoff-based ring-buffer caps)."""
         now = _now_ms()
         cutoff = now - max(1, int(retention_days)) * 86_400_000 if retention_days > 0 else 0
+        abandoned_ask_cutoff = max(cutoff, now - _ABANDONED_ASK_TTL_MS) if cutoff > 0 else (now - _ABANDONED_ASK_TTL_MS)
         deleted_traces = 0
         deleted_sb = 0
         deleted_lat = 0
@@ -772,19 +819,40 @@ class RuntimeStateStore:
                         (cutoff,),
                     ).rowcount
 
-                # Enforce bounded ring-buffer caps
+                # Always prune abandoned ASK approvals well past their 15m TTL (> 24h old)
+                deleted_approvals += self.conn.execute(
+                    "DELETE FROM approvals WHERE status = 'ASK' AND ts < ?",
+                    (abandoned_ask_cutoff,),
+                ).rowcount
+
+                # Enforce bounded ring-buffer caps via fast (ts, rowid) cutoff instead of NOT IN subquery
+                ring_deleted = {"traces": 0, "sandbox_logs": 0, "live_latencies": 0}
                 for tbl, cap in (
                     ("traces", _MAX_TRACES),
                     ("sandbox_logs", _MAX_SANDBOX_LOGS),
                     ("live_latencies", _MAX_LATENCIES),
                 ):
-                    self.conn.execute(
-                        f"DELETE FROM {tbl} WHERE id NOT IN (SELECT id FROM {tbl} ORDER BY ts DESC LIMIT ?)",
+                    cutoff_row = self.conn.execute(
+                        f"SELECT ts, rowid FROM {tbl} ORDER BY ts DESC, rowid DESC LIMIT 1 OFFSET ?",
                         (cap,),
-                    )
+                    ).fetchone()
+                    if cutoff_row is not None:
+                        c_ts = int(cutoff_row["ts"])
+                        c_rowid = int(cutoff_row["rowid"])
+                        rc = self.conn.execute(
+                            f"DELETE FROM {tbl} WHERE ts < ? OR (ts = ? AND rowid <= ?)",
+                            (c_ts, c_ts, c_rowid),
+                        ).rowcount
+                        if rc and rc > 0:
+                            ring_deleted[tbl] += rc
+
+                deleted_traces += ring_deleted["traces"]
+                deleted_sb += ring_deleted["sandbox_logs"]
+                deleted_lat += ring_deleted["live_latencies"]
                 self.conn.execute("COMMIT")
             except Exception:
-                self.conn.execute("ROLLBACK")
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
                 raise
             self._write_gen += 1
         return {

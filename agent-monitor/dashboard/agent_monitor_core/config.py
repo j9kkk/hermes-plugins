@@ -18,22 +18,23 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-from .paths import resolve_data_dir
+from .paths import canonicalize_kebab, resolve_data_dir
 
 _UNSET = object()
 _settings_lock = threading.RLock()
 
 _VALID_APPROVAL_MODES = frozenset({"observe", "gate", "block"})
 _VALID_ON_TIMEOUT = frozenset({"escalate", "allow", "block"})
+_MAX_HIGH_RISK_PATTERNS = 64
+_MAX_HIGH_RISK_PATTERN_LEN = 300
 
 DEFAULT_HIGH_RISK_PATTERNS: list[str] = [
     r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f\b",
     r"\brm\s+-[a-zA-Z]*f[a-zA-Z]*r\b",
-    r"\brm\b.*\s-r\b.*\s-f\b|\brm\b.*\s-f\b.*\s-r\b",
-    r"\bgit\s+push\b.*(--force|-f\b)",
-    r"\bchmod\s+777\b",
-    r"\bcurl\b.*\|\s*(sh|bash)\b",
-    r"\bwget\b.*\|\s*(sh|bash)\b",
+    r"\brm\b[^\n]{0,200}(?:--recursive[^\n]{0,100}--force|--force[^\n]{0,100}--recursive|\s-r\b[^\n]{0,100}\s-f\b|\s-f\b[^\n]{0,100}\s-r\b)",
+    r"\bgit\s+push\b[^\n]{0,200}(?:--force(?:-with-lease)?\b|-f\b)",
+    r"\bchmod\b[^\n]{0,120}(?:\b0?777\b|[ugo]*a[+=][rwx]*r[rwx]*w[rwx]*x|[ugo]*a[+=]rwx)",
+    r"\b(?:curl|wget)\b[^\n]{0,300}\|\s*(?:env\s+)?(?:/[\w./-]+/)?(?:sh|bash|zsh)\b",
     r"\bdd\s+if=",
     r"\bmkfs\b|\bshutdown\b|\breboot\b",
 ]
@@ -143,7 +144,7 @@ def _normalize_aliases(raw: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for k, v in raw.items():
         ks = str(k or "").strip().lower().replace("-", "").replace("_", "").replace(" ", "")
-        vs = str(v or "").strip()
+        vs = canonicalize_kebab(str(v or "").strip(), max_len=48)
         if ks and vs:
             out[ks] = vs
     return out
@@ -159,7 +160,7 @@ def _normalize_ignored(raw: Any) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for item in items:
-        s = item.lower()
+        s = canonicalize_kebab(item, max_len=48)
         if s and s not in seen:
             seen.add(s)
             out.append(s)
@@ -170,23 +171,127 @@ def _normalize_bool(raw_b: Any, default: bool = True) -> bool:
     if isinstance(raw_b, bool):
         return raw_b
     if isinstance(raw_b, str):
-        return raw_b.strip().lower() not in ("0", "false", "no", "off")
+        s = raw_b.strip().lower()
+        if not s:
+            return default
+        if s in ("0", "false", "no", "off"):
+            return False
+        if s in ("1", "true", "yes", "on"):
+            return True
+        return default
     return bool(raw_b) if raw_b is not None else default
 
 
 def _parse_strict_int(raw: Any, field: str, lo: int, hi: int) -> int:
     if isinstance(raw, bool):
         raise ValueError(f"{field} must be an integer between {lo} and {hi}")
-    try:
-        fval = float(raw)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field} must be a valid integer") from exc
-    if not math.isfinite(fval):
-        raise ValueError(f"{field} must be finite")
-    ival = int(round(fval))
+    if isinstance(raw, int):
+        ival = raw
+    elif isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            raise ValueError(f"{field} must be an exact integer")
+        ival = int(raw)
+    elif isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            raise ValueError(f"{field} must be a valid integer")
+        try:
+            ival = int(s)
+        except ValueError as exc:
+            raise ValueError(f"{field} must be a valid integer") from exc
+    else:
+        raise ValueError(f"{field} must be a valid integer")
     if ival < lo or ival > hi:
         raise ValueError(f"{field} must be between {lo} and {hi}")
     return ival
+
+
+def _is_repeating_quantifier_at(pat: str, idx: int) -> bool:
+    """Return True if ``pat[idx:]`` starts with a repeating quantifier (+, *, or {m,n} with n>1/unbounded)."""
+    if idx >= len(pat):
+        return False
+    ch = pat[idx]
+    if ch in ("+", "*"):
+        return True
+    if ch == "{":
+        m = re.match(r"\{(\d+)(?:,(\d*))?\}", pat[idx:])
+        if m:
+            lo = int(m.group(1))
+            hi_s = m.group(2)
+            if hi_s is None:
+                return lo > 1
+            if hi_s == "":
+                return True
+            return int(hi_s) > 1
+    return False
+
+
+def _validate_safe_regex(pat: str) -> None:
+    """Validate regex syntax and reject ReDoS-prone nested quantifiers / excessive wildcards."""
+    if len(pat) > _MAX_HIGH_RISK_PATTERN_LEN:
+        raise ValueError(f"Regex pattern exceeds {_MAX_HIGH_RISK_PATTERN_LEN} characters")
+    try:
+        re.compile(pat)
+    except re.error as exc:
+        raise ValueError(f"Invalid regex pattern '{pat}': {exc}") from exc
+
+    # Reject excessive unbounded wildcards (e.g. .*, .+, \s*, \S+)
+    unbounded_wildcards = len(re.findall(r"(?<!\\)(?:\.[+*]|\\[sSwWdD][+*])", pat))
+    if unbounded_wildcards > 6:
+        raise ValueError(f"Regex pattern contains too many unbounded wildcards ({unbounded_wildcards} > 6)")
+
+    # Reject nested repeating quantifiers such as (a+)+, (.*a){2,}, (a|aa)+
+    in_char_class = False
+    escaped = False
+    # Stack frames: [has_repeating_quantifier_or_alt_overlap, has_alternation]
+    group_stack: list[list[bool]] = []
+    i = 0
+    n = len(pat)
+    while i < n:
+        ch = pat[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            i += 1
+            continue
+        if in_char_class:
+            if ch == "]":
+                in_char_class = False
+            i += 1
+            continue
+        if ch == "[":
+            in_char_class = True
+            i += 1
+            continue
+        if ch == "(":
+            group_stack.append([False, False])
+            i += 1
+            continue
+        if ch == "|" and group_stack:
+            group_stack[-1][1] = True
+            i += 1
+            continue
+        if ch == ")" and group_stack:
+            has_rep, has_alt = group_stack.pop()
+            outer_rep = _is_repeating_quantifier_at(pat, i + 1)
+            if outer_rep and (has_rep or has_alt):
+                raise ValueError(f"Regex pattern '{pat}' contains unsafe nested quantifiers or repeated alternation")
+            if group_stack and (has_rep or outer_rep):
+                group_stack[-1][0] = True
+            i += 1
+            continue
+        if group_stack and _is_repeating_quantifier_at(pat, i):
+            group_stack[-1][0] = True
+            # Skip past {m,n} token if applicable
+            if ch == "{":
+                end_b = pat.find("}", i)
+                if end_b != -1:
+                    i = end_b + 1
+                    continue
+        i += 1
 
 
 def _normalize_config_dict(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -243,8 +348,11 @@ def load_effective_config(
 
     hermes_cfg = _read_hermes_settings(ctx=ctx, plugin_id=plugin_id)
     for k, v in hermes_cfg.items():
-        if v is not None:
-            cfg[k] = v
+        if v is None:
+            continue
+        if k == "high_risk_patterns" and isinstance(v, list) and len(v) == 0:
+            continue
+        cfg[k] = v
 
     env_data_dir = os.getenv("AGENT_MONITOR_DATA_DIR", "").strip()
     if env_data_dir:
@@ -252,7 +360,6 @@ def load_effective_config(
 
     if data_dir is not None:
         settings_dir = Path(data_dir).expanduser()
-        cfg["data_dir"] = str(settings_dir)
     else:
         settings_dir = resolve_data_dir(str(cfg.get("data_dir") or ""))
 
@@ -268,41 +375,63 @@ def load_effective_config(
     return _normalize_config_dict(cfg)
 
 
+def _resolve_settings_target_dir(
+    *,
+    ctx: Any = None,
+    plugin_id: str = "agent-monitor",
+    data_dir: Optional[str | Path] = None,
+) -> Path:
+    if data_dir is not None:
+        return Path(data_dir).expanduser()
+    env_data_dir = os.getenv("AGENT_MONITOR_DATA_DIR", "").strip()
+    if env_data_dir:
+        return Path(env_data_dir).expanduser()
+    hermes_cfg = _read_hermes_settings(ctx=ctx, plugin_id=plugin_id)
+    return resolve_data_dir(str(hermes_cfg.get("data_dir") or ""))
+
+
 def save_user_settings(
     patch: Mapping[str, Any],
     *,
     data_dir: Optional[str | Path] = None,
+    ctx: Any = None,
+    plugin_id: str = "agent-monitor",
 ) -> dict[str, Any]:
-    """Validate and atomically persist editable plugin settings to ``<data_dir>/settings.json``."""
+    """Validate and atomically persist ONLY user-overridden editable settings to ``<data_dir>/settings.json``.
+
+    Never snapshots transient environment variables or Hermes ``config.yaml`` defaults
+    into ``settings.json`` unless the operator explicitly included those keys in ``patch``.
+    """
     if not isinstance(patch, Mapping):
         raise ValueError("Settings payload must be a JSON object")
 
     explicit_dir = Path(data_dir).expanduser() if data_dir is not None else None
-    target_dir = explicit_dir if explicit_dir is not None else resolve_data_dir()
 
     with _settings_lock:
-        current = load_effective_config(data_dir=explicit_dir)
-        merged = dict(current)
+        target_dir = _resolve_settings_target_dir(ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir)
+        existing_overrides = _read_user_settings_file(target_dir)
+        effective_before = load_effective_config(ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir)
+        next_overrides: dict[str, Any] = dict(existing_overrides)
 
         if "approval_mode" in patch and patch["approval_mode"] is not None:
             mode = str(patch["approval_mode"]).strip().lower()
             if mode not in _VALID_APPROVAL_MODES:
                 raise ValueError(f"approval_mode must be one of {sorted(_VALID_APPROVAL_MODES)}")
-            merged["approval_mode"] = mode
+            next_overrides["approval_mode"] = mode
 
         if "on_timeout" in patch and patch["on_timeout"] is not None:
             ot = str(patch["on_timeout"]).strip().lower()
             if ot not in _VALID_ON_TIMEOUT:
                 raise ValueError(f"on_timeout must be one of {sorted(_VALID_ON_TIMEOUT)}")
-            merged["on_timeout"] = ot
+            next_overrides["on_timeout"] = ot
 
         if "approval_timeout_ms" in patch and patch["approval_timeout_ms"] is not None:
-            merged["approval_timeout_ms"] = _parse_strict_int(
+            next_overrides["approval_timeout_ms"] = _parse_strict_int(
                 patch["approval_timeout_ms"], "approval_timeout_ms", 2000, 26000
             )
 
         if "retention_days" in patch and patch["retention_days"] is not None:
-            merged["retention_days"] = _parse_strict_int(
+            next_overrides["retention_days"] = _parse_strict_int(
                 patch["retention_days"], "retention_days", 0, 3650
             )
 
@@ -311,36 +440,44 @@ def save_user_settings(
             if isinstance(raw_pats, str):
                 pats = [line.strip() for line in raw_pats.splitlines() if line.strip()]
             elif isinstance(raw_pats, list):
-                pats = [str(p).strip() for p in raw_pats if str(p or "").strip()]
+                pats = [str(p).strip() for p in raw_pats if isinstance(p, str) and p.strip()]
+                if any(not isinstance(p, str) for p in raw_pats):
+                    raise ValueError("high_risk_patterns must be a list of regex strings")
             else:
                 raise ValueError("high_risk_patterns must be a list of regex strings")
+            if len(pats) > _MAX_HIGH_RISK_PATTERNS:
+                raise ValueError(f"high_risk_patterns cannot exceed {_MAX_HIGH_RISK_PATTERNS} patterns")
             for pat in pats:
-                try:
-                    re.compile(pat)
-                except re.error as exc:
-                    raise ValueError(f"Invalid regex pattern '{pat}': {exc}") from exc
-            merged["high_risk_patterns"] = pats
+                _validate_safe_regex(pat)
+            next_overrides["high_risk_patterns"] = pats
 
         if "project_aliases" in patch and patch["project_aliases"] is not None:
             if not isinstance(patch["project_aliases"], Mapping):
                 raise ValueError("project_aliases must be a JSON object")
-            merged["project_aliases"] = _normalize_aliases(patch["project_aliases"])
+            next_overrides["project_aliases"] = _normalize_aliases(patch["project_aliases"])
 
         if "ignored_workspaces" in patch and patch["ignored_workspaces"] is not None:
             raw_ign = patch["ignored_workspaces"]
             if not isinstance(raw_ign, (list, tuple, set, str)):
                 raise ValueError("ignored_workspaces must be a list of strings")
-            merged["ignored_workspaces"] = _normalize_ignored(raw_ign)
+            next_overrides["ignored_workspaces"] = _normalize_ignored(raw_ign)
 
         for bkey in ("show_statusbar_chip", "show_kanban_badges", "show_session_badges"):
             if bkey in patch and patch[bkey] is not None:
                 val = patch[bkey]
                 if not isinstance(val, (bool, str, int)):
                     raise ValueError(f"{bkey} must be a boolean")
-                merged[bkey] = _normalize_bool(val, True)
+                if isinstance(val, str) and val.strip().lower() not in ("0", "1", "true", "false", "yes", "no", "on", "off"):
+                    raise ValueError(f"{bkey} must be a boolean")
+                next_overrides[bkey] = _normalize_bool(val, True)
 
-        normalized = _normalize_config_dict(merged)
-        to_write = {k: normalized[k] for k in _EDITABLE_SETTINGS_KEYS}
+        # Reject empty high_risk_patterns when resulting approval_mode is gate or block
+        resulting_mode = next_overrides.get("approval_mode", effective_before.get("approval_mode", "observe"))
+        resulting_pats = next_overrides.get("high_risk_patterns", effective_before.get("high_risk_patterns", []))
+        if resulting_mode in ("gate", "block") and not resulting_pats:
+            raise ValueError("high_risk_patterns cannot be empty when approval_mode is 'gate' or 'block'")
+
+        to_write = {k: next_overrides[k] for k in _EDITABLE_SETTINGS_KEYS if k in next_overrides}
 
         target_dir.mkdir(parents=True, exist_ok=True)
         path = target_dir / "settings.json"
@@ -354,7 +491,7 @@ def save_user_settings(
                     tmp_path.unlink()
                 except OSError:
                     pass
-        return load_effective_config(data_dir=explicit_dir)
+        return load_effective_config(ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir)
 
 
 def get_env_overrides() -> dict[str, str]:

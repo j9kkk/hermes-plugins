@@ -11,6 +11,9 @@ Hooks write ONLY ephemeral runtime/control-plane events into ``runtime.db``:
 """
 from __future__ import annotations
 
+import importlib
+import importlib.util
+import logging
 import os
 import queue
 import re
@@ -18,75 +21,256 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Optional
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator, Optional
+
+log = logging.getLogger("hermes.plugins.agent_monitor")
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 
-if PLUGIN_DIR not in sys.path:
-    sys.path.insert(0, PLUGIN_DIR)
+if __package__ and getattr(sys.modules.get(__package__), "__path__", None):
+    from .dashboard.agent_monitor_core.config import DEFAULT_PLUGIN_CONFIG, load_effective_config
+    from .dashboard.agent_monitor_core.events import emit_plugin_event
+    from .dashboard.agent_monitor_core.paths import resolve_data_dir, safe_float, safe_int
+    from .dashboard.agent_monitor_core.pricing import resolve_vendor
+    from .dashboard.agent_monitor_core.projects import extract_project_from_git_root, extract_project_from_path
+    from .dashboard.agent_monitor_core.runtime_state import RuntimeStateStore, classify_connector
+else:
+    def _load_standalone_core() -> Any:
+        core_dir = Path(PLUGIN_DIR) / "dashboard" / "agent_monitor_core"
+        core_init = core_dir / "__init__.py"
+        pkg_name = f"{__name__}_core"
+        existing = sys.modules.get(pkg_name)
+        if existing is not None:
+            origin = getattr(existing, "__file__", None)
+            try:
+                if origin and Path(str(origin)).resolve() == core_init.resolve():
+                    return existing
+            except OSError:
+                pass
+        importlib.invalidate_caches()
+        spec = importlib.util.spec_from_file_location(
+            pkg_name,
+            core_init,
+            submodule_search_locations=[str(core_dir)],
+        )
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot load agent_monitor_core from {core_init}")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[pkg_name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except BaseException:
+            prefix = f"{pkg_name}."
+            for k in list(sys.modules):
+                if k == pkg_name or k.startswith(prefix):
+                    sys.modules.pop(k, None)
+            raise
+        return mod
 
-from agent_monitor_core.config import DEFAULT_PLUGIN_CONFIG, load_effective_config  # noqa: E402
-from agent_monitor_core.paths import resolve_data_dir, safe_float, safe_int  # noqa: E402
-from agent_monitor_core.pricing import resolve_vendor  # noqa: E402
-from agent_monitor_core.runtime_state import RuntimeStateStore, classify_connector  # noqa: E402
+    _standalone_core = _load_standalone_core()
+    DEFAULT_PLUGIN_CONFIG = _standalone_core.DEFAULT_PLUGIN_CONFIG
+    load_effective_config = _standalone_core.load_effective_config
+    emit_plugin_event = _standalone_core.emit_plugin_event
+    resolve_data_dir = _standalone_core.resolve_data_dir
+    safe_float = _standalone_core.safe_float
+    safe_int = _standalone_core.safe_int
+    resolve_vendor = _standalone_core.resolve_vendor
+    extract_project_from_git_root = _standalone_core.extract_project_from_git_root
+    extract_project_from_path = _standalone_core.extract_project_from_path
+    RuntimeStateStore = _standalone_core.RuntimeStateStore
+    classify_connector = _standalone_core.classify_connector
 
-SHELL_TOOLS = {"terminal", "bash", "execute_code", "shell", "run_command", "process"}
+SHELL_TOOLS = {"terminal", "bash", "execute_code", "shell", "run_command", "process", "process_manage"}
+_READ_TOOL_HINTS = ("read", "search", "list", "view", "glob", "grep", "find", "stat", "cat", "get_", "fetch", "inspect")
 _MAX_SESSION_META = 500
 _MAX_APPROVAL_MAP = 200
+_MAX_CMD_SCAN_LEN = 8192
+_STOP_SENTINEL = object()
+
+_APPROVAL_DENY_RE = re.compile(
+    r"(?<![a-z0-9])(?:deny|denied|disallow|disallowed|reject|rejected|block|blocked|cancel|cancelled|canceled|no|false|unapproved|refuse|refused|abort|aborted)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_APPROVAL_ALLOW_RE = re.compile(
+    r"(?<![a-z0-9])(?:allow|allowed|approve|approved|yes|true|once|always|session)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+class _RuntimeStoreHolder:
+    """Reference-counted wrapper around ``RuntimeStateStore`` so unload never closes an in-flight DB."""
+
+    __slots__ = ("store", "data_dir", "refcount", "retired", "closed")
+
+    def __init__(self, store: RuntimeStateStore, data_dir: str) -> None:
+        self.store = store
+        self.data_dir = data_dir
+        self.refcount = 0
+        self.retired = False
+        self.closed = False
+
 
 _state_lock = threading.Lock()
 _session_meta: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _approval_task_ids: OrderedDict[str, str] = OrderedDict()
 _plugin_ctx: Any = None
 
-_send_queue: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue(maxsize=500)
-_worker_started = False
 _worker_lock = threading.Lock()
+_worker_queue: Optional[queue.Queue[Any]] = None
+_worker_thread: Optional[threading.Thread] = None
+_worker_stop_event: Optional[threading.Event] = None
+_accepting_events = True
+_unloaded = False
+
 _config_lock = threading.Lock()
-_config_cache: tuple[float, dict[str, Any]] = (0.0, dict(DEFAULT_PLUGIN_CONFIG))
+_config_cache_at: Optional[float] = None
+_config_cache_val: dict[str, Any] = dict(DEFAULT_PLUGIN_CONFIG)
+_config_cache_sig: Optional[tuple[Any, ...]] = None
+_config_cache_settings_path: Optional[Path] = None
 
 _runtime_lock = threading.Lock()
-_runtime_store: Optional[RuntimeStateStore] = None
-_runtime_dir: Optional[str] = None
+_runtime_holder: Optional[_RuntimeStoreHolder] = None
+
+_WRITER_PRUNE_INTERVAL_SEC = 6 * 3600.0
+_WRITER_PRUNE_WRITE_THRESHOLD = 2000
+
+
+def _settings_file_sig(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return (-1, -1)
+
+
+def _current_config_env_sig(settings_path: Path) -> tuple[Any, ...]:
+    return (
+        os.getenv("HERMES_HOME", "").strip(),
+        os.getenv("AGENT_MONITOR_DATA_DIR", "").strip(),
+        os.getenv("AGENT_MONITOR_APPROVAL_MODE", "").strip().lower(),
+        str(settings_path),
+        _settings_file_sig(settings_path),
+    )
 
 
 def _load_config() -> dict[str, Any]:
-    global _config_cache
+    """Single-flight TTL + settings.json mtime-aware config loader.
+
+    Reacts immediately when ``PUT /settings`` updates ``settings.json`` (even
+    across separate module namespaces or processes) while avoiding redundant
+    YAML/JSON disk parses inside the 3s TTL window.
+    """
+    global _config_cache_at, _config_cache_val, _config_cache_sig, _config_cache_settings_path
     now = time.monotonic()
     with _config_lock:
-        cached_at, cached = _config_cache
-        if now - cached_at < 3.0:
-            return cached
-    cfg = load_effective_config(ctx=_plugin_ctx)
-    with _config_lock:
-        _config_cache = (now, cfg)
-    return cfg
+        if _config_cache_at is not None and (now - _config_cache_at) < 3.0 and _config_cache_settings_path is not None:
+            if _current_config_env_sig(_config_cache_settings_path) == _config_cache_sig:
+                return _config_cache_val
+        cfg = load_effective_config(ctx=_plugin_ctx)
+        resolved_dir = resolve_data_dir(cfg.get("data_dir"))
+        settings_path = resolved_dir / "settings.json"
+        _config_cache_at = time.monotonic()
+        _config_cache_val = cfg
+        _config_cache_settings_path = settings_path
+        _config_cache_sig = _current_config_env_sig(settings_path)
+        return cfg
 
 
-def _get_runtime_store(cfg: Optional[dict[str, Any]] = None) -> RuntimeStateStore:
-    global _runtime_store, _runtime_dir
+def _close_holder_unlocked(holder: _RuntimeStoreHolder) -> bool:
+    if holder.closed or holder.refcount > 0:
+        return False
+    holder.closed = True
+    return True
+
+
+def _acquire_runtime_holder(cfg: Optional[dict[str, Any]] = None) -> _RuntimeStoreHolder:
+    global _runtime_holder
     data_dir = str(resolve_data_dir((cfg or {}).get("data_dir")))
+    to_close: Optional[_RuntimeStoreHolder] = None
     with _runtime_lock:
-        if _runtime_store is not None and _runtime_dir == data_dir:
-            return _runtime_store
-        if _runtime_store is not None:
-            try:
-                _runtime_store.close()
-            except Exception:
-                pass
-        _runtime_store = RuntimeStateStore(data_dir)
-        _runtime_dir = data_dir
-        return _runtime_store
+        if _unloaded:
+            holder = _RuntimeStoreHolder(RuntimeStateStore(data_dir), data_dir)
+            holder.refcount = 1
+            holder.retired = True
+            return holder
+        if _runtime_holder is not None and not _runtime_holder.retired and _runtime_holder.data_dir == data_dir:
+            _runtime_holder.refcount += 1
+            return _runtime_holder
+        if _runtime_holder is not None:
+            _runtime_holder.retired = True
+            if _close_holder_unlocked(_runtime_holder):
+                to_close = _runtime_holder
+        holder = _RuntimeStoreHolder(RuntimeStateStore(data_dir), data_dir)
+        holder.refcount = 1
+        _runtime_holder = holder
+    if to_close is not None:
+        try:
+            to_close.store.close()
+        except Exception as exc:
+            log.debug("Failed closing retired runtime store: %s", exc)
+    return holder
+
+
+def _release_runtime_holder(holder: _RuntimeStoreHolder) -> None:
+    should_close = False
+    with _runtime_lock:
+        holder.refcount = max(0, holder.refcount - 1)
+        if holder.retired and _close_holder_unlocked(holder):
+            should_close = True
+    if should_close:
+        try:
+            holder.store.close()
+        except Exception as exc:
+            log.debug("Failed closing released runtime store: %s", exc)
+
+
+@contextmanager
+def _use_runtime_store(cfg: Optional[dict[str, Any]] = None) -> Iterator[RuntimeStateStore]:
+    holder = _acquire_runtime_holder(cfg)
+    try:
+        yield holder.store
+    finally:
+        _release_runtime_holder(holder)
 
 
 def _put_session_meta(sid: str, data: dict[str, Any]) -> None:
     if not sid:
         return
     with _state_lock:
-        _session_meta[sid] = data
+        _session_meta[sid] = dict(data)
         _session_meta.move_to_end(sid)
         while len(_session_meta) > _MAX_SESSION_META:
             _session_meta.popitem(last=False)
+
+
+def _update_session_meta(
+    sid: str,
+    updates: Optional[dict[str, Any]] = None,
+    defaults: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Atomically merge updates/defaults into ``_session_meta[sid]`` under ``_state_lock``."""
+    if not sid:
+        merged = dict(defaults or {})
+        if updates:
+            merged.update({k: v for k, v in updates.items() if v})
+        return merged
+    with _state_lock:
+        meta = dict(_session_meta.get(sid) or {})
+        if defaults:
+            for k, v in defaults.items():
+                if not meta.get(k) and v:
+                    meta[k] = v
+        if updates:
+            for k, v in updates.items():
+                if v:
+                    meta[k] = v
+        _session_meta[sid] = meta
+        _session_meta.move_to_end(sid)
+        while len(_session_meta) > _MAX_SESSION_META:
+            _session_meta.popitem(last=False)
+        return dict(meta)
 
 
 def _get_session_meta(sid: str) -> dict[str, Any]:
@@ -100,93 +284,222 @@ def _get_session_meta(sid: str) -> dict[str, Any]:
         return {}
 
 
-def _put_approval_id(pattern_key: str, task_id: str) -> None:
+def _approval_map_key(session_id: str, pattern_key: str) -> str:
+    return f"{session_id or '_'}::{pattern_key}"
+
+
+def _put_approval_id(session_id: str, pattern_key: str, task_id: str) -> None:
     if not pattern_key or not task_id:
         return
+    map_key = _approval_map_key(session_id, pattern_key)
     with _state_lock:
-        _approval_task_ids[pattern_key] = task_id
-        _approval_task_ids.move_to_end(pattern_key)
+        _approval_task_ids[map_key] = task_id
+        _approval_task_ids.move_to_end(map_key)
         while len(_approval_task_ids) > _MAX_APPROVAL_MAP:
             _approval_task_ids.popitem(last=False)
 
 
+def _pop_approval_id(session_id: str, pattern_key: str) -> Optional[str]:
+    if not pattern_key:
+        return None
+    primary = _approval_map_key(session_id, pattern_key)
+    with _state_lock:
+        tid = _approval_task_ids.pop(primary, None)
+        if tid is not None:
+            return tid
+        if session_id:
+            return _approval_task_ids.pop(_approval_map_key("", pattern_key), None)
+        return None
+
+
 def _write_runtime(kind: str, payload: dict[str, Any], cfg: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
     try:
-        rt = _get_runtime_store(cfg or _load_config())
-        if kind == "approval":
-            return {"ok": True, "record": rt.create_approval(payload)}
-        if kind == "trace":
-            return {"ok": True, "record": rt.record_trace(payload)}
-        if kind == "sandbox":
-            return {"ok": True, "record": rt.record_sandbox(payload)}
-        if kind == "latency":
-            rt.record_latency(payload)
-            return {"ok": True}
-        if kind == "decision":
-            updated = rt.decide_approval(
-                str(payload.get("taskId") or ""),
-                str(payload.get("decision") or "approve"),
-                str(payload.get("note") or ""),
-            )
-            return {"ok": updated is not None, "task": updated}
-        if kind == "expire":
-            updated = rt.expire_approval(
-                str(payload.get("taskId") or ""),
-                str(payload.get("outcome") or "escalate"),
-                str(payload.get("note") or ""),
-            )
-            return {"ok": updated is not None, "task": updated}
-    except Exception:
+        with _use_runtime_store(cfg or _load_config()) as rt:
+            if kind == "approval":
+                return {"ok": True, "record": rt.create_approval(payload)}
+            if kind == "trace":
+                return {"ok": True, "record": rt.record_trace(payload)}
+            if kind == "sandbox":
+                return {"ok": True, "record": rt.record_sandbox(payload)}
+            if kind == "latency":
+                rt.record_latency(payload)
+                return {"ok": True}
+            if kind == "decision":
+                updated = rt.decide_approval(
+                    str(payload.get("taskId") or ""),
+                    str(payload.get("decision") or "approve"),
+                    str(payload.get("note") or ""),
+                )
+                return {"ok": updated is not None, "task": updated}
+            if kind == "expire":
+                updated = rt.expire_approval(
+                    str(payload.get("taskId") or ""),
+                    str(payload.get("outcome") or "escalate"),
+                    str(payload.get("note") or ""),
+                )
+                return {"ok": updated is not None, "task": updated}
+    except Exception as exc:
+        log.warning("Runtime store write failed (%s): %s", kind, exc)
         return None
     return None
 
 
-def _ensure_worker() -> None:
-    global _worker_started
-    if _worker_started:
-        return
+def _ensure_worker() -> Optional[queue.Queue[Any]]:
+    global _worker_queue, _worker_thread, _worker_stop_event
     with _worker_lock:
-        if _worker_started:
-            return
-        t = threading.Thread(target=_sender_loop, name="agent-monitor-writer", daemon=True)
+        if not _accepting_events:
+            return None
+        with _runtime_lock:
+            if _unloaded:
+                return None
+        if _worker_thread is not None and _worker_thread.is_alive() and _worker_queue is not None:
+            return _worker_queue
+        q: queue.Queue[Any] = queue.Queue(maxsize=500)
+        stop_ev = threading.Event()
+        t = threading.Thread(target=_sender_loop, args=(q, stop_ev), name="agent-monitor-writer", daemon=True)
+        _worker_queue = q
+        _worker_stop_event = stop_ev
+        _worker_thread = t
         t.start()
-        _worker_started = True
+        return q
 
 
-def _sender_loop() -> None:
+def _sender_loop(q: queue.Queue[Any], stop_ev: threading.Event) -> None:
+    writes_since_prune = 0
+    last_prune_mono: Optional[float] = None
     while True:
-        kind, payload = _send_queue.get()
+        item = q.get()
         try:
-            _write_runtime(kind, payload)
-        except Exception:
-            pass
+            if item is _STOP_SENTINEL or stop_ev.is_set():
+                return
+            kind, payload = item
+            cfg = _load_config()
+            _write_runtime(kind, payload, cfg)
+            writes_since_prune += 1
+            now_mono = time.monotonic()
+            should_prune = (
+                writes_since_prune >= _WRITER_PRUNE_WRITE_THRESHOLD
+                or (
+                    writes_since_prune >= 50
+                    and (last_prune_mono is None or (now_mono - last_prune_mono) >= _WRITER_PRUNE_INTERVAL_SEC)
+                )
+            )
+            if should_prune and not stop_ev.is_set():
+                try:
+                    retention_days = max(0, safe_int(cfg.get("retention_days"), 90))
+                    with _use_runtime_store(cfg) as rt:
+                        rt.prune_old_records(retention_days)
+                    writes_since_prune = 0
+                    last_prune_mono = time.monotonic()
+                except Exception as exc:
+                    log.debug("Background runtime.db prune skipped: %s", exc)
+        except Exception as exc:
+            log.warning("Background telemetry writer error: %s", exc)
         finally:
-            _send_queue.task_done()
+            q.task_done()
 
 
 def _broadcast_event(event: str, payload: Optional[dict[str, Any]] = None, *, force: bool = False) -> None:
     try:
-        from agent_monitor_core.events import emit_plugin_event
-
         emit_plugin_event(event, payload, force=force)
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("Plugin event broadcast failed (%s): %s", event, exc)
 
 
 def _emit(kind: str, payload: dict[str, Any]) -> None:
-    _ensure_worker()
+    q = _ensure_worker()
+    if q is None:
+        return
     try:
-        _send_queue.put_nowait((kind, payload))
+        q.put_nowait((kind, payload))
     except queue.Full:
         try:
-            _send_queue.get_nowait()
-            _send_queue.task_done()
+            dropped = q.get_nowait()
+            q.task_done()
+            if dropped is _STOP_SENTINEL:
+                # Never drop a shutdown sentinel; re-insert safely and drop this event.
+                try:
+                    q.put_nowait(_STOP_SENTINEL)
+                except queue.Full:
+                    pass
+                return
         except queue.Empty:
             pass
         try:
-            _send_queue.put_nowait((kind, payload))
+            q.put_nowait((kind, payload))
         except queue.Full:
             pass
+
+
+def _teardown() -> None:
+    """Release background writer thread, runtime SQLite handle, and transient state on plugin unload."""
+    global _unloaded, _accepting_events, _worker_queue, _worker_thread, _worker_stop_event, _runtime_holder, _plugin_ctx, _config_cache_at, _config_cache_val, _config_cache_sig, _config_cache_settings_path
+
+    with _worker_lock:
+        _accepting_events = False
+        q = _worker_queue
+        t = _worker_thread
+        stop_ev = _worker_stop_event
+        _worker_queue = None
+        _worker_thread = None
+        _worker_stop_event = None
+
+    # Allow in-flight queue items to drain cleanly using the existing open runtime holder
+    if q is not None and t is not None and t.is_alive():
+        pushed_sentinel = False
+        for _ in range(8):
+            try:
+                q.put_nowait(_STOP_SENTINEL)
+                pushed_sentinel = True
+                break
+            except queue.Full:
+                try:
+                    dropped = q.get_nowait()
+                    q.task_done()
+                    if dropped is _STOP_SENTINEL:
+                        try:
+                            q.put_nowait(_STOP_SENTINEL)
+                            pushed_sentinel = True
+                        except queue.Full:
+                            pass
+                        break
+                except queue.Empty:
+                    pass
+        if not pushed_sentinel and stop_ev is not None:
+            stop_ev.set()
+        t.join(timeout=1.5)
+        if t.is_alive() and stop_ev is not None:
+            # Force exit on next iteration so old worker never creates per-item DB handles after unload
+            stop_ev.set()
+            try:
+                q.put_nowait(_STOP_SENTINEL)
+            except queue.Full:
+                pass
+            t.join(timeout=0.5)
+
+    to_close: Optional[_RuntimeStoreHolder] = None
+    with _runtime_lock:
+        _unloaded = True
+        if _runtime_holder is not None:
+            _runtime_holder.retired = True
+            if _close_holder_unlocked(_runtime_holder):
+                to_close = _runtime_holder
+            _runtime_holder = None
+    if to_close is not None:
+        try:
+            to_close.store.close()
+        except Exception as exc:
+            log.debug("Failed closing runtime store on teardown: %s", exc)
+
+    with _state_lock:
+        _session_meta.clear()
+        _approval_task_ids.clear()
+    _plugin_ctx = None
+    with _config_lock:
+        _config_cache_at = None
+        _config_cache_val = dict(DEFAULT_PLUGIN_CONFIG)
+        _config_cache_sig = None
+        _config_cache_settings_path = None
 
 
 def _short(text: Any, limit: int = 80) -> str:
@@ -198,21 +511,51 @@ def _extract_shell_command(tool_name: str, args: dict[str, Any]) -> Optional[str
     t = (tool_name or "").lower()
     if t not in SHELL_TOOLS:
         return None
-    for key in ("command", "cmd", "code", "script"):
+    for key in ("command", "cmd", "code", "script", "argv", "args"):
         val = args.get(key)
         if isinstance(val, str) and val.strip():
             return val.strip()
+        if isinstance(val, (list, tuple)):
+            parts = [str(x).strip() for x in val if isinstance(x, (str, int, float)) and str(x).strip()]
+            if parts:
+                return " ".join(parts)
     return None
 
 
 def _match_high_risk(command: str, cfg: dict[str, Any]) -> Optional[str]:
+    scanned = command[:_MAX_CMD_SCAN_LEN]
     for pat in cfg.get("high_risk_patterns") or []:
         try:
-            if re.search(pat, command, re.IGNORECASE | re.DOTALL):
+            if re.search(pat, scanned, re.IGNORECASE | re.MULTILINE):
                 return pat
         except re.error:
             continue
     return None
+
+
+def _classify_approval_choice(choice: Any) -> bool:
+    """Classify a Hermes native approval choice safely without substring negation inversions."""
+    text = str(choice or "").strip().lower()
+    if not text:
+        return False
+    if _APPROVAL_DENY_RE.search(text):
+        return False
+    return bool(_APPROVAL_ALLOW_RE.search(text))
+
+
+def _is_tool_result_ok(result: Any) -> bool:
+    if isinstance(result, dict):
+        if result.get("ok") is False or result.get("is_error") is True or result.get("isError") is True:
+            return False
+        err_val = result.get("error")
+        if err_val not in (None, False, ""):
+            return False
+        return True
+    if isinstance(result, str):
+        head = result.lstrip().lower()[:80]
+        if head.startswith(("error:", "error ", "error\n", "traceback (most recent call last)", "exception:")):
+            return False
+    return True
 
 
 def _extract_tokens(usage: Any) -> dict[str, int]:
@@ -232,10 +575,15 @@ def _extract_tokens(usage: Any) -> dict[str, int]:
     else:
         output = max(0, safe_int(usage.get("completion_tokens"), 0))
     cache_total = cache_r + cache_w
-    summed = uncached_input + output + cache_total + reasoning
+    base_sum = uncached_input + output + cache_total
     explicit_total = max(0, safe_int(usage.get("total_tokens"), 0))
+    if explicit_total > 0 and base_sum <= explicit_total < (base_sum + reasoning):
+        # Provider's output_tokens already includes reasoning_tokens; avoid double-counting.
+        total = explicit_total
+    else:
+        total = max(explicit_total, base_sum + reasoning)
     return {
-        "total": max(explicit_total, summed),
+        "total": total,
         "input": uncached_input,
         "output": output,
         "cache_read": cache_r,
@@ -275,14 +623,12 @@ def _detect_workspace(platform: str = "") -> tuple[str, str, str]:
     if cwd:
         clean = cwd.replace("\\", "/").rstrip("/")
         home_dir = os.path.expanduser("~").replace("\\", "/").rstrip("/")
-        if clean == home_dir or re.fullmatch(r"(?:[A-Za-z]:)?/(?:home|Users)/[^/]+", clean, re.IGNORECASE):
+        if clean == home_dir or re.fullmatch(r"(?:(?:[A-Za-z]:)?/(?:home|Users)/[^/]+|/root)", clean, re.IGNORECASE):
             return "~home", cwd, ""
         cfg = _load_config()
         aliases = cfg.get("project_aliases") if isinstance(cfg.get("project_aliases"), dict) else None
         ignored = set(cfg.get("ignored_workspaces") or ())
         try:
-            from agent_monitor_core.projects import extract_project_from_git_root, extract_project_from_path
-
             proj = extract_project_from_path(clean, aliases=aliases, ignored_names=ignored)
             if not proj:
                 git_root = _detect_git_root_fast(cwd)
@@ -362,23 +708,18 @@ def _pre_llm_call(**kwargs: Any) -> None:
     base_url = str(kwargs.get("base_url") or kwargs.get("billing_base_url") or "")
     platform = str(kwargs.get("platform") or "cli")
     agent_tag = _detect_profile_agent()
-    ws, ws_path, proj = _detect_workspace(platform)
     meta = _get_session_meta(sid)
-    if model:
-        meta["model"] = model
-    if provider:
-        meta["provider"] = provider
-    if base_url:
-        meta["base_url"] = base_url
-    if platform:
-        meta["platform"] = platform
-    if prompt:
-        meta["prompt"] = prompt
-    meta.setdefault("workspace", ws)
-    meta.setdefault("workspace_path", ws_path)
-    if proj and not meta.get("project"):
-        meta["project"] = proj
-    _put_session_meta(sid, meta)
+    if meta.get("workspace"):
+        ws = meta["workspace"]
+        ws_path = meta.get("workspace_path") or ""
+        proj = meta.get("project") or ""
+    else:
+        ws, ws_path, proj = _detect_workspace(platform)
+    meta = _update_session_meta(
+        sid,
+        updates={"model": model, "provider": provider, "base_url": base_url, "platform": platform, "prompt": prompt},
+        defaults={"workspace": ws, "workspace_path": ws_path, "project": proj},
+    )
 
     if prompt:
         _emit(
@@ -405,18 +746,12 @@ def _post_api_request(**kwargs: Any) -> None:
     tok = _extract_tokens(kwargs.get("usage"))
     tokens = tok["total"]
 
-    fallback_ws, _, _ = _detect_workspace(platform)
     agent_tag = _detect_profile_agent()
-    meta = _get_session_meta(sid)
-    if sid:
-        if model:
-            meta["model"] = model
-        if provider:
-            meta["provider"] = provider
-        if base_url:
-            meta["base_url"] = base_url
-        _put_session_meta(sid, meta)
-    ws = meta.get("workspace") or fallback_ws
+    meta = _update_session_meta(
+        sid,
+        updates={"model": model, "provider": provider, "base_url": base_url} if sid else None,
+    )
+    ws = meta.get("workspace") or _detect_workspace(platform)[0]
 
     if latency_ms > 0:
         _emit(
@@ -553,11 +888,13 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         return None
 
     agent_tag = _detect_profile_agent()
-    fallback_ws, fallback_path, fallback_proj = _detect_workspace()
     meta = _get_session_meta(sid)
-    ws = meta.get("workspace") or fallback_ws
-    ws_path = meta.get("workspace_path") or fallback_path
-    proj = meta.get("project") or fallback_proj
+    if meta.get("workspace"):
+        ws = meta["workspace"]
+        ws_path = meta.get("workspace_path") or ""
+        proj = meta.get("project") or ""
+    else:
+        ws, ws_path, proj = _detect_workspace()
     model = meta.get("model") or "hermes"
     vendor = resolve_vendor(model, meta.get("provider") or "", meta.get("base_url") or "")
 
@@ -664,11 +1001,13 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
     )
 
     timeout_ms = max(2000, min(26000, safe_int(cfg.get("approval_timeout_ms"), 25000)))
+    wait_error = False
     try:
-        rt = _get_runtime_store(cfg)
-        wait_resp = rt.wait_for_approval(task_id, timeout_ms=timeout_ms)
+        with _use_runtime_store(cfg) as rt:
+            wait_resp = rt.wait_for_approval(task_id, timeout_ms=timeout_ms)
     except Exception:
         wait_resp = None
+        wait_error = True
     decision = (wait_resp or {}).get("decision", "timeout")
 
     if decision == "approve":
@@ -707,20 +1046,99 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         }
 
     on_timeout = str(cfg.get("on_timeout") or "escalate").lower()
-    _write_runtime(
+    # Fail safe on transient DB error: never silently allow a high-risk command!
+    effective_timeout_action = ("block" if on_timeout == "block" else "escalate") if wait_error else on_timeout
+    expire_note = f"wait_error:{effective_timeout_action}" if wait_error else f"timeout:{effective_timeout_action}"
+    expire_resp = _write_runtime(
         "expire",
-        {"taskId": task_id, "outcome": on_timeout, "note": f"timeout:{on_timeout}"},
+        {"taskId": task_id, "outcome": effective_timeout_action, "note": expire_note},
         cfg,
     )
-    _broadcast_event("approval.decided", {"taskId": task_id, "decision": f"timeout:{on_timeout}"}, force=True)
+    expired_task = (expire_resp or {}).get("task") if isinstance(expire_resp, dict) else None
 
-    if on_timeout == "allow":
+    # Honor operator decision if the approval was resolved right at the timeout boundary
+    if isinstance(expired_task, dict) and expired_task.get("alreadyResolved"):
+        final_status = str(expired_task.get("status") or "").upper()
+        final_mode = str(expired_task.get("mode") or "").upper()
+        if final_status in ("LOCK", "DENIED"):
+            _broadcast_event("approval.decided", {"taskId": task_id, "decision": "deny"}, force=True)
+            _emit(
+                "sandbox",
+                {
+                    "agent": agent_tag,
+                    "workspace": ws,
+                    "sessionId": sid,
+                    "command": _short(command, 90),
+                    "verdict": "BLOCKED",
+                    "reason": f"Denied on dashboard at boundary ({task_id})",
+                    "source": "hermes",
+                },
+            )
+            return {
+                "action": "block",
+                "message": f"Denied by operator on Agent Monitor dashboard ({task_id}).",
+            }
+        if final_status in ("DONE", "APPROVED") and final_mode == "APPROVED":
+            _broadcast_event("approval.decided", {"taskId": task_id, "decision": "approve"}, force=True)
+            _emit(
+                "sandbox",
+                {
+                    "agent": agent_tag,
+                    "workspace": ws,
+                    "sessionId": sid,
+                    "command": _short(command, 90),
+                    "verdict": "SBOX",
+                    "reason": f"Approved on dashboard at boundary ({task_id})",
+                    "source": "hermes",
+                },
+            )
+            return None
+
+    _broadcast_event("approval.decided", {"taskId": task_id, "decision": f"timeout:{effective_timeout_action}"}, force=True)
+
+    if effective_timeout_action == "allow":
+        _emit(
+            "sandbox",
+            {
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "command": _short(command, 90),
+                "verdict": "SBOX",
+                "reason": f"Approval timed out -> allowed ({task_id})",
+                "source": "hermes",
+            },
+        )
         return None
-    if on_timeout == "block":
+    if effective_timeout_action == "block":
+        _emit(
+            "sandbox",
+            {
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "command": _short(command, 90),
+                "verdict": "BLOCKED",
+                "reason": f"Approval timed out -> blocked ({task_id})",
+                "source": "hermes",
+            },
+        )
         return {
             "action": "block",
             "message": f"Approval timed out on Agent Monitor dashboard ({task_id}).",
         }
+    _emit(
+        "sandbox",
+        {
+            "agent": agent_tag,
+            "workspace": ws,
+            "sessionId": sid,
+            "command": _short(command, 90),
+            "verdict": "SBOX",
+            "reason": f"Approval timed out -> escalated to Hermes ({task_id})",
+            "source": "hermes",
+        },
+    )
     return {
         "action": "approve",
         "message": f"Dashboard approval timed out ({task_id}); confirm command: {_short(command, 80)}",
@@ -733,7 +1151,7 @@ def _post_tool_call(**kwargs: Any) -> None:
     duration_ms = max(0, safe_int(kwargs.get("duration_ms"), 0))
     sid = str(kwargs.get("session_id") or "")
     result = kwargs.get("result")
-    ok = not (isinstance(result, str) and result.lstrip().lower().startswith("error"))
+    ok = _is_tool_result_ok(result)
     agent_tag = _detect_profile_agent()
     meta = _get_session_meta(sid)
     platform = meta.get("platform", "")
@@ -769,13 +1187,15 @@ def _post_tool_call(**kwargs: Any) -> None:
             },
         )
     else:
+        t_low = tool_name.lower()
+        is_read = any(h in t_low for h in _READ_TOOL_HINTS)
         _emit(
             "trace",
             {
                 "agent": agent_tag,
                 "workspace": ws,
                 "sessionId": sid,
-                "action": "read" if "read" in tool_name or "search" in tool_name else "write",
+                "action": "read" if is_read else "write",
                 "message": f"{tool_name} ({connector})" + (f" · {duration_ms}ms" if duration_ms > 0 else ""),
                 "source": "hermes",
             },
@@ -788,11 +1208,13 @@ def _pre_approval_request(**kwargs: Any) -> None:
     pattern_key = str(kwargs.get("pattern_key") or command[:40])
     sid = str(kwargs.get("session_id") or kwargs.get("session_key") or "")
     agent_tag = _detect_profile_agent()
-    fallback_ws, fallback_path, fallback_proj = _detect_workspace(surface)
     meta = _get_session_meta(sid)
-    ws = meta.get("workspace") or fallback_ws
-    ws_path = meta.get("workspace_path") or fallback_path
-    proj = meta.get("project") or fallback_proj
+    if meta.get("workspace"):
+        ws = meta["workspace"]
+        ws_path = meta.get("workspace_path") or ""
+        proj = meta.get("project") or ""
+    else:
+        ws, ws_path, proj = _detect_workspace(surface)
     model = str(kwargs.get("model") or meta.get("model") or "hermes-approval")
     vendor = resolve_vendor(model, kwargs.get("provider") or meta.get("provider") or "", meta.get("base_url") or "")
 
@@ -816,7 +1238,7 @@ def _pre_approval_request(**kwargs: Any) -> None:
     )
     if resp and isinstance(resp.get("record"), dict):
         tid = str(resp["record"]["id"])
-        _put_approval_id(pattern_key, tid)
+        _put_approval_id(sid, pattern_key, tid)
         _broadcast_event(
             "approval.pending",
             {
@@ -848,15 +1270,15 @@ def _post_approval_response(**kwargs: Any) -> None:
     choice = str(kwargs.get("choice") or "").lower()
     pattern_key = str(kwargs.get("pattern_key") or command[:40])
     sid = str(kwargs.get("session_id") or kwargs.get("session_key") or "")
-    approved = any(k in choice for k in ("allow", "approve", "yes", "once", "always", "session"))
+    approved = _classify_approval_choice(choice)
     agent_tag = _detect_profile_agent()
 
-    with _state_lock:
-        task_id = _approval_task_ids.pop(pattern_key, None)
+    task_id = _pop_approval_id(sid, pattern_key)
     ws = _get_session_meta(sid).get("workspace") or _detect_workspace()[0]
 
     if task_id:
-        _emit(
+        # Commit decision synchronously before broadcasting so UI refetches never observe stale ASK
+        _write_runtime(
             "decision",
             {
                 "taskId": task_id,
@@ -900,9 +1322,19 @@ HOOKS = {
 
 
 def register(ctx: Any) -> None:
-    global _plugin_ctx, _config_cache
+    global _plugin_ctx, _config_cache_at, _config_cache_val, _config_cache_sig, _config_cache_settings_path, _unloaded, _accepting_events
+    with _worker_lock:
+        _accepting_events = True
+    with _runtime_lock:
+        _unloaded = False
     _plugin_ctx = ctx
     with _config_lock:
-        _config_cache = (0.0, dict(DEFAULT_PLUGIN_CONFIG))
+        _config_cache_at = None
+        _config_cache_val = dict(DEFAULT_PLUGIN_CONFIG)
+        _config_cache_sig = None
+        _config_cache_settings_path = None
     for event_name, handler in HOOKS.items():
         ctx.register_hook(event_name, handler)
+    on_unload = getattr(ctx, "on_unload", None)
+    if callable(on_unload):
+        on_unload(_teardown)

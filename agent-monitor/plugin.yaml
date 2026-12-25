@@ -2,7 +2,7 @@ manifest_version: 2
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: "1.7.1"
+version: "1.8.0"
 author: j9kkk
 license: MIT
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
@@ -66,6 +66,11 @@ config_schema:
     default: 90
     label: "Log retention (days)"
     description: "Retention window in days for live traces, sandbox audit logs, and observed latencies in runtime.db (0 disables age-based pruning while still enforcing bounded ring-buffer caps; raw Hermes history is never modified)."
+  high_risk_patterns:
+    type: list
+    default: []
+    label: "High-risk command regex patterns"
+    description: "Optional list of regular expressions identifying destructive shell commands for Command Guard (empty uses built-in defaults)."
   project_aliases:
     type: dict
     default: {}

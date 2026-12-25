@@ -22,6 +22,31 @@ from .paths import (
     clean_posix_path,
     is_non_project_path,
 )
+from .sqlite_utils import discover_profile_homes, open_readonly_sqlite, table_exists
+
+
+def _normalize_aliases(aliases: Optional[dict[str, str]]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not aliases:
+        return out
+    for raw_k, raw_v in aliases.items():
+        k_kebab = canonicalize_kebab(raw_k, max_len=48)
+        v_kebab = canonicalize_kebab(raw_v, max_len=48)
+        if not k_kebab or not v_kebab:
+            continue
+        out[k_kebab.replace("-", "")] = v_kebab
+    return out
+
+
+def _normalize_ignored_names(ignored_names: Optional[set[str] | list[str]]) -> set[str]:
+    out: set[str] = set()
+    if not ignored_names:
+        return out
+    for item in ignored_names:
+        kebab = canonicalize_kebab(item, max_len=48)
+        if kebab:
+            out.add(kebab)
+    return out
 
 
 def canonicalize_project_key(raw: Any, aliases: Optional[dict[str, str]] = None) -> str:
@@ -31,8 +56,16 @@ def canonicalize_project_key(raw: Any, aliases: Optional[dict[str, str]] = None)
     if kebab.startswith("~"):
         return kebab
     compact = kebab.replace("-", "")
-    if aliases and compact in aliases:
-        return str(aliases[compact])[:48]
+    if aliases:
+        mapped = aliases.get(compact)
+        if mapped is None:
+            for ak, av in aliases.items():
+                if canonicalize_kebab(ak, max_len=48).replace("-", "") == compact:
+                    mapped = av
+                    break
+        if mapped is not None:
+            norm_val = canonicalize_kebab(mapped, max_len=48)
+            return norm_val or str(mapped).strip()[:48]
     return kebab
 
 
@@ -94,35 +127,9 @@ def extract_project_from_git_root(
     return key
 
 
-def _open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
-    try:
-        uri = f"{db_path.resolve().as_uri()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=2.0)
-        conn.row_factory = sqlite3.Row
-        return conn
-    except (OSError, sqlite3.Error):
-        return None
-
-
-def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?",
-        (table_name,),
-    ).fetchone()
-    return row is not None
-
-
-def _discover_profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
-    result: list[tuple[str, Path]] = [("default", hermes_home)]
-    profiles_dir = hermes_home / "profiles"
-    if profiles_dir.is_dir():
-        try:
-            for ent in sorted(profiles_dir.iterdir(), key=lambda p: p.name):
-                if ent.is_dir() and not ent.name.startswith("."):
-                    result.append((ent.name, ent))
-        except OSError:
-            pass
-    return result
+_open_readonly_sqlite = open_readonly_sqlite
+_table_exists = table_exists
+_discover_profile_homes = discover_profile_homes
 
 
 class ProjectRegistry:
@@ -136,15 +143,19 @@ class ProjectRegistry:
         folder_entries: list[tuple[str, str, str]],
         aliases: Optional[dict[str, str]] = None,
         ignored_names: Optional[set[str]] = None,
+        read_ok: bool = True,
+        by_profile_project_id: Optional[dict[tuple[str, str], str]] = None,
     ) -> None:
         self.hermes_home = hermes_home
         self.profile_names = profile_names
         self.projects_by_key = projects_by_key
         self.by_project_id = by_project_id
+        self.by_profile_project_id = dict(by_profile_project_id or {})
         self.by_board_slug = by_board_slug
         self.folder_entries = folder_entries
-        self.aliases = dict(aliases or {})
-        self.ignored_names = set(ignored_names or ())
+        self.aliases = _normalize_aliases(aliases)
+        self.ignored_names = _normalize_ignored_names(ignored_names)
+        self.read_ok = bool(read_ok)
 
     def is_non_project_name(self, name: Any) -> bool:
         key = canonicalize_project_key(name, aliases=self.aliases)
@@ -158,9 +169,16 @@ class ProjectRegistry:
             return True
         return False
 
-    def resolve_project_id(self, project_id: Any) -> str:
+    def resolve_project_id(self, project_id: Any, profile: str = "") -> str:
         pid = str(project_id or "").strip()
-        return self.by_project_id.get(pid, "") if pid else ""
+        if not pid:
+            return ""
+        prof_low = str(profile or "").strip().lower()
+        if prof_low:
+            hit = self.by_profile_project_id.get((prof_low, pid))
+            if hit:
+                return hit
+        return self.by_project_id.get(pid, "")
 
     def resolve_board(self, board_slug: Any) -> str:
         b = str(board_slug or "").strip().lower()
@@ -169,17 +187,19 @@ class ProjectRegistry:
         return self.by_board_slug.get(b) or canonicalize_project_key(b, aliases=self.aliases)
 
     def resolve_folder_path(self, raw_path: Any) -> str:
-        clean = clean_posix_path(raw_path)
+        raw_str = str(raw_path or "").strip()
+        if not raw_str:
+            return ""
+        expanded = os.path.expanduser(raw_str) if raw_str.startswith("~") else raw_str
+        clean = clean_posix_path(expanded)
         if not clean or clean == "/":
             return ""
-        lower = clean.lower()
+        is_windows = os.name == "nt"
+        lower = clean.lower() if is_windows else ""
         for prefix, prefix_lower, project_key in self.folder_entries:
-            if (
-                clean == prefix
-                or clean.startswith(prefix + "/")
-                or lower == prefix_lower
-                or lower.startswith(prefix_lower + "/")
-            ):
+            if clean == prefix or clean.startswith(prefix + "/"):
+                return project_key
+            if is_windows and (lower == prefix_lower or lower.startswith(prefix_lower + "/")):
                 return project_key
         return ""
 
@@ -190,8 +210,9 @@ class ProjectRegistry:
         workspace_path: str = "",
         git_repo_root: str = "",
         board: str = "",
+        profile: str = "",
     ) -> str:
-        from_pid = self.resolve_project_id(project_id)
+        from_pid = self.resolve_project_id(project_id, profile=profile)
         if from_pid and not self.is_non_project_name(from_pid):
             return from_pid
 
@@ -246,13 +267,15 @@ def load_hermes_project_registry(
     root = Path(hermes_home or os.getenv("HERMES_HOME") or (Path.home() / ".hermes")).expanduser()
     profile_homes = _discover_profile_homes(root)
     profile_names = {p.lower() for p, _ in profile_homes}
-    alias_map = dict(aliases or {})
-    ignored_set = {str(x).strip().lower() for x in (ignored_names or ()) if str(x).strip()}
+    alias_map = _normalize_aliases(aliases)
+    ignored_set = _normalize_ignored_names(ignored_names)
 
     projects_by_key: dict[str, dict[str, Any]] = {}
-    by_project_id: dict[str, str] = {}
+    by_profile_project_id: dict[tuple[str, str], str] = {}
+    pid_candidates: dict[str, set[str]] = {}
     by_board_slug: dict[str, str] = {}
     folder_entries: list[tuple[str, str, str]] = []
+    all_reads_ok = True
 
     def ensure_project(project_key: str, **seed: Any) -> Optional[dict[str, Any]]:
         if not project_key:
@@ -280,7 +303,11 @@ def load_hermes_project_registry(
         return entry
 
     def add_folder(entry: dict[str, Any], raw_folder: Any) -> None:
-        clean = clean_posix_path(raw_folder)
+        raw_str = str(raw_folder or "").strip()
+        if not raw_str:
+            return
+        expanded = os.path.expanduser(raw_str) if raw_str.startswith("~") else raw_str
+        clean = clean_posix_path(expanded)
         if not clean or clean == "/" or is_non_project_path(clean):
             return
         if clean not in entry["folders"]:
@@ -293,25 +320,43 @@ def load_hermes_project_registry(
             continue
         conn = _open_readonly_sqlite(db_path)
         if conn is None:
+            all_reads_ok = False
             continue
         try:
             if not _table_exists(conn, "projects"):
                 continue
+            p_cols = {c["name"] for c in conn.execute("PRAGMA table_info(projects)").fetchall()}
+
+            def _pcol(name: str, default_expr: str) -> str:
+                return name if name in p_cols else f"{default_expr} AS {name}"
+
             rows = conn.execute(
-                "SELECT id, slug, name, board_slug, primary_path, archived FROM projects"
+                f"""
+                SELECT {_pcol('id', "''")},
+                       {_pcol('slug', "''")},
+                       {_pcol('name', "''")},
+                       {_pcol('board_slug', "''")},
+                       {_pcol('primary_path', "''")},
+                       {_pcol('archived', '0')}
+                FROM projects
+                """
             ).fetchall()
 
             folders_by_pid: dict[str, list[str]] = {}
             if _table_exists(conn, "project_folders"):
-                for f in conn.execute("SELECT project_id, path FROM project_folders").fetchall():
-                    if f["project_id"] and f["path"]:
-                        folders_by_pid.setdefault(str(f["project_id"]), []).append(str(f["path"]))
+                pf_cols = {c["name"] for c in conn.execute("PRAGMA table_info(project_folders)").fetchall()}
+                if "project_id" in pf_cols and "path" in pf_cols:
+                    for f in conn.execute("SELECT project_id, path FROM project_folders").fetchall():
+                        if f["project_id"] and f["path"]:
+                            folders_by_pid.setdefault(str(f["project_id"]), []).append(str(f["path"]))
 
             agents_by_pid: dict[str, list[str]] = {}
             if _table_exists(conn, "project_agents"):
-                for a in conn.execute("SELECT project_id, profile FROM project_agents").fetchall():
-                    if a["project_id"] and a["profile"]:
-                        agents_by_pid.setdefault(str(a["project_id"]), []).append(str(a["profile"]).lower())
+                pa_cols = {c["name"] for c in conn.execute("PRAGMA table_info(project_agents)").fetchall()}
+                if "project_id" in pa_cols and "profile" in pa_cols:
+                    for a in conn.execute("SELECT project_id, profile FROM project_agents").fetchall():
+                        if a["project_id"] and a["profile"]:
+                            agents_by_pid.setdefault(str(a["project_id"]), []).append(str(a["profile"]).lower())
 
             for r in rows:
                 path_key = extract_project_from_path(
@@ -323,23 +368,28 @@ def load_hermes_project_registry(
                     not project_key
                     or project_key in NON_PROJECT_NAMES
                     or project_key in ignored_set
-                    or project_key in profile_names
                 ):
                     continue
                 entry = ensure_project(
                     project_key,
                     displayName=str(r["name"] or "").strip() or project_key,
-                    primaryPath=clean_posix_path(r["primary_path"] or ""),
+                    primaryPath=clean_posix_path(
+                        os.path.expanduser(str(r["primary_path"] or "").strip())
+                        if str(r["primary_path"] or "").strip().startswith("~")
+                        else (r["primary_path"] or "")
+                    ),
                     archived=bool(r["archived"]),
                 )
                 assert entry is not None
-                entry["profiles"].add(profile.lower())
+                prof_low = profile.lower()
+                entry["profiles"].add(prof_low)
                 pid_str = str(r["id"] or "")
                 for ap in agents_by_pid.get(pid_str, []):
                     entry["profiles"].add(ap)
                 if pid_str:
                     entry["projectIds"].add(pid_str)
-                    by_project_id[pid_str] = project_key
+                    by_profile_project_id[(prof_low, pid_str)] = project_key
+                    pid_candidates.setdefault(pid_str, set()).add(project_key)
                 if r["board_slug"]:
                     b = str(r["board_slug"]).strip().lower()
                     if b:
@@ -353,7 +403,7 @@ def load_hermes_project_registry(
                 for fp in folders_by_pid.get(pid_str, []):
                     add_folder(entry, fp)
         except sqlite3.Error:
-            pass
+            all_reads_ok = False
         finally:
             conn.close()
 
@@ -362,6 +412,7 @@ def load_hermes_project_registry(
         try:
             board_ents = sorted(boards_dir.iterdir(), key=lambda p: p.name)
         except OSError:
+            all_reads_ok = False
             board_ents = []
         for ent in board_ents:
             if not ent.is_dir():
@@ -375,7 +426,6 @@ def load_hermes_project_registry(
                 not project_key
                 or project_key in NON_PROJECT_NAMES
                 or project_key in ignored_set
-                or project_key in profile_names
             ):
                 continue
             entry = ensure_project(project_key, displayName=project_key)
@@ -385,6 +435,7 @@ def load_hermes_project_registry(
 
             conn = _open_readonly_sqlite(kb_path)
             if conn is None:
+                all_reads_ok = False
                 continue
             try:
                 if _table_exists(conn, "tasks"):
@@ -394,22 +445,27 @@ def load_hermes_project_registry(
                             "SELECT DISTINCT project_id FROM tasks WHERE project_id IS NOT NULL AND project_id != ''"
                         ).fetchall():
                             pid = str(row["project_id"] or "").strip()
-                            if pid and pid not in by_project_id:
-                                by_project_id[pid] = project_key
+                            if pid:
+                                pid_candidates.setdefault(pid, set()).add(project_key)
                                 entry["projectIds"].add(pid)
             except sqlite3.Error:
-                pass
+                all_reads_ok = False
             finally:
                 conn.close()
 
+    by_project_id: dict[str, str] = {
+        pid: next(iter(keys)) for pid, keys in pid_candidates.items() if len(keys) == 1
+    }
     folder_entries.sort(key=lambda item: len(item[0]), reverse=True)
     return ProjectRegistry(
         hermes_home=root,
         profile_names=profile_names,
         projects_by_key=projects_by_key,
         by_project_id=by_project_id,
+        by_profile_project_id=by_profile_project_id,
         by_board_slug=by_board_slug,
         folder_entries=folder_entries,
         aliases=alias_map,
         ignored_names=ignored_set,
+        read_ok=all_reads_ok,
     )

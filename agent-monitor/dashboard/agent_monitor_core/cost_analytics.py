@@ -1,0 +1,823 @@
+"""Cost ledger, facets, session detail, and pricing usage analytics."""
+from __future__ import annotations
+
+import math
+from typing import Any, Optional
+
+from .analytics_common import (
+    MAX_ANALYTICS_CACHE,
+    compute_cache_hit_pct,
+    filter_time_bucket,
+    filter_usage,
+    parse_time_range,
+    resolve_filters,
+)
+from .kanban_analytics import build_session_cost_graph, compute_kanban_chains_full
+from .projects import canonicalize_project_key
+
+
+def get_pricing_usage_stats(
+    store: Any,
+    *,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """Summarize per-canonical-model usage, unmatched models, and observed channels from cached snapshot."""
+    snap = store._get_snapshot(
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+    )
+    by_model: dict[str, dict[str, Any]] = {}
+    unmatched_map: dict[str, dict[str, Any]] = {}
+    observed_channels: set[str] = set()
+
+    for r in snap["usageRecords"]:
+        canonical = str(r.get("canonicalModel") or "").strip().lower()
+        raw_model = str(r.get("model") or "").strip()
+        provider = str(r.get("provider") or "OTHER")
+        bp = str(r.get("billingProvider") or "").strip().lower()
+        calls = int(r.get("apiCalls") or 0)
+        tokens = int(r.get("tokens") or 0)
+        cost_usd = float(r.get("costUsd") or 0.0)
+        ts = int(r.get("ts") or 0)
+
+        if provider == "LOCAL":
+            continue
+
+        if bp:
+            observed_channels.add(bp)
+
+        if canonical and canonical != "unknown":
+            entry = by_model.get(canonical)
+            if entry is None:
+                entry = {
+                    "calls": 0,
+                    "tokens": 0,
+                    "costUsd": 0.0,
+                    "lastUsedTs": 0,
+                    "provider": provider,
+                }
+                by_model[canonical] = entry
+            entry["calls"] += calls
+            entry["tokens"] += tokens
+            entry["costUsd"] += cost_usd
+            if ts > entry["lastUsedTs"]:
+                entry["lastUsedTs"] = ts
+
+            if not r.get("pricingMatched", True):
+                um = unmatched_map.get(canonical)
+                if um is None:
+                    um = {
+                        "canonicalModel": canonical,
+                        "rawModels": set(),
+                        "provider": provider,
+                        "billingProviders": set(),
+                        "calls": 0,
+                        "tokens": 0,
+                        "lastUsedTs": 0,
+                    }
+                    unmatched_map[canonical] = um
+                if raw_model:
+                    um["rawModels"].add(raw_model)
+                if bp:
+                    um["billingProviders"].add(bp)
+                um["calls"] += calls
+                um["tokens"] += tokens
+                if ts > um["lastUsedTs"]:
+                    um["lastUsedTs"] = ts
+
+    for v in by_model.values():
+        v["costUsd"] = round(v["costUsd"], 6)
+
+    unmatched_list = [
+        {
+            "canonicalModel": k,
+            "rawModels": sorted(v["rawModels"])[:5],
+            "provider": v["provider"],
+            "billingProviders": sorted(v["billingProviders"]),
+            "calls": v["calls"],
+            "tokens": v["tokens"],
+            "lastUsedTs": v["lastUsedTs"],
+        }
+        for k, v in unmatched_map.items()
+    ]
+    unmatched_list.sort(key=lambda x: (x["tokens"], x["calls"]), reverse=True)
+
+    return {
+        "byModel": by_model,
+        "unmatchedModels": unmatched_list,
+        "observedChannels": sorted(observed_channels),
+    }
+
+
+def get_facets(
+    store: Any,
+    params: Optional[dict[str, Any]] = None,
+    *,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    p = params or {}
+    snap = store._get_snapshot(
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+    )
+    bounds = snap["bounds"]
+    tr = parse_time_range(p.get("range") or "all", p.get("from"), p.get("to"), bounds)
+    t_from, t_to = tr["from"], tr["to"]
+    ck = ("facets", snap["snapshotKey"], filter_time_bucket(tr, step_sec=5))
+    cached = store._lru_get(store._analytics_cache, ck)
+    if cached is not None:
+        return {**cached, "range": tr}
+    proj_meta = snap["projectMetaMap"]
+
+    ws_map: dict[str, dict[str, Any]] = {}
+    model_map: dict[tuple[str, str], dict[str, Any]] = {}
+    prov_map: dict[str, dict[str, Any]] = {}
+    agent_map: dict[str, dict[str, Any]] = {}
+
+    for r in snap["usageRecords"]:
+        if r["ts"] < t_from or r["ts"] > t_to:
+            continue
+        calls = r["apiCalls"]
+        tok = r["tokens"]
+        cost = r["costUsd"]
+
+        proj = r["project"]
+        if proj:
+            w = ws_map.setdefault(
+                proj,
+                {
+                    "value": proj,
+                    "displayName": (proj_meta.get(proj) or {}).get("display_name") or proj,
+                    "count": 0,
+                    "tokens": 0,
+                    "costUsd": 0.0,
+                },
+            )
+            w["count"] += calls
+            w["tokens"] += tok
+            w["costUsd"] += cost
+
+        m_key = r["canonicalModel"] or r["model"]
+        mk = (m_key, r["provider"])
+        m = model_map.setdefault(
+            mk,
+            {"value": m_key, "provider": r["provider"], "count": 0, "tokens": 0, "costUsd": 0.0},
+        )
+        m["count"] += calls
+        m["tokens"] += tok
+        m["costUsd"] += cost
+
+        pr = prov_map.setdefault(
+            r["provider"],
+            {"value": r["provider"], "count": 0, "tokens": 0, "costUsd": 0.0},
+        )
+        pr["count"] += calls
+        pr["tokens"] += tok
+        pr["costUsd"] += cost
+
+        ag = agent_map.setdefault(
+            r["agent"],
+            {"value": r["agent"], "count": 0, "tokens": 0, "costUsd": 0.0},
+        )
+        ag["count"] += calls
+        ag["tokens"] += tok
+        ag["costUsd"] += cost
+
+    def _sort_facets(items: list[dict[str, Any]], cap: int = 80) -> list[dict[str, Any]]:
+        for item in items:
+            item["costUsd"] = round(item["costUsd"], 4)
+        items.sort(key=lambda x: (x["costUsd"], x["tokens"]), reverse=True)
+        return items[:cap]
+
+    workspaces = _sort_facets(list(ws_map.values()), 80)
+    models = _sort_facets(list(model_map.values()), 80)
+    providers = _sort_facets(list(prov_map.values()), 40)
+    agents = _sort_facets(list(agent_map.values()), 40)
+
+    result = {
+        "range": tr,
+        "dbTotalTasks": len(snap["usageRecords"]),
+        "dbMinTs": bounds.get("minTs"),
+        "dbMaxTs": bounds.get("maxTs"),
+        "workspaces": workspaces,
+        "projects": workspaces,
+        "models": models,
+        "providers": providers,
+        "agents": agents,
+    }
+    store._lru_put(store._analytics_cache, ck, result, MAX_ANALYTICS_CACHE)
+    return {**result}
+
+
+def get_session_detail(
+    store: Any,
+    session_id: str,
+    *,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str]] = None,
+) -> Optional[dict[str, Any]]:
+    if not session_id:
+        return None
+    snap = store._get_snapshot(
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+    )
+    rows = [r for r in snap["usageRecords"] if r["sessionId"] == session_id]
+    srec = snap["sessionsBySid"].get(session_id)
+    if not rows and srec is None:
+        return None
+
+    rows.sort(key=lambda r: r["ts"], reverse=True)
+    conn_calls = store.reader.query_session_tools(snap, session_id, limit=80)
+    return {
+        "sessionId": session_id,
+        "totalTaskRows": len(rows),
+        "totalApiCalls": sum(r["apiCalls"] for r in rows),
+        "totalTokens": sum(r["tokens"] for r in rows),
+        "totalInputTokens": sum(r["inputTokens"] for r in rows),
+        "totalOutputTokens": sum(r["outputTokens"] for r in rows),
+        "totalCacheReadTokens": sum(r["cacheReadTokens"] for r in rows),
+        "totalCacheWriteTokens": sum(r["cacheWriteTokens"] for r in rows),
+        "totalReasoningTokens": sum(r["reasoningTokens"] for r in rows),
+        "totalCostUsd": round(sum(r["costUsd"] for r in rows), 4),
+        "totalCacheSavingsUsd": round(sum(r["cacheSavingsUsd"] for r in rows), 4),
+        "tasks": rows[:60],
+        "connectorCalls": conn_calls,
+    }
+
+
+def build_profile_rows(
+    snap: dict[str, Any],
+    filtered_usage: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    proj_meta = snap["projectMetaMap"]
+    by_agent: dict[str, dict[str, Any]] = {}
+    model_cost_by_agent: dict[str, dict[str, float]] = {}
+    proj_stats_by_agent: dict[str, dict[str, dict[str, Any]]] = {}
+
+    for r in filtered_usage:
+        ag = r["agent"]
+        cur = by_agent.setdefault(
+            ag,
+            {
+                "agent": ag,
+                "profile": r["profile"],
+                "sessions": set(),
+                "projects": set(),
+                "apiCalls": 0,
+                "tokens": 0,
+                "inputTokens": 0,
+                "cacheReadTokens": 0,
+                "cacheWriteTokens": 0,
+                "costUsd": 0.0,
+                "cacheSavingsUsd": 0.0,
+                "projectCostUsd": 0.0,
+                "generalCostUsd": 0.0,
+            },
+        )
+        if r["sessionId"]:
+            cur["sessions"].add(r["sessionId"])
+        if r["project"]:
+            cur["projects"].add(r["project"])
+            cur["projectCostUsd"] += r["costUsd"]
+            ps = proj_stats_by_agent.setdefault(ag, {}).setdefault(
+                r["project"],
+                {
+                    "project": r["project"],
+                    "displayName": (proj_meta.get(r["project"]) or {}).get("display_name") or r["project"],
+                    "costUsd": 0.0,
+                    "calls": 0,
+                },
+            )
+            ps["costUsd"] += r["costUsd"]
+            ps["calls"] += r["apiCalls"]
+        else:
+            cur["generalCostUsd"] += r["costUsd"]
+        cur["apiCalls"] += r["apiCalls"]
+        cur["tokens"] += r["tokens"]
+        cur["inputTokens"] += r["inputTokens"]
+        cur["cacheReadTokens"] += r["cacheReadTokens"]
+        cur["cacheWriteTokens"] += r["cacheWriteTokens"]
+        cur["costUsd"] += r["costUsd"]
+        cur["cacheSavingsUsd"] += r["cacheSavingsUsd"]
+
+        m_key = r["canonicalModel"] or r["model"]
+        mc = model_cost_by_agent.setdefault(ag, {})
+        mc[m_key] = mc.get(m_key, 0.0) + r["costUsd"]
+
+    total_cost_usd = sum(v["costUsd"] for v in by_agent.values())
+    out: list[dict[str, Any]] = []
+    for ag, v in by_agent.items():
+        raw_cost = v["costUsd"]
+        cost_usd = round(raw_cost, 4)
+        tokens = v["tokens"]
+        sess_cnt = len(v["sessions"])
+        mc = model_cost_by_agent.get(ag) or {}
+        top_model = max(mc.items(), key=lambda kv: kv[1])[0] if mc else "-"
+        p_list = list((proj_stats_by_agent.get(ag) or {}).values())
+        p_list.sort(key=lambda x: (x["costUsd"], x["calls"]), reverse=True)
+        top_projects = [
+            {
+                "project": x["project"],
+                "displayName": x["displayName"],
+                "costUsd": round(x["costUsd"], 4),
+                "calls": x["calls"],
+            }
+            for x in p_list[:3]
+        ]
+        out.append(
+            {
+                "agent": ag,
+                "profile": v["profile"],
+                "sessions": sess_cnt,
+                "projectCount": len(v["projects"]),
+                "apiCalls": v["apiCalls"],
+                "tokens": tokens,
+                "cachePct": compute_cache_hit_pct(
+                    v["inputTokens"], v["cacheReadTokens"], v["cacheWriteTokens"]
+                ),
+                "costUsd": cost_usd,
+                "sharePct": round((raw_cost / total_cost_usd) * 100.0, 1) if total_cost_usd > 0 else 0.0,
+                "cacheSavingsUsd": round(v["cacheSavingsUsd"], 4),
+                "projectCostUsd": round(v["projectCostUsd"], 4),
+                "generalCostUsd": round(v["generalCostUsd"], 4),
+                "avgCostPerSessionUsd": round(raw_cost / sess_cnt, 4) if sess_cnt > 0 else 0.0,
+                "topModel": top_model,
+                "topProjects": top_projects,
+            }
+        )
+    out.sort(key=lambda x: (x["costUsd"], x["tokens"]), reverse=True)
+    return out
+
+
+def get_cost_summary(
+    store: Any,
+    raw_filters: Optional[dict[str, Any]] = None,
+    *,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    snap = store._get_snapshot(
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+    )
+    filters = resolve_filters(raw_filters, "all", snap["bounds"])
+    ck = (
+        "cost_summary",
+        snap["snapshotKey"],
+        filter_time_bucket(filters, step_sec=2),
+        filters["workspace"],
+        filters["agent"],
+        filters["provider"],
+        filters["model"],
+        filters["status"],
+        filters["q"],
+    )
+    cached = store._lru_get(store._analytics_cache, ck)
+    if cached is not None:
+        return {**cached, "filters": filters, "usdToCny": store.pricing.get_fx_rate()}
+
+    rows = filter_usage(snap["usageRecords"], filters)
+
+    span_ms = max(60_000, filters["to"] - filters["from"])
+    bucket_count = 30
+    bucket_ms = max(10_000, math.ceil(span_ms / bucket_count))
+    actual_bucket_count = max(1, min(bucket_count, math.ceil(span_ms / bucket_ms)))
+
+    series = [
+        {"ts": filters["from"] + i * bucket_ms, "costUsd": 0.0, "cacheSavingsUsd": 0.0, "tokens": 0, "apiCalls": 0}
+        for i in range(actual_bucket_count)
+    ]
+
+    sessions_set: set[str] = set()
+    total_api_calls = 0
+    total_tokens = 0
+    inp_tok = out_tok = cr_tok = cw_tok = reas_tok = 0
+    total_cost = 0.0
+    total_sav = 0.0
+    priced_tokens = 0
+    by_model_map: dict[tuple[str, str], dict[str, Any]] = {}
+
+    for r in rows:
+        if r["sessionId"]:
+            sessions_set.add(r["sessionId"])
+        total_api_calls += r["apiCalls"]
+        total_tokens += r["tokens"]
+        inp_tok += r["inputTokens"]
+        out_tok += r["outputTokens"]
+        cr_tok += r["cacheReadTokens"]
+        cw_tok += r["cacheWriteTokens"]
+        reas_tok += r["reasoningTokens"]
+        total_cost += r["costUsd"]
+        total_sav += r["cacheSavingsUsd"]
+        if r.get("pricingMatched") or r["costUsd"] > 0:
+            priced_tokens += r["tokens"]
+
+        bidx = max(0, min(actual_bucket_count - 1, int((r["ts"] - filters["from"]) / bucket_ms)))
+        b = series[bidx]
+        b["costUsd"] += r["costUsd"]
+        b["cacheSavingsUsd"] += r["cacheSavingsUsd"]
+        b["tokens"] += r["tokens"]
+        b["apiCalls"] += r["apiCalls"]
+
+        mk = (r["canonicalModel"] or r["model"], r["provider"])
+        m = by_model_map.setdefault(
+            mk,
+            {
+                "model": mk[0],
+                "provider": mk[1],
+                "apiCalls": 0,
+                "tokens": 0,
+                "inputTokens": 0,
+                "outputTokens": 0,
+                "reasoningTokens": 0,
+                "cacheReadTokens": 0,
+                "costUsd": 0.0,
+                "cacheSavingsUsd": 0.0,
+            },
+        )
+        m["apiCalls"] += r["apiCalls"]
+        m["tokens"] += r["tokens"]
+        m["inputTokens"] += r["inputTokens"]
+        m["outputTokens"] += r["outputTokens"]
+        m["reasoningTokens"] += r["reasoningTokens"]
+        m["cacheReadTokens"] += r["cacheReadTokens"]
+        m["costUsd"] += r["costUsd"]
+        m["cacheSavingsUsd"] += r["cacheSavingsUsd"]
+
+    for b in series:
+        b["costUsd"] = round(b["costUsd"], 4)
+        b["cacheSavingsUsd"] = round(b["cacheSavingsUsd"], 4)
+
+    by_model = list(by_model_map.values())
+    for m in by_model:
+        m["costUsd"] = round(m["costUsd"], 4)
+        m["cacheSavingsUsd"] = round(m["cacheSavingsUsd"], 4)
+    by_model.sort(key=lambda x: (x["costUsd"], x["tokens"]), reverse=True)
+
+    by_agent = build_profile_rows(snap, rows)
+    total_cost_usd = round(total_cost, 4)
+    total_cache_savings_usd = round(total_sav, 4)
+    sess_cnt = len(sessions_set)
+    days = max(1.0 / 24.0, span_ms / 86_400_000.0)
+    priced_coverage_pct = round((priced_tokens / total_tokens) * 100.0, 1) if total_tokens > 0 else 100.0
+
+    result = {
+        "filters": filters,
+        "usdToCny": store.pricing.get_fx_rate(),
+        "totals": {
+            "totalCostUsd": total_cost_usd,
+            "totalCacheSavingsUsd": total_cache_savings_usd,
+            "avgCostPerSessionUsd": round(total_cost / sess_cnt, 4) if sess_cnt > 0 else 0.0,
+            "dailyBurnUsd": round(total_cost / days, 4),
+            "sessions": sess_cnt,
+            "apiCalls": total_api_calls,
+            "totalTokens": total_tokens,
+            "inputTokens": inp_tok,
+            "outputTokens": out_tok,
+            "cacheReadTokens": cr_tok,
+            "cacheWriteTokens": cw_tok,
+            "reasoningTokens": reas_tok,
+            "pricedCoveragePct": priced_coverage_pct,
+        },
+        "series": series,
+        "byModel": by_model,
+        "byAgent": by_agent,
+    }
+    store._lru_put(store._analytics_cache, ck, result, MAX_ANALYTICS_CACHE)
+    return {**result}
+
+
+def get_profile_costs(
+    store: Any,
+    raw_filters: Optional[dict[str, Any]] = None,
+    *,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    snap = store._get_snapshot(
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+    )
+    filters = resolve_filters(raw_filters, "all", snap["bounds"])
+    ck = (
+        "profile_costs",
+        snap["snapshotKey"],
+        filter_time_bucket(filters, step_sec=2),
+        filters["workspace"],
+        filters["agent"],
+        filters["provider"],
+        filters["model"],
+        filters["status"],
+        filters["q"],
+    )
+    cached = store._lru_get(store._analytics_cache, ck)
+    if cached is not None:
+        return {**cached, "filters": filters, "usdToCny": store.pricing.get_fx_rate()}
+
+    rows = filter_usage(snap["usageRecords"], filters)
+    profiles = build_profile_rows(snap, rows)
+    raw_total_cost = sum(r["costUsd"] for r in rows)
+    result = {
+        "filters": filters,
+        "usdToCny": store.pricing.get_fx_rate(),
+        "totalCostUsd": round(raw_total_cost, 4),
+        "profiles": profiles,
+    }
+    store._lru_put(store._analytics_cache, ck, result, MAX_ANALYTICS_CACHE)
+    return {**result}
+
+
+def get_project_costs(
+    store: Any,
+    raw_filters: Optional[dict[str, Any]] = None,
+    *,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    snap = store._get_snapshot(
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+    )
+    filters = resolve_filters(raw_filters, "all", snap["bounds"])
+    ck = (
+        "project_costs",
+        snap["snapshotKey"],
+        filter_time_bucket(filters, step_sec=2),
+        filters["workspace"],
+        filters["agent"],
+        filters["provider"],
+        filters["model"],
+        filters["status"],
+        filters["q"],
+    )
+    cached = store._lru_get(store._analytics_cache, ck)
+    if cached is not None:
+        return {**cached, "filters": filters, "usdToCny": store.pricing.get_fx_rate()}
+
+    rows = filter_usage(snap["usageRecords"], filters)
+    proj_meta = snap["projectMetaMap"]
+
+    by_proj: dict[str, dict[str, Any]] = {}
+    proj_sid_cost: dict[str, dict[str, float]] = {}
+    model_cost_by_proj: dict[str, dict[str, float]] = {}
+    unassigned_sids: set[str] = set()
+    unassigned_calls = 0
+    unassigned_tokens = 0
+    unassigned_cost = 0.0
+
+    for r in rows:
+        proj = r["project"]
+        if not proj:
+            if r["sessionId"]:
+                unassigned_sids.add(r["sessionId"])
+            unassigned_calls += r["apiCalls"]
+            unassigned_tokens += r["tokens"]
+            unassigned_cost += r["costUsd"]
+            continue
+
+        cur = by_proj.setdefault(
+            proj,
+            {
+                "project": proj,
+                "sessions": set(),
+                "profiles": set(),
+                "apiCalls": 0,
+                "tokens": 0,
+                "inputTokens": 0,
+                "cacheReadTokens": 0,
+                "cacheWriteTokens": 0,
+                "costUsd": 0.0,
+                "cacheSavingsUsd": 0.0,
+                "firstTs": r["ts"],
+                "lastTs": r["ts"],
+            },
+        )
+        if r["sessionId"]:
+            cur["sessions"].add(r["sessionId"])
+            sc = proj_sid_cost.setdefault(proj, {})
+            sc[r["sessionId"]] = sc.get(r["sessionId"], 0.0) + r["costUsd"]
+        cur["profiles"].add(r["profile"])
+        cur["apiCalls"] += r["apiCalls"]
+        cur["tokens"] += r["tokens"]
+        cur["inputTokens"] += r["inputTokens"]
+        cur["cacheReadTokens"] += r["cacheReadTokens"]
+        cur["cacheWriteTokens"] += r["cacheWriteTokens"]
+        cur["costUsd"] += r["costUsd"]
+        cur["cacheSavingsUsd"] += r["cacheSavingsUsd"]
+        if r["ts"] < cur["firstTs"]:
+            cur["firstTs"] = r["ts"]
+        if r["ts"] > cur["lastTs"]:
+            cur["lastTs"] = r["ts"]
+
+        m_key = r["canonicalModel"] or r["model"]
+        mc = model_cost_by_proj.setdefault(proj, {})
+        mc[m_key] = mc.get(m_key, 0.0) + r["costUsd"]
+
+    kanban_data = compute_kanban_chains_full(
+        store,
+        snap,
+        filters,
+        project_aliases=project_aliases,
+    )
+    kb_by_proj: dict[str, dict[str, Any]] = {}
+    chain_sids_list = kanban_data.get("_chainSidsByIndex") or []
+    for idx, c in enumerate(kanban_data["chains"]):
+        p_key = canonicalize_project_key(c.get("workspace") or c.get("board"), aliases=project_aliases)
+        cur = kb_by_proj.setdefault(
+            p_key,
+            {"taskCount": 0, "chainCount": 0, "totalChainCostUsd": 0.0, "sids": set()},
+        )
+        cur["chainCount"] += 1
+        cur["taskCount"] += 1 + int(c.get("childCount") or 0)
+        cur["totalChainCostUsd"] += float(c.get("chainCostUsd") or 0.0)
+        if idx < len(chain_sids_list):
+            cur["sids"].update(chain_sids_list[idx])
+
+    total_cost_usd = sum(v["costUsd"] for v in by_proj.values())
+    projects: list[dict[str, Any]] = []
+    for p_key, v in by_proj.items():
+        meta = proj_meta.get(p_key) or {}
+        raw_proj_cost = v["costUsd"]
+        cost_usd = round(raw_proj_cost, 4)
+        kb = kb_by_proj.get(p_key) or {"taskCount": 0, "chainCount": 0, "totalChainCostUsd": 0.0, "sids": set()}
+        sc_map = proj_sid_cost.get(p_key) or {}
+        kanban_in_proj = sum(sc_map.get(sid, 0.0) for sid in kb["sids"] if sid in sc_map)
+        kanban_cost_usd = round(kanban_in_proj, 4)
+        kanban_ext_usd = round(max(0.0, float(kb["totalChainCostUsd"]) - kanban_in_proj), 4)
+        direct_cost_usd = round(max(0.0, raw_proj_cost - kanban_in_proj), 4)
+        profiles = sorted(v["profiles"])
+        tokens = v["tokens"]
+        mc = model_cost_by_proj.get(p_key) or {}
+        top_model = max(mc.items(), key=lambda kv: kv[1])[0] if mc else "-"
+        projects.append(
+            {
+                "project": p_key,
+                "workspace": p_key,
+                "displayName": meta.get("display_name") or p_key,
+                "primaryPath": meta.get("primary_path") or "",
+                "profiles": profiles,
+                "profileCount": len(profiles),
+                "sessions": len(v["sessions"]),
+                "apiCalls": v["apiCalls"],
+                "tokens": tokens,
+                "cachePct": compute_cache_hit_pct(
+                    v["inputTokens"], v["cacheReadTokens"], v["cacheWriteTokens"]
+                ),
+                "costUsd": cost_usd,
+                "sharePct": round((raw_proj_cost / total_cost_usd) * 100.0, 1) if total_cost_usd > 0 else 0.0,
+                "cacheSavingsUsd": round(v["cacheSavingsUsd"], 4),
+                "kanbanChains": kb["chainCount"],
+                "kanbanTasks": kb["taskCount"],
+                "kanbanCostUsd": kanban_cost_usd,
+                "kanbanExternalCostUsd": kanban_ext_usd,
+                "directCostUsd": direct_cost_usd,
+                "topModel": top_model,
+                "firstTs": v["firstTs"],
+                "lastTs": v["lastTs"],
+            }
+        )
+    projects.sort(key=lambda x: (x["costUsd"], x["tokens"]), reverse=True)
+
+    result = {
+        "filters": filters,
+        "usdToCny": store.pricing.get_fx_rate(),
+        "totalCostUsd": round(total_cost_usd, 4),
+        "unassignedCostUsd": round(unassigned_cost, 4),
+        "unassignedSessions": len(unassigned_sids),
+        "unassignedApiCalls": unassigned_calls,
+        "projects": projects,
+    }
+    store._lru_put(store._analytics_cache, ck, result, MAX_ANALYTICS_CACHE)
+    return {**result}
+
+
+def get_session_costs(
+    store: Any,
+    raw_filters: Optional[dict[str, Any]] = None,
+    *,
+    project_aliases: Optional[dict[str, str]] = None,
+    ignored_workspaces: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    snap = store._get_snapshot(
+        project_aliases=project_aliases,
+        ignored_workspaces=ignored_workspaces,
+    )
+    filters = resolve_filters(raw_filters, "all", snap["bounds"])
+    ck = (
+        "session_costs",
+        snap["snapshotKey"],
+        filter_time_bucket(filters, step_sec=2),
+        filters["workspace"],
+        filters["agent"],
+        filters["provider"],
+        filters["model"],
+        filters["status"],
+        filters["q"],
+    )
+    cached_sessions = store._lru_get(store._analytics_cache, ck)
+    if cached_sessions is None:
+        rows = filter_usage(snap["usageRecords"], filters)
+        graph = build_session_cost_graph(snap, rows)
+
+        sid_to_kanban: dict[str, dict[str, Any]] = {}
+        title_by_key = {(t["board"], t["task_id"]): t["title"] for t in snap["kanbanTasks"]}
+        for t in snap["kanbanTasks"]:
+            if t["session_id"]:
+                sid_to_kanban[t["session_id"]] = {"board": t["board"], "taskId": t["task_id"], "title": t["title"]}
+        for r in snap["kanbanRuns"]:
+            if r["session_id"] and r["session_id"] not in sid_to_kanban:
+                sid_to_kanban[r["session_id"]] = {
+                    "board": r["board"],
+                    "taskId": r["task_id"],
+                    "title": title_by_key.get((r["board"], r["task_id"])) or r["task_id"],
+                }
+
+        by_session_id = graph["bySessionId"]
+        collect_subtree_sids = graph["collectSubtreeSids"]
+        sessions: list[dict[str, Any]] = []
+
+        for sid, entries in by_session_id.items():
+            direct_cost_usd = 0.0
+            direct_savings_usd = 0.0
+            direct_tokens = 0
+            direct_input = 0
+            direct_cache_read = 0
+            direct_cache_write = 0
+            direct_api_calls = 0
+            model_set: list[str] = []
+            seen_models: set[str] = set()
+            first = entries[0]
+            min_first_ts = first["firstTs"]
+            max_last_ts = first["lastTs"]
+
+            for e in entries:
+                direct_cost_usd += e["costUsd"]
+                direct_savings_usd += e["cacheSavingsUsd"]
+                direct_tokens += e["tokens"]
+                direct_input += e["inputTokens"]
+                direct_cache_read += e["cacheReadTokens"]
+                direct_cache_write += e["cacheWriteTokens"]
+                direct_api_calls += e["apiCalls"]
+                if e["firstTs"] < min_first_ts:
+                    min_first_ts = e["firstTs"]
+                if e["lastTs"] > max_last_ts:
+                    max_last_ts = e["lastTs"]
+                for m in e["models"]:
+                    if m not in seen_models:
+                        seen_models.add(m)
+                        model_set.append(m)
+                if e["costUsd"] > first["costUsd"]:
+                    first = e
+
+            subtree_sids = collect_subtree_sids([sid])
+            tree_cost_usd = 0.0
+            active_subagents = 0
+            for sub_sid in subtree_sids:
+                sub_entries = by_session_id.get(sub_sid)
+                if sub_entries:
+                    if sub_sid != sid:
+                        active_subagents += 1
+                    for se in sub_entries:
+                        tree_cost_usd += se["costUsd"]
+
+            sessions.append(
+                {
+                    "sessionId": sid,
+                    "agent": first["agent"],
+                    "workspace": first["workspace"],
+                    "title": first["title"],
+                    "channel": first["channel"],
+                    "firstTs": min_first_ts,
+                    "lastTs": max_last_ts,
+                    "apiCalls": direct_api_calls,
+                    "tokens": direct_tokens,
+                    "cachePct": compute_cache_hit_pct(
+                        direct_input, direct_cache_read, direct_cache_write
+                    ),
+                    "directCostUsd": round(direct_cost_usd, 4),
+                    "treeCostUsd": round(tree_cost_usd, 4),
+                    "cacheSavingsUsd": round(direct_savings_usd, 4),
+                    "subagentCount": active_subagents,
+                    "models": model_set,
+                    "kanbanTask": sid_to_kanban.get(sid),
+                }
+            )
+
+        sessions.sort(key=lambda s: (s["treeCostUsd"], s["directCostUsd"]), reverse=True)
+        cached_sessions = sessions
+        store._lru_put(store._analytics_cache, ck, cached_sessions, MAX_ANALYTICS_CACHE)
+
+    total = len(cached_sessions)
+    offset = filters["offset"]
+    limit = filters["limit"]
+    page = cached_sessions[offset : offset + limit]
+    return {
+        "filters": filters,
+        "usdToCny": store.pricing.get_fx_rate(),
+        "total": total,
+        "hasMore": (offset + len(page)) < total,
+        "sessions": page,
+    }

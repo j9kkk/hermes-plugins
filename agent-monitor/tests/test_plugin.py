@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
 import sqlite3
 import sys
 import threading
@@ -11,7 +12,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-PLUGIN_DIR = Path(__file__).resolve().parent.parent
+PLUGIN_DIR = Path(os.environ.get("AGENT_MONITOR_TEST_PLUGIN_DIR") or Path(__file__).resolve().parent.parent).resolve()
 
 
 def _load_module(name: str, path: Path):
@@ -50,7 +51,11 @@ def test_manifests_are_consistent():
     assert (PLUGIN_DIR / "dashboard" / dash_manifest["api"]).is_file()
     assert (PLUGIN_DIR / "dashboard" / dash_manifest["entry"]).is_file()
     assert (PLUGIN_DIR / "desktop" / "plugin.js").is_file()
-    assert (PLUGIN_DIR / "agent_monitor_core" / "__init__.py").is_file()
+    assert (PLUGIN_DIR / "dashboard" / "__init__.py").is_file()
+    assert (PLUGIN_DIR / "dashboard" / "_build_meta.py").is_file()
+    assert (PLUGIN_DIR / "dashboard" / "agent_monitor_core" / "__init__.py").is_file()
+    assert not (PLUGIN_DIR / "agent_monitor_core").exists(), "Obsolete root agent_monitor_core/ must not exist"
+    assert (PLUGIN_DIR / "pyproject.toml").is_file()
     assert plugin_manifest.get("manifest_version") == 2
     assert plugin_manifest.get("requires_hermes")
     assert (PLUGIN_DIR / "assets" / "banner.webp").is_file()
@@ -94,7 +99,8 @@ def test_extract_tokens_handles_five_buckets():
     assert tok["cache_write"] == 25
     assert tok["cache_total"] == 425
     assert tok["reasoning"] == 15
-    assert tok["total"] == 590
+    # When raw total_tokens (575) already equals input+output+cache_read+cache_write, reasoning is included in output (no double count)
+    assert tok["total"] == 575
 
     full_hit = mod._extract_tokens(
         {
@@ -246,7 +252,7 @@ def _create_synthetic_hermes_home(root: Path) -> None:
 def test_embedded_core_import_queries_and_approvals(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore
+    from dashboard.agent_monitor_core import TelemetryStore
 
     hermes_home = tmp_path / "hermes_home"
     data_dir = tmp_path / "monitor_data"
@@ -403,7 +409,7 @@ def test_embedded_dashboard_api_works_without_external_server(tmp_path: Path, mo
 def test_facets_and_top_workspaces_only_include_projects(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore
+    from dashboard.agent_monitor_core import TelemetryStore
 
     hermes_home = tmp_path / "hermes_home"
     data_dir = tmp_path / "monitor_data"
@@ -451,8 +457,8 @@ def test_facets_and_top_workspaces_only_include_projects(tmp_path: Path):
 def test_project_resolution_arbitrary_git_repo_and_windows_paths(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore, normalize_workspace
-    from agent_monitor_core.projects import extract_project_from_git_root, is_non_project_path
+    from dashboard.agent_monitor_core import TelemetryStore, normalize_workspace
+    from dashboard.agent_monitor_core.projects import extract_project_from_git_root, is_non_project_path
 
     # Windows home & temp paths must not be classified as projects
     assert is_non_project_path("C:/Users/alice") is True
@@ -522,7 +528,7 @@ def test_project_resolution_arbitrary_git_repo_and_windows_paths(tmp_path: Path)
 def test_config_precedence_env_over_hermes_settings_and_no_config_json(tmp_path: Path, monkeypatch):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core.config import load_effective_config
+    from dashboard.agent_monitor_core.config import load_effective_config
 
     assert not (PLUGIN_DIR / "config.json").exists(), "Legacy config.json must be removed"
 
@@ -556,7 +562,7 @@ def test_config_precedence_env_over_hermes_settings_and_no_config_json(tmp_path:
 def test_recalculate_costs_preserves_unmatched_model_cost(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore
+    from dashboard.agent_monitor_core import TelemetryStore
 
     hermes_home = tmp_path / "recalc_hermes"
     hermes_home.mkdir()
@@ -611,7 +617,7 @@ def test_recalculate_costs_preserves_unmatched_model_cost(tmp_path: Path):
 def test_mainstream_models_pricing_coverage(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core.pricing import PricingEngine
+    from dashboard.agent_monitor_core.pricing import PricingEngine
 
     engine = PricingEngine(tmp_path / "pricing_data")
     for model_id in (
@@ -674,7 +680,7 @@ def test_live_hooks_profile_agent_and_runtime_events(tmp_path: Path, monkeypatch
 
 def test_no_personal_hardcodes_in_core():
     forbidden = ("nebulashell", "iphotoer", "dotamoment", "shapedesigner", "Open Design/namespaces", "t3-scratch")
-    for py_file in (PLUGIN_DIR / "agent_monitor_core").glob("*.py"):
+    for py_file in (PLUGIN_DIR / "dashboard" / "agent_monitor_core").glob("*.py"):
         text = py_file.read_text(encoding="utf-8")
         for token in forbidden:
             assert token not in text, f"Found personal hardcode {token!r} in {py_file.name}"
@@ -761,7 +767,7 @@ def test_v160_live_pulse_kanban_and_session_badges_api(tmp_path: Path, monkeypat
 def test_event_bridge_throttling_and_immediate_approvals(monkeypatch):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import events
+    from dashboard.agent_monitor_core import events
 
     events.reset_throttle_state()
     emitted: list[tuple[str, str, dict]] = []
@@ -791,11 +797,11 @@ def test_event_bridge_throttling_and_immediate_approvals(monkeypatch):
 def test_v170_dynamic_vendors_and_zero_telemetry_db(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    import agent_monitor_core
-    from agent_monitor_core import TelemetryStore, resolve_vendor
+    from dashboard import agent_monitor_core
+    from dashboard.agent_monitor_core import TelemetryStore, resolve_vendor
 
     # Deprecated legacy modules/aliases must stay removed
-    assert not (PLUGIN_DIR / "agent_monitor_core" / "importers.py").exists()
+    assert not (PLUGIN_DIR / "dashboard" / "agent_monitor_core" / "importers.py").exists()
     assert not hasattr(agent_monitor_core, "sync_all_hermes_data")
     assert not hasattr(agent_monitor_core, "normalize_provider")
 
@@ -831,7 +837,7 @@ def test_v170_dynamic_vendors_and_zero_telemetry_db(tmp_path: Path):
 def test_v170_raw_smu_full_pk_no_collision_and_no_tools_duplication(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore
+    from dashboard.agent_monitor_core import TelemetryStore
 
     hermes_home = tmp_path / "hermes_pk"
     hermes_home.mkdir()
@@ -893,7 +899,7 @@ def test_v170_raw_smu_full_pk_no_collision_and_no_tools_duplication(tmp_path: Pa
 def test_v161_expire_approval_ttl_cache_and_pruning(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore
+    from dashboard.agent_monitor_core import TelemetryStore
 
     hermes_home = tmp_path / "ttl_hermes"
     _create_synthetic_hermes_home(hermes_home)
@@ -949,29 +955,38 @@ def test_zero_network_and_zero_os_hardware_probes(tmp_path: Path):
         "ctypes",
         "platform",
     }
+    # pricing_sync.py is the sole opt-in operator-triggered sync module and may use stdlib urllib/http.client (pinned-IP SSRF) only
+    sync_allowed_stdlib = {"urllib", "urllib.request", "urllib.parse", "urllib.error", "http", "http.client"}
     py_files = [
         PLUGIN_DIR / "__init__.py",
+        PLUGIN_DIR / "dashboard" / "__init__.py",
+        PLUGIN_DIR / "dashboard" / "_build_meta.py",
         PLUGIN_DIR / "dashboard" / "plugin_api.py",
-        *sorted((PLUGIN_DIR / "agent_monitor_core").glob("*.py")),
+        *sorted((PLUGIN_DIR / "dashboard" / "agent_monitor_core").glob("*.py")),
     ]
     for path in py_files:
+        file_forbidden = (
+            forbidden_modules - sync_allowed_stdlib
+            if path.name == "pricing_sync.py"
+            else forbidden_modules
+        )
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     root_mod = alias.name.split(".")[0]
-                    assert alias.name not in forbidden_modules and root_mod not in forbidden_modules, (
+                    assert alias.name not in file_forbidden and root_mod not in file_forbidden, (
                         f"Forbidden import {alias.name!r} in {path.name}"
                     )
             elif isinstance(node, ast.ImportFrom) and node.module:
                 root_mod = node.module.split(".")[0]
-                assert node.module not in forbidden_modules and root_mod not in forbidden_modules, (
+                assert node.module not in file_forbidden and root_mod not in file_forbidden, (
                     f"Forbidden from-import {node.module!r} in {path.name}"
                 )
 
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import TelemetryStore
+    from dashboard.agent_monitor_core import TelemetryStore
 
     store = TelemetryStore(tmp_path / "clean_store", hermes_home=tmp_path / "empty_hermes")
     try:
@@ -985,17 +1000,18 @@ def test_zero_network_and_zero_os_hardware_probes(tmp_path: Path):
 def test_v171_pricing_local_zero_and_edge_models(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core.pricing import PricingEngine, resolve_vendor
+    from dashboard.agent_monitor_core.pricing import PricingEngine, resolve_vendor
 
     engine = PricingEngine(tmp_path / "pricing_v171")
 
-    # 1. LOCAL endpoints must always resolve to LOCAL and $0.00 cost + $0.00 cache savings
+    # 1. Explicit LOCAL inference endpoints must always resolve to LOCAL and $0.00 cost + $0.00 cache savings;
+    #    proprietary cloud models routed through ambiguous localhost reverse proxies preserve true cloud vendor.
     local_cases = [
         ("claude-sonnet-4-5", "custom", "http://localhost:11434/v1"),
-        ("gpt-5", "custom", "http://127.0.0.1:8000/v1"),
+        ("llama3.2", "custom", "http://127.0.0.1:8000/v1"),
         ("deepseek-v3", "custom", "http://[::1]:1234/v1"),
         ("qwen3-coder", "custom", "http://host.docker.internal:11434/v1"),
-        ("gemini-2.5-pro", "custom", "http://workstation.local:8080/v1"),
+        ("qwen3:32b", "custom", "http://workstation.local:8080/v1"),
         ("ollama/qwen3-coder:32b", "custom", ""),
         ("llama3.2", "lmstudio", ""),
     ]
@@ -1012,6 +1028,8 @@ def test_v171_pricing_local_zero_and_edge_models(tmp_path: Path):
         assert cost["isLocal"] is True
         assert cost["costUsd"] == 0.0
         assert cost["cacheSavingsUsd"] == 0.0
+    assert resolve_vendor("gpt-5", "custom", "http://127.0.0.1:8000/v1") == "OPENAI"
+    assert resolve_vendor("gemini-2.5-pro", "custom", "http://workstation.local:8080/v1") == "GOOGLE"
 
     # 2. grok-4-fast must not be hijacked by grok-4
     grok_fast = engine.resolve_rate("grok-4-fast")
@@ -1036,7 +1054,7 @@ def test_v171_pricing_local_zero_and_edge_models(tmp_path: Path):
 def test_v171_bounded_connectors_zero_smu_and_cross_profile_sid_isolation(tmp_path: Path):
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
-    from agent_monitor_core import CANONICAL_CONNECTORS, TelemetryStore, classify_connector
+    from dashboard.agent_monitor_core import CANONICAL_CONNECTORS, TelemetryStore, classify_connector
 
     # 1. classify_connector is strictly bounded to the 18 canonical connectors
     assert len(CANONICAL_CONNECTORS) == 18
@@ -1194,10 +1212,12 @@ def test_v171_approval_safety_and_api_version_handshake(tmp_path: Path, monkeypa
     if str(PLUGIN_DIR) not in sys.path:
         sys.path.insert(0, str(PLUGIN_DIR))
     import pytest
-    from agent_monitor_core import API_VERSION, PLUGIN_VERSION, TelemetryStore
+    from dashboard.agent_monitor_core import API_VERSION, PLUGIN_VERSION, TelemetryStore
 
+    plugin_manifest = _load_plugin_manifest()
+    expected_version = plugin_manifest["version"]
     assert API_VERSION == 2
-    assert PLUGIN_VERSION == "1.7.1"
+    assert PLUGIN_VERSION == expected_version
 
     hermes_home = tmp_path / "hermes_handshake"
     data_dir = tmp_path / "data_handshake"
@@ -1222,7 +1242,7 @@ def test_v171_approval_safety_and_api_version_handshake(tmp_path: Path, monkeypa
     finally:
         store.close()
 
-    # 2. HTTP-level handshake (apiVersion: 2 / pluginVersion: "1.7.1") & 400 on invalid approval decision
+    # 2. HTTP-level handshake (apiVersion: 2 / pluginVersion) & 400 on invalid approval decision
     monkeypatch.setenv("HERMES_HOME", str(hermes_home))
     monkeypatch.setenv("AGENT_MONITOR_DATA_DIR", str(data_dir))
     monkeypatch.delenv("AGENT_MONITOR_URL", raising=False)
@@ -1271,12 +1291,12 @@ def test_v171_approval_safety_and_api_version_handshake(tmp_path: Path, monkeypa
             code, data = await _call("GET", ep, query)
             assert code == 200, f"{ep} returned {code}: {data}"
             assert data.get("apiVersion") == 2, f"{ep} missing apiVersion=2"
-            assert data.get("pluginVersion") == "1.7.1", f"{ep} pluginVersion mismatch: {data.get('pluginVersion')}"
+            assert data.get("pluginVersion") == expected_version, f"{ep} pluginVersion mismatch: {data.get('pluginVersion')}"
 
         code, put_res = await _call("PUT", "/settings", body=json.dumps({"approval_mode": "observe"}).encode("utf-8"))
         assert code == 200
         assert put_res.get("apiVersion") == 2
-        assert put_res.get("pluginVersion") == "1.7.1"
+        assert put_res.get("pluginVersion") == expected_version
 
         # Invalid approval decision returns HTTP 400
         code, bad_dec = await _call(
@@ -1288,3 +1308,252 @@ def test_v171_approval_safety_and_api_version_handshake(tmp_path: Path, monkeypa
         assert bad_dec.get("ok") is False
 
     asyncio.run(_run())
+
+
+def test_hot_reload_digest_module_tracking_and_same_second_meta(tmp_path: Path):
+    import os
+    import re
+    import shutil
+    import pytest
+
+    plugins_revision = pytest.importorskip("hermes_cli.plugins_revision")
+    remount_mod = pytest.importorskip("hermes_cli.web_server_plugin_remount")
+    source_digest = plugins_revision.source_digest
+    api_module_names = remount_mod.api_module_names
+
+    pdir = tmp_path / "agent_monitor_hot"
+    shutil.copytree(PLUGIN_DIR, pdir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "tests"))
+    dash = pdir / "dashboard"
+    mod_name = "hermes_dashboard_plugin_am_hot_test"
+
+    def _mount():
+        spec = importlib.util.spec_from_file_location(mod_name, dash / "plugin_api.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _evict():
+        for name in api_module_names("am_hot_test", dash):
+            sys.modules.pop(name, None)
+
+    try:
+        m1 = _mount()
+        tracked = api_module_names("am_hot_test", dash)
+        assert mod_name in tracked
+        assert f"{mod_name}_core" in tracked
+        assert len(tracked) >= 10
+        assert not any(k == "agent_monitor_core" or k.startswith("agent_monitor_core.") for k in sys.modules)
+
+        d1 = source_digest(dash)
+        u1, b1 = m1.SERVER_UI_BUILD, m1.BACKEND_BUILD
+        assert re.fullmatch(r"[0-9a-f]{12}", u1)
+        assert re.fullmatch(r"[0-9a-f]{12}", b1)
+
+        # Same-second, fixed-size _build_meta.py update must bypass .pyc caching and update SERVER_UI_BUILD only
+        meta_path = dash / "_build_meta.py"
+        st_before = meta_path.stat()
+        new_ui_build = "000000000000" if u1 != "000000000000" else "ffffffffffff"
+        meta_path.write_text(meta_path.read_text(encoding="utf-8").replace(u1, new_ui_build, 1), encoding="utf-8")
+        os.utime(meta_path, (st_before.st_atime, st_before.st_mtime))
+        assert meta_path.stat().st_size == st_before.st_size
+
+        _evict()
+        m2 = _mount()
+        d2 = source_digest(dash)
+        assert d2 != d1
+        assert m2.SERVER_UI_BUILD == new_ui_build
+        assert m2.BACKEND_BUILD == b1
+
+        # Core edit under dashboard/agent_monitor_core updates BACKEND_BUILD & source_digest without changing SERVER_UI_BUILD
+        paths_py = dash / "agent_monitor_core" / "paths.py"
+        paths_py.write_text(paths_py.read_text(encoding="utf-8") + "\n# hot reload test\n", encoding="utf-8")
+        _evict()
+        m3 = _mount()
+        assert source_digest(dash) != d2
+        assert m3.BACKEND_BUILD != b1
+        assert m3.SERVER_UI_BUILD == new_ui_build
+    finally:
+        _evict()
+
+
+def test_hot_reload_rollback_on_syntax_error(tmp_path: Path):
+    import shutil
+    import pytest
+
+    pdir = tmp_path / "agent_monitor_rollback"
+    shutil.copytree(PLUGIN_DIR, pdir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "tests"))
+    dash = pdir / "dashboard"
+
+    # Mount a healthy baseline first
+    good_name = "hermes_dashboard_plugin_am_rb_good"
+    spec_good = importlib.util.spec_from_file_location(good_name, dash / "plugin_api.py")
+    assert spec_good and spec_good.loader
+    good_mod = importlib.util.module_from_spec(spec_good)
+    sys.modules[good_name] = good_mod
+    spec_good.loader.exec_module(good_mod)
+
+    # Inject SyntaxError into core and attempt staged load under a new name
+    (dash / "agent_monitor_core" / "paths.py").write_text("def broken(:\n", encoding="utf-8")
+    bad_name = "hermes_dashboard_plugin_am_rb_bad"
+    try:
+        spec_bad = importlib.util.spec_from_file_location(bad_name, dash / "plugin_api.py")
+        assert spec_bad and spec_bad.loader
+        bad_mod = importlib.util.module_from_spec(spec_bad)
+        sys.modules[bad_name] = bad_mod
+        with pytest.raises(SyntaxError):
+            spec_bad.loader.exec_module(bad_mod)
+        # Failed staged load must not leave leaked core submodules behind
+        assert not any(k == f"{bad_name}_core" or k.startswith(f"{bad_name}_core.") for k in sys.modules)
+        # Healthy module remains completely functional
+        assert good_mod.API_VERSION == 2
+    finally:
+        for k in list(sys.modules):
+            if k.startswith(good_name) or k.startswith(bad_name):
+                sys.modules.pop(k, None)
+
+
+def test_on_unload_teardown_and_inflight_gate_survival(tmp_path: Path):
+    data_dir = tmp_path / "unload_data"
+    mod = _load_module("agent_monitor_unload_test", PLUGIN_DIR / "__init__.py")
+    unload_cbs: list = []
+
+    class DummyCtx:
+        def register_hook(self, name: str, fn):
+            assert callable(fn)
+
+        def on_unload(self, cb):
+            unload_cbs.append(cb)
+
+    mod.register(DummyCtx())
+    assert len(unload_cbs) == 1
+
+    # Start background writer and verify clean thread shutdown on unload
+    mod._emit("trace", {"id": "t-unload-1", "action": "done", "message": "ok"})
+    time.sleep(0.05)
+
+    # Hold an in-flight runtime store (simulating 26s gate wait_for_approval) across teardown
+    gate_started = threading.Event()
+    release_gate = threading.Event()
+    gate_result: dict = {}
+
+    def _inflight_gate():
+        with mod._use_runtime_store({"data_dir": str(data_dir)}) as rt:
+            ask = rt.create_approval({"status": "ASK", "title": "rm -rf /tmp/gate", "model": "gpt-5", "provider": "OPENAI"})
+            gate_result["tid"] = ask["id"]
+            gate_started.set()
+            release_gate.wait(timeout=3.0)
+            gate_result["out"] = rt.wait_for_approval(ask["id"], timeout_ms=2000, poll_interval=0.05)
+
+    t = threading.Thread(target=_inflight_gate)
+    t.start()
+    assert gate_started.wait(timeout=3.0)
+
+    # Unload while gate approval is still in-flight
+    unload_cbs[0]()
+    assert mod._unloaded is True
+    assert mod._runtime_holder is None
+
+    # Approve via a separate store connection; in-flight waiter must still complete cleanly
+    from dashboard.agent_monitor_core.runtime_state import RuntimeStateStore
+
+    other = RuntimeStateStore(str(data_dir))
+    try:
+        other.decide_approval(gate_result["tid"], "approve", "ok")
+    finally:
+        other.close()
+
+    release_gate.set()
+    t.join(timeout=3.0)
+    assert gate_result["out"]["decision"] == "approve"
+
+    # Post-unload temporary store must close deterministically and not repopulate global holder
+    h = mod._acquire_runtime_holder({"data_dir": str(data_dir)})
+    assert h.retired is True and mod._runtime_holder is None
+    mod._release_runtime_holder(h)
+    assert h.closed is True
+
+    # No lingering writer thread from this module
+    alive_writers = [th for th in threading.enumerate() if th.name == "agent-monitor-writer" and th.is_alive()]
+    assert len(alive_writers) == 0
+
+
+def test_runtime_meta_endpoints_match_build_meta(tmp_path: Path, monkeypatch):
+    import ast
+    import re
+
+    hermes_home = tmp_path / "hermes_meta"
+    data_dir = tmp_path / "data_meta"
+    _create_synthetic_hermes_home(hermes_home)
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.setenv("AGENT_MONITOR_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("AGENT_MONITOR_URL", raising=False)
+
+    meta_tree = ast.parse((PLUGIN_DIR / "dashboard" / "_build_meta.py").read_text(encoding="utf-8"))
+    meta_vals = {
+        n.targets[0].id: ast.literal_eval(n.value)
+        for n in meta_tree.body
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+    }
+    expected_ver = meta_vals["PLUGIN_VERSION"]
+    expected_ui_build = meta_vals["SERVER_UI_BUILD"]
+    assert re.fullmatch(r"[0-9a-f]{12}", expected_ui_build)
+
+    api = _load_module("hermes_dashboard_plugin_meta_ep_test", PLUGIN_DIR / "dashboard" / "plugin_api.py")
+    app = FastAPI()
+    app.include_router(api.router)
+
+    async def _call(method: str, path: str, query: str = "", body: bytes = b"") -> tuple[int, dict]:
+        status_holder: list[int] = []
+        chunks: list[bytes] = []
+
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                status_holder.append(message["status"])
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("utf-8"),
+            "query_string": query.encode("utf-8"),
+            "headers": [(b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 9119),
+        }
+        await app(scope, receive, send)
+        raw = b"".join(chunks).decode("utf-8")
+        return status_holder[0], json.loads(raw) if raw else {}
+
+    async def _run():
+        checks = [
+            ("GET", "/health", "", b""),
+            ("GET", "/live-pulse", "", b""),
+            ("GET", "/query", "range=all", b""),
+            ("GET", "/settings", "", b""),
+            ("PUT", "/settings", "", json.dumps({"approval_mode": "observe"}).encode("utf-8")),
+        ]
+        for method, ep, qs, body in checks:
+            code, data = await _call(method, ep, qs, body)
+            assert code == 200, f"{method} {ep} failed: {code} {data}"
+            assert data["pluginVersion"] == expected_ver
+            assert data["apiVersion"] == 2
+            assert re.fullmatch(r"[0-9a-f]{12}", data["backendBuild"])
+            assert data["serverUiBuild"] == expected_ui_build
+            assert isinstance(data["loadedAt"], int) and data["loadedAt"] > 0
+
+    try:
+        asyncio.run(_run())
+    finally:
+        for k in list(sys.modules):
+            if k.startswith("hermes_dashboard_plugin_meta_ep_test"):
+                sys.modules.pop(k, None)

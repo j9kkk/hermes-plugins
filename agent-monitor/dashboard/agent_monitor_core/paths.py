@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-PLUGIN_VERSION = "1.7.1"
+PLUGIN_VERSION = "1.8.0"
 API_VERSION = 2
 
 NON_PROJECT_NAMES: frozenset[str] = frozenset(
@@ -67,9 +67,9 @@ TMP_PATH_RE = re.compile(
     r"^(?:(?:[a-zA-Z]:)?/(?:private/)?tmp(?:/|$)|/var/folders(?:/|$)|[a-zA-Z]:/(?:Windows/)?Temp(?:/|$)|.*/AppData/Local/Temp(?:/|$))",
     re.IGNORECASE,
 )
-HOME_PATH_RE = re.compile(r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+$", re.IGNORECASE)
+HOME_PATH_RE = re.compile(r"^(?:(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+|/root)$", re.IGNORECASE)
 PROJ_ROOT_RE = re.compile(
-    r"^(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)$",
+    r"^(?:(?:[a-zA-Z]:)?/(?:home|Users)/[^/]+|/root)/(?:project|projects|work|workspace|workspaces|repo|repos|code|dev|src|git|github|gitlab)$",
     re.IGNORECASE,
 )
 HERMES_DIR_RE = re.compile(r"/\.hermes(?:/.*)?$", re.IGNORECASE)
@@ -87,7 +87,7 @@ DRIVE_ROOT_RE = re.compile(r"^[a-zA-Z]:/?$")
 
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u200b-\u200d\ufeff]+")
 _SYSTEM_TAG_BLOCK_RE = re.compile(
-    r"<(?:system|system_message|system-reminder|developer)[^>]*>[\s\S]*?</(?:system|system_message|system-reminder|developer)>",
+    r"<(system|system_message|system-reminder|developer)(?:\s[^>]*)?>[\s\S]{0,4096}?</\1>",
     re.IGNORECASE,
 )
 _ASYNC_DELEGATION_RE = re.compile(
@@ -99,7 +99,10 @@ _SYSTEM_BRACKET_RE = re.compile(
     re.IGNORECASE,
 )
 _AT_FILE_RE = re.compile(r"@file:([^\s,;]+)", re.IGNORECASE)
-_HERMES_ATTACH_PATH_RE = re.compile(r"(?:(?:[a-zA-Z]:)?[^\s]*)?\.hermes/attachments/([^\s,;]+)", re.IGNORECASE)
+_HERMES_ATTACH_PATH_RE = re.compile(
+    r"(?:^|(?<=[\s,;]))[^\s,;]*\.hermes/attachments/([^\s,;]+)",
+    re.IGNORECASE,
+)
 _HOME_SENTINEL_SUFFIX_RE = re.compile(r"\s*\((?:~home|~tmp|~hermes|~profile:[^)]+)\)\s*$", re.IGNORECASE)
 
 
@@ -115,9 +118,19 @@ def safe_float(val: Any, default: float = 0.0) -> float:
 
 
 def safe_int(val: Any, default: int = 0) -> int:
-    """Parse finite int; returns ``default`` on NaN, Inf, None, or invalid types."""
+    """Parse finite int without float precision loss for large ints."""
     if isinstance(val, bool):
         return default
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return default
+        try:
+            return int(s)
+        except ValueError:
+            pass
     try:
         n = float(val)
         return int(round(n)) if math.isfinite(n) else default
@@ -141,8 +154,14 @@ def resolve_data_dir(
     data_dir: Optional[str | Path] = None,
     hermes_home: Optional[str | Path] = None,
 ) -> Path:
-    """Resolve persistent storage directory for pricing.json, settings.json & runtime.db."""
-    explicit = str(data_dir or os.getenv("AGENT_MONITOR_DATA_DIR") or "").strip()
+    """Resolve persistent storage directory for pricing.json, settings.json & runtime.db.
+
+    Priority matches ``config.py``: ``AGENT_MONITOR_DATA_DIR`` env > ``data_dir`` > default.
+    """
+    env_dir = os.getenv("AGENT_MONITOR_DATA_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    explicit = str(data_dir or "").strip()
     if explicit:
         return Path(explicit).expanduser()
     return resolve_hermes_root(hermes_home) / "agent-monitor"
@@ -239,8 +258,9 @@ def sanitize_session_title(
     limit: int = 100,
 ) -> str:
     """Clean raw Hermes session titles for operator display (no internal noise or raw sentinels)."""
-    text = str(raw_title or "")
-    text = _SYSTEM_TAG_BLOCK_RE.sub(" ", text)
+    text = str(raw_title or "")[:4096]
+    if "<" in text and "</" in text:
+        text = _SYSTEM_TAG_BLOCK_RE.sub(" ", text)
     text = _CTRL_CHARS_RE.sub(" ", text)
     text = " ".join(text.split()).strip()
 
