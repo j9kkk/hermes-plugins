@@ -2,6 +2,16 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.8.2] - 2026-12-28
+
+### Multi-Profile Gateway Isolation & Full-Command Disclosure
+- **Context-Local `get_hermes_home()` Resolution (`paths.py`, `config.py`, `projects.py`, `__init__.py`, `plugin_api.py`)**:
+  - Updated `resolve_active_profile_home()`, `resolve_hermes_root()`, `detect_active_profile_name()`, and `resolve_data_dir()` to resolve `hermes_constants.get_hermes_home()` dynamically instead of relying on process-wide `HERMES_HOME`.
+  - Resolved `get_hermes_home()` inside every lifecycle hook and every FastAPI route handler, capturing the active profile's target `data_dir` and retention window synchronously before background writer enqueueing and maintaining per-profile config/store/session/approval caches so multiple profiles running on one Hermes gateway keep settings, audit logs, and command approvals strictly isolated.
+  - Added end-to-end two-profile-on-one-gateway isolation tests covering hooks, background writer, guard policy enforcement, settings, analytics, and approval decisions.
+- **Full-Command Handling Disclosure (`catalog.yaml`, `README.md`, `07-surfaces.js`)**:
+  - Explicitly disclosed that full verbatim shell commands (up to 16 KiB) for pending `gate` approvals and native approval mirrors are stored locally in `<active_profile_home>/agent-monitor/runtime.db`, broadcast over Hermes's plugin event bus (`plugin.agent-monitor.approval.pending`) to connected clients, and shown in local Desktop OS notifications (`ctx.os.notify`); added active-profile filtering on Desktop OS approval notifications.
+
 ## [1.8.1] - 2026-12-28
 
 ### Profile Isolation, Approval Transparency & Desktop Shell Compliance

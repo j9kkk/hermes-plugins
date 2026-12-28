@@ -22,6 +22,7 @@ import os
 import sys
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -181,20 +182,19 @@ def _runtime_meta() -> dict[str, Any]:
 log = logging.getLogger(__name__)
 router = APIRouter()
 
+_MAX_PROFILE_CACHES = 32
+
 _store_lock = threading.Lock()
+_stores: OrderedDict[tuple[Path, Path], TelemetryStore] = OrderedDict()
 _store_instance: Optional[TelemetryStore] = None
-_store_data_dir: Optional[Path] = None
-_store_hermes_root: Optional[Path] = None
 
 _prune_lock = threading.Lock()
-_last_prune_at: Optional[float] = None
-_prune_running = False
+_last_prune_by_dir: dict[Path, float] = {}
+_prune_running_dirs: set[Path] = set()
 _PRUNE_INTERVAL_SEC = 6 * 3600.0
 
 _cfg_cache_lock = threading.Lock()
-_cfg_cache_key: Optional[tuple[Any, ...]] = None
-_cfg_cache_resolved_dir: Optional[Path] = None
-_cfg_cache_resolved_sig: Optional[tuple[int, int]] = None
+_cfg_caches: OrderedDict[str, tuple[tuple[Any, ...], Path, tuple[int, int], dict[str, Any]]] = OrderedDict()
 _cfg_cache_val: Optional[dict[str, Any]] = None
 
 
@@ -206,100 +206,110 @@ def _file_stat_sig(path: Path) -> tuple[int, int]:
         return (-1, -1)
 
 
-def _compute_config_cache_key() -> tuple[Any, ...]:
-    hermes_home_env = os.getenv("HERMES_HOME", "").strip()
+def _compute_config_cache_key(profile_home: Path) -> tuple[Any, ...]:
     env_data_dir = os.getenv("AGENT_MONITOR_DATA_DIR", "").strip()
     env_mode = os.getenv("AGENT_MONITOR_APPROVAL_MODE", "").strip().lower()
-    profile_home = resolve_active_profile_home()
     config_yaml = profile_home / "config.yaml"
-    active_dir = resolve_data_dir()
+    active_dir = resolve_data_dir(hermes_home=profile_home)
     settings_json = active_dir / "settings.json"
     return (
-        hermes_home_env,
+        str(profile_home),
         env_data_dir,
         env_mode,
-        str(profile_home),
         _file_stat_sig(config_yaml),
         str(settings_json),
         _file_stat_sig(settings_json),
     )
 
 
-def _invalidate_config_cache() -> None:
-    global _cfg_cache_key, _cfg_cache_resolved_dir, _cfg_cache_resolved_sig, _cfg_cache_val
+def _invalidate_config_cache(profile_home: Optional[Path] = None) -> None:
+    global _cfg_cache_val
     with _cfg_cache_lock:
-        _cfg_cache_key = None
-        _cfg_cache_resolved_dir = None
-        _cfg_cache_resolved_sig = None
-        _cfg_cache_val = None
+        if profile_home is None:
+            _cfg_caches.clear()
+            _cfg_cache_val = None
+        else:
+            _cfg_caches.pop(str(profile_home), None)
+            if not _cfg_caches:
+                _cfg_cache_val = None
 
 
-def _load_plugin_config() -> dict[str, Any]:
-    global _cfg_cache_key, _cfg_cache_resolved_dir, _cfg_cache_resolved_sig, _cfg_cache_val
-    key = _compute_config_cache_key()
+def _load_plugin_config(hermes_home: Optional[str | Path] = None) -> dict[str, Any]:
+    global _cfg_cache_val
+    profile_home = resolve_active_profile_home(hermes_home)
+    cache_id = str(profile_home)
+    key = _compute_config_cache_key(profile_home)
     with _cfg_cache_lock:
-        if _cfg_cache_key == key and _cfg_cache_val is not None:
-            if _cfg_cache_resolved_dir is None or _file_stat_sig(_cfg_cache_resolved_dir / "settings.json") == _cfg_cache_resolved_sig:
-                return _cfg_cache_val
-    cfg = load_effective_config()
-    resolved_dir = resolve_data_dir(cfg.get("data_dir"))
+        cached = _cfg_caches.get(cache_id)
+        if cached is not None:
+            c_key, c_dir, c_sig, c_val = cached
+            if c_key == key and _file_stat_sig(c_dir / "settings.json") == c_sig:
+                _cfg_caches.move_to_end(cache_id)
+                _cfg_cache_val = c_val
+                return c_val
+    cfg = load_effective_config(hermes_home=profile_home)
+    resolved_dir = resolve_data_dir(cfg.get("data_dir"), hermes_home=profile_home)
     resolved_sig = _file_stat_sig(resolved_dir / "settings.json")
     with _cfg_cache_lock:
-        _cfg_cache_key = key
-        _cfg_cache_resolved_dir = resolved_dir
-        _cfg_cache_resolved_sig = resolved_sig
+        _cfg_caches[cache_id] = (key, resolved_dir, resolved_sig, cfg)
+        _cfg_caches.move_to_end(cache_id)
+        while len(_cfg_caches) > _MAX_PROFILE_CACHES:
+            _cfg_caches.popitem(last=False)
         _cfg_cache_val = cfg
     return cfg
 
 
-def _get_store() -> tuple[TelemetryStore, dict[str, Any]]:
-    global _store_instance, _store_data_dir, _store_hermes_root
-    cfg = _load_plugin_config()
-    target_dir = resolve_data_dir(cfg.get("data_dir"))
-    profile_home = resolve_active_profile_home()
+def _get_store(hermes_home: Optional[str | Path] = None) -> tuple[TelemetryStore, dict[str, Any]]:
+    """Resolve the active request's profile via ``get_hermes_home()`` and return its isolated store."""
+    global _store_instance
+    profile_home = resolve_active_profile_home(hermes_home)
+    cfg = _load_plugin_config(hermes_home=profile_home)
+    target_dir = resolve_data_dir(cfg.get("data_dir"), hermes_home=profile_home)
     include_all = bool(cfg.get("include_all_profiles", False))
+    store_key = (target_dir, profile_home)
     with _store_lock:
-        if (
-            _store_instance is not None
-            and _store_data_dir == target_dir
-            and _store_hermes_root == profile_home
-        ):
-            _store_instance.include_all_profiles = include_all
-            return _store_instance, cfg
+        existing = _stores.get(store_key)
+        if existing is not None:
+            existing.include_all_profiles = include_all
+            _stores.move_to_end(store_key)
+            _store_instance = existing
+            return existing, cfg
     new_store = TelemetryStore(
         target_dir,
         hermes_home=profile_home,
         include_all_profiles=include_all,
     )
     with _store_lock:
-        if (
-            _store_instance is not None
-            and _store_data_dir == target_dir
-            and _store_hermes_root == profile_home
-        ):
+        existing = _stores.get(store_key)
+        if existing is not None:
             new_store.close()
-            _store_instance.include_all_profiles = include_all
-            return _store_instance, cfg
-        # Replace without forcibly closing the previous store so any in-flight
-        # asyncio.to_thread callers finish cleanly; TelemetryStore's weakref
-        # finalizer closes runtime.db once all references drop.
+            existing.include_all_profiles = include_all
+            _stores.move_to_end(store_key)
+            _store_instance = existing
+            return existing, cfg
+        _stores[store_key] = new_store
+        _stores.move_to_end(store_key)
         _store_instance = new_store
-        _store_data_dir = target_dir
-        _store_hermes_root = profile_home
-        return _store_instance, cfg
+        while len(_stores) > _MAX_PROFILE_CACHES:
+            # Evict oldest store without forcibly closing while in-flight calls may finish;
+            # weakref finalizer closes runtime.db once references drop.
+            _stores.popitem(last=False)
+        return new_store, cfg
 
 
 def close_store() -> None:
-    """Explicitly close the cached TelemetryStore & clear config caches (safe for Hermes remount/unload)."""
-    global _store_instance, _store_data_dir, _store_hermes_root
-    old_store: Optional[TelemetryStore] = None
+    """Explicitly close all cached per-profile TelemetryStores & clear config caches."""
+    global _store_instance
+    old_stores: list[TelemetryStore] = []
     with _store_lock:
-        old_store = _store_instance
+        old_stores = list(_stores.values())
+        _stores.clear()
         _store_instance = None
-        _store_data_dir = None
-        _store_hermes_root = None
-    _invalidate_config_cache()
-    if old_store is not None:
+    _invalidate_config_cache(None)
+    with _prune_lock:
+        _last_prune_by_dir.clear()
+        _prune_running_dirs.clear()
+    for old_store in old_stores:
         try:
             old_store.clear_cache()
         except Exception as exc:
@@ -316,29 +326,29 @@ def shutdown() -> None:
 
 
 def _maybe_prune(store: TelemetryStore, cfg: dict[str, Any]) -> None:
-    """Schedule non-blocking background pruning of runtime.db when due."""
-    global _prune_running
+    """Schedule non-blocking per-profile background pruning of runtime.db when due."""
     retention_days = max(0, int(cfg.get("retention_days") or 0))
+    target_dir = store.data_dir
     now = time.monotonic()
     with _prune_lock:
-        if _prune_running:
+        if target_dir in _prune_running_dirs:
             return
-        if _last_prune_at is not None and (now - _last_prune_at) < _PRUNE_INTERVAL_SEC:
+        last_at = _last_prune_by_dir.get(target_dir)
+        if last_at is not None and (now - last_at) < _PRUNE_INTERVAL_SEC:
             return
-        _prune_running = True
+        _prune_running_dirs.add(target_dir)
 
     def _bg_prune() -> None:
-        global _last_prune_at, _prune_running
         try:
             # Even when retention_days == 0 (no age pruning), enforce ring-buffer caps in runtime.db
             store.prune_old_records(retention_days)
             with _prune_lock:
-                _last_prune_at = time.monotonic()
+                _last_prune_by_dir[target_dir] = time.monotonic()
         except Exception as exc:
             log.debug("Agent Monitor runtime log pruning skipped: %s", exc)
         finally:
             with _prune_lock:
-                _prune_running = False
+                _prune_running_dirs.discard(target_dir)
 
     threading.Thread(target=_bg_prune, name="agent-monitor-prune", daemon=True).start()
 
@@ -720,10 +730,10 @@ async def put_settings(request: Request) -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store, _ = _get_store()
         try:
-            updated = save_user_settings(patch, data_dir=store.data_dir)
+            updated = save_user_settings(patch, data_dir=store.data_dir, hermes_home=store.hermes_home)
         except ValueError as exc:
             return 400, {"ok": False, "error": str(exc)}
-        _invalidate_config_cache()
+        _invalidate_config_cache(store.hermes_home)
         with _store_lock:
             store.include_all_profiles = bool(updated.get("include_all_profiles", False))
         store.clear_cache()

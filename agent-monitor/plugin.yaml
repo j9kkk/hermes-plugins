@@ -2,7 +2,7 @@ manifest_version: 2
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: "1.8.1"
+version: "1.8.2"
 author: j9kkk
 license: MIT
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor

@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-from .paths import canonicalize_kebab, resolve_data_dir
+from .paths import canonicalize_kebab, resolve_active_profile_home, resolve_data_dir
 
 _UNSET = object()
 _settings_lock = threading.RLock()
@@ -84,8 +84,12 @@ _EDITABLE_SETTINGS_KEYS: tuple[str, ...] = (
 )
 
 
-def _read_hermes_settings(ctx: Any = None, plugin_id: str = "agent-monitor") -> dict[str, Any]:
-    """Read plugin settings from Hermes PluginContext or config.yaml (public API)."""
+def _read_hermes_settings(
+    ctx: Any = None,
+    plugin_id: str = "agent-monitor",
+    hermes_home: Optional[str | Path] = None,
+) -> dict[str, Any]:
+    """Read plugin settings for the active profile from Hermes PluginContext or config.yaml."""
     out: dict[str, Any] = {}
 
     if ctx is not None and callable(getattr(ctx, "get_config", None)):
@@ -98,6 +102,15 @@ def _read_hermes_settings(ctx: Any = None, plugin_id: str = "agent-monitor") -> 
                 out[key] = val
         if out:
             return out
+
+    # Only read Hermes's context-local config store when no conflicting explicit hermes_home was passed
+    if hermes_home is not None:
+        try:
+            active_now = resolve_active_profile_home()
+            if Path(hermes_home).expanduser() != active_now:
+                return out
+        except Exception:
+            pass
 
     try:
         from hermes_cli.config import load_config_readonly  # type: ignore[import-not-found]
@@ -341,8 +354,10 @@ def load_effective_config(
     ctx: Any = None,
     plugin_id: str = "agent-monitor",
     data_dir: Optional[str | Path] = None,
+    hermes_home: Optional[str | Path] = None,
 ) -> dict[str, Any]:
-    """Load merged, normalized configuration for Agent Monitor."""
+    """Load merged, normalized configuration for Agent Monitor scoped to the active profile."""
+    active_home = resolve_active_profile_home(hermes_home)
     cfg: dict[str, Any] = {
         **DEFAULT_PLUGIN_CONFIG,
         "high_risk_patterns": list(DEFAULT_HIGH_RISK_PATTERNS),
@@ -350,7 +365,7 @@ def load_effective_config(
         "ignored_workspaces": [],
     }
 
-    hermes_cfg = _read_hermes_settings(ctx=ctx, plugin_id=plugin_id)
+    hermes_cfg = _read_hermes_settings(ctx=ctx, plugin_id=plugin_id, hermes_home=active_home)
     for k, v in hermes_cfg.items():
         if v is None:
             continue
@@ -365,7 +380,7 @@ def load_effective_config(
     if data_dir is not None:
         settings_dir = Path(data_dir).expanduser()
     else:
-        settings_dir = resolve_data_dir(str(cfg.get("data_dir") or ""))
+        settings_dir = resolve_data_dir(str(cfg.get("data_dir") or ""), hermes_home=active_home)
 
     user_settings = _read_user_settings_file(settings_dir)
     for k, v in user_settings.items():
@@ -384,14 +399,16 @@ def _resolve_settings_target_dir(
     ctx: Any = None,
     plugin_id: str = "agent-monitor",
     data_dir: Optional[str | Path] = None,
+    hermes_home: Optional[str | Path] = None,
 ) -> Path:
     if data_dir is not None:
         return Path(data_dir).expanduser()
     env_data_dir = os.getenv("AGENT_MONITOR_DATA_DIR", "").strip()
     if env_data_dir:
         return Path(env_data_dir).expanduser()
-    hermes_cfg = _read_hermes_settings(ctx=ctx, plugin_id=plugin_id)
-    return resolve_data_dir(str(hermes_cfg.get("data_dir") or ""))
+    active_home = resolve_active_profile_home(hermes_home)
+    hermes_cfg = _read_hermes_settings(ctx=ctx, plugin_id=plugin_id, hermes_home=active_home)
+    return resolve_data_dir(str(hermes_cfg.get("data_dir") or ""), hermes_home=active_home)
 
 
 def save_user_settings(
@@ -400,6 +417,7 @@ def save_user_settings(
     data_dir: Optional[str | Path] = None,
     ctx: Any = None,
     plugin_id: str = "agent-monitor",
+    hermes_home: Optional[str | Path] = None,
 ) -> dict[str, Any]:
     """Validate and atomically persist ONLY user-overridden editable settings to ``<data_dir>/settings.json``.
 
@@ -410,11 +428,16 @@ def save_user_settings(
         raise ValueError("Settings payload must be a JSON object")
 
     explicit_dir = Path(data_dir).expanduser() if data_dir is not None else None
+    active_home = resolve_active_profile_home(hermes_home)
 
     with _settings_lock:
-        target_dir = _resolve_settings_target_dir(ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir)
+        target_dir = _resolve_settings_target_dir(
+            ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir, hermes_home=active_home
+        )
         existing_overrides = _read_user_settings_file(target_dir)
-        effective_before = load_effective_config(ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir)
+        effective_before = load_effective_config(
+            ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir, hermes_home=active_home
+        )
         next_overrides: dict[str, Any] = dict(existing_overrides)
 
         if "approval_mode" in patch and patch["approval_mode"] is not None:
@@ -500,7 +523,9 @@ def save_user_settings(
                     tmp_path.unlink()
                 except OSError:
                     pass
-        return load_effective_config(ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir)
+        return load_effective_config(
+            ctx=ctx, plugin_id=plugin_id, data_dir=explicit_dir, hermes_home=active_home
+        )
 
 
 def get_env_overrides() -> dict[str, str]:

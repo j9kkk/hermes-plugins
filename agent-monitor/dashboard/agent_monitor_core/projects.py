@@ -21,6 +21,7 @@ from .paths import (
     canonicalize_kebab,
     clean_posix_path,
     is_non_project_path,
+    resolve_active_profile_home,
 )
 from .sqlite_utils import discover_kanban_boards, discover_profile_homes, open_readonly_sqlite, table_exists
 
@@ -265,7 +266,7 @@ def load_hermes_project_registry(
     ignored_names: Optional[set[str] | list[str]] = None,
     include_all_profiles: bool = False,
 ) -> ProjectRegistry:
-    root = Path(hermes_home or os.getenv("HERMES_HOME") or (Path.home() / ".hermes")).expanduser()
+    root = resolve_active_profile_home(hermes_home)
     profile_homes = _discover_profile_homes(root, include_all_profiles=include_all_profiles)
     profile_names = {p.lower() for p, _ in profile_homes}
     alias_map = _normalize_aliases(aliases)

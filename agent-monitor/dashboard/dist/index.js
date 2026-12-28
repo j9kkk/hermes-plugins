@@ -2041,8 +2041,8 @@ const SCOPED_CSS = `
 
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
-const PLUGIN_VERSION = "1.8.1"
-const UI_BUILD = "544f3c7d9f04"
+const PLUGIN_VERSION = "1.8.2"
+const UI_BUILD = "92f095e34e65"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000

@@ -651,8 +651,8 @@ def test_live_hooks_profile_agent_and_runtime_events(tmp_path: Path, monkeypatch
 
     mod = _load_module("agent_monitor_hooks_profile_test", PLUGIN_DIR / "__init__.py")
     captured: list[tuple[str, dict]] = []
-    monkeypatch.setattr(mod, "_emit", lambda kind, payload: captured.append((kind, payload)))
-    monkeypatch.setattr(mod, "_write_runtime", lambda kind, payload, cfg=None: captured.append((kind, payload)) or {"record": {"id": "ask-test-1"}})
+    monkeypatch.setattr(mod, "_emit", lambda kind, payload, **kw: captured.append((kind, payload)))
+    monkeypatch.setattr(mod, "_write_runtime", lambda kind, payload, cfg=None, **kw: captured.append((kind, payload)) or {"record": {"id": "ask-test-1"}})
 
     mod._on_session_start(session_id="s-prof-1", model="gpt-5", provider="openai", platform="cli")
     mod._post_auxiliary_call(
@@ -1562,4 +1562,127 @@ def test_runtime_meta_endpoints_match_build_meta(tmp_path: Path, monkeypatch):
     finally:
         for k in list(sys.modules):
             if k.startswith("hermes_dashboard_plugin_meta_ep_test"):
+                sys.modules.pop(k, None)
+
+
+def test_v182_two_profiles_on_one_gateway_isolation(tmp_path: Path, monkeypatch):
+    """Two profiles sharing one gateway isolate settings, audit logs, and approvals via get_hermes_home()."""
+    import contextvars
+    import types
+
+    launch_home = tmp_path / ".hermes"
+    alpha_home = launch_home / "profiles" / "alpha"
+    beta_home = launch_home / "profiles" / "beta"
+    _create_synthetic_hermes_home(alpha_home)
+    _create_synthetic_hermes_home(beta_home)
+    launch_home.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("HERMES_HOME", str(launch_home))
+    monkeypatch.delenv("AGENT_MONITOR_DATA_DIR", raising=False)
+    monkeypatch.delenv("AGENT_MONITOR_APPROVAL_MODE", raising=False)
+
+    cv_home: contextvars.ContextVar[Path] = contextvars.ContextVar("pub_gw_home", default=launch_home)
+    fake_hc = types.ModuleType("hermes_constants")
+    fake_hc.get_hermes_home = lambda: cv_home.get()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "hermes_constants", fake_hc)
+
+    api = _load_module("hermes_dashboard_plugin_two_prof_gw_test", PLUGIN_DIR / "dashboard" / "plugin_api.py")
+    hooks = _load_module("hermes_hooks_two_prof_gw_test", PLUGIN_DIR / "__init__.py")
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def _bind_profile(request, call_next):
+        prof = request.headers.get("x-prof", "default")
+        target = alpha_home if prof == "alpha" else beta_home if prof == "beta" else launch_home
+        tok = cv_home.set(target)
+        try:
+            return await call_next(request)
+        finally:
+            cv_home.reset(tok)
+
+    app.include_router(api.router)
+
+    class _DummyCtx:
+        def register_hook(self, name, fn):
+            pass
+
+        def on_unload(self, cb):
+            pass
+
+        def get_config(self, key, default=None):
+            return default
+
+    hooks.register(_DummyCtx())
+
+    async def _call(method: str, path: str, prof: str, body: bytes = b"") -> tuple[int, dict]:
+        status_holder: list[int] = []
+        chunks: list[bytes] = []
+
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                status_holder.append(message["status"])
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("utf-8"),
+            "query_string": b"",
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"x-prof", prof.encode("utf-8")),
+            ],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 9119),
+        }
+        await app(scope, receive, send)
+        raw = b"".join(chunks).decode("utf-8")
+        return status_holder[0], json.loads(raw) if raw else {}
+
+    async def _run():
+        # Alpha sets block mode; beta remains observe
+        code, set_a = await _call("PUT", "/settings", "alpha", json.dumps({"approval_mode": "block"}).encode("utf-8"))
+        assert code == 200 and set_a["config"]["approval_mode"] == "block"
+        code, set_b = await _call("GET", "/settings", "beta")
+        assert code == 200 and set_b["config"]["approval_mode"] == "observe"
+
+        # Hooks under alpha block and log ONLY to alpha; hooks under beta observe and log ONLY to beta
+        tok_a = cv_home.set(alpha_home)
+        try:
+            res_a = hooks._pre_tool_call(tool_name="bash", args={"command": "rm -rf /tmp/a-gw"}, session_id="s1")
+            assert isinstance(res_a, dict) and res_a["action"] == "block"
+        finally:
+            cv_home.reset(tok_a)
+
+        tok_b = cv_home.set(beta_home)
+        try:
+            res_b = hooks._pre_tool_call(tool_name="bash", args={"command": "rm -rf /tmp/b-gw"}, session_id="s1")
+            assert res_b is None
+        finally:
+            cv_home.reset(tok_b)
+
+        if hooks._worker_queue is not None:
+            hooks._worker_queue.join()
+
+        assert not (launch_home / "agent-monitor").exists()
+        code, ha = await _call("GET", "/health", "alpha")
+        code2, hb = await _call("GET", "/health", "beta")
+        assert code == 200 and ha["activeProfile"] == "alpha"
+        assert code2 == 200 and hb["activeProfile"] == "beta"
+
+    try:
+        asyncio.run(_run())
+    finally:
+        hooks._teardown()
+        api.shutdown()
+        for k in list(sys.modules):
+            if k.startswith(("hermes_dashboard_plugin_two_prof_gw_test", "hermes_hooks_two_prof_gw_test")):
                 sys.modules.pop(k, None)

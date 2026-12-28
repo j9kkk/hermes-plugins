@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-PLUGIN_VERSION = "1.8.1"
+PLUGIN_VERSION = "1.8.2"
 API_VERSION = 2
 
 NON_PROJECT_NAMES: frozenset[str] = frozenset(
@@ -141,12 +141,34 @@ def safe_int(val: Any, default: int = 0) -> int:
 _PROFILE_SUFFIX_RE = re.compile(r"^(.*)/profiles/([^/]+)$")
 
 
-def resolve_active_profile_home(hermes_home: Optional[str | Path] = None) -> Path:
-    """Resolve the active Hermes profile directory WITHOUT unwrapping ``/profiles/<name>``."""
-    raw = str(hermes_home or os.getenv("HERMES_HOME") or "").strip()
+def _get_runtime_hermes_home() -> Path:
+    """Resolve the active context-local Hermes home via ``hermes_constants.get_hermes_home()``.
+
+    On multi-profile Hermes gateways, ``get_hermes_home()`` reads the active
+    request/hook context-local override rather than the process-wide launch
+    ``HERMES_HOME`` env var. Falls back to ``HERMES_HOME`` or ``~/.hermes``
+    only when running outside a Hermes host process.
+    """
+    try:
+        from hermes_constants import get_hermes_home  # type: ignore[import-not-found]
+
+        home = get_hermes_home()
+        if home:
+            return Path(home).expanduser()
+    except Exception:
+        pass
+    raw = os.getenv("HERMES_HOME", "").strip()
     if raw:
         return Path(raw).expanduser()
     return Path.home() / ".hermes"
+
+
+def resolve_active_profile_home(hermes_home: Optional[str | Path] = None) -> Path:
+    """Resolve the active Hermes profile directory WITHOUT unwrapping ``/profiles/<name>``."""
+    explicit = str(hermes_home or "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    return _get_runtime_hermes_home()
 
 
 def detect_active_profile_name(hermes_home: Optional[str | Path] = None) -> str:
@@ -165,14 +187,12 @@ def resolve_hermes_root(hermes_home: Optional[str | Path] = None) -> Path:
     Used ONLY when the operator explicitly opts into cross-profile analytics
     (``include_all_profiles: true``).
     """
-    raw = str(hermes_home or os.getenv("HERMES_HOME") or "").strip()
-    if raw:
-        clean = raw.replace("\\", "/").rstrip("/")
-        m = _PROFILE_SUFFIX_RE.match(clean)
-        if m and m.group(1):
-            return Path(m.group(1)).expanduser()
-        return Path(raw).expanduser()
-    return Path.home() / ".hermes"
+    active = resolve_active_profile_home(hermes_home)
+    clean = str(active).replace("\\", "/").rstrip("/")
+    m = _PROFILE_SUFFIX_RE.match(clean)
+    if m and m.group(1):
+        return Path(m.group(1)).expanduser()
+    return active
 
 
 def resolve_data_dir(
@@ -181,7 +201,8 @@ def resolve_data_dir(
 ) -> Path:
     """Resolve per-profile persistent storage for pricing.json, settings.json & runtime.db.
 
-    Defaults to ``<active_profile_home>/agent-monitor`` so settings, pricing,
+    Defaults to ``<active_profile_home>/agent-monitor`` resolved dynamically via
+    ``hermes_constants.get_hermes_home()`` so settings, pricing, audit logs,
     and approval decisions remain strictly isolated to the active profile.
     Priority matches ``config.py``: ``AGENT_MONITOR_DATA_DIR`` env > ``data_dir`` > default.
     """

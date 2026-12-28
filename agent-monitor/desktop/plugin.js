@@ -1968,8 +1968,8 @@ const SCOPED_CSS = `
 
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
-const PLUGIN_VERSION = "1.8.1"
-const UI_BUILD = "4cc6a970105e"
+const PLUGIN_VERSION = "1.8.2"
+const UI_BUILD = "1ae0e33625e7"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000
@@ -11099,7 +11099,11 @@ export default {
         ['plugin.agent-monitor.telemetry.updated', () => schedulePulseRefresh(300, true)],
         ['plugin.agent-monitor.approval.pending', (evt) => {
           const p = evt?.payload || evt || {}
-          if (p.taskId) notifyPendingApprovals([p])
+          const curProf = $pulse.get()?.activeProfile
+          const evtProf = p.profile
+          if (p.taskId && (!curProf || !evtProf || String(evtProf).toLowerCase() === String(curProf).toLowerCase())) {
+            notifyPendingApprovals([p])
+          }
           schedulePulseRefresh(60, false)
         }],
         ['plugin.agent-monitor.approval.decided', () => schedulePulseRefresh(60, false)],

@@ -616,6 +616,7 @@ def get_live_pulse(
         "ok": True,
         "pluginVersion": PLUGIN_VERSION,
         "apiVersion": API_VERSION,
+        "activeProfile": active_profile or "default",
         "ts": now,
         "usdToCny": store.pricing.get_fx_rate(),
         "today": {
