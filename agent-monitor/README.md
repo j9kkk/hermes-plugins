@@ -1,4 +1,4 @@
-# Agent Monitor (`v1.8.2`)
+# Agent Monitor (`v1.8.3`)
 
 Real-time AI Agent telemetry HUD and multi-dimensional cost ledger for **Hermes Agent**, **Hermes Web Dashboard**, and **Hermes Desktop**. Observe live LLM calls, five-bucket token accounting, 3D work/token funnels, sandbox command audits, and project/Kanban cost attribution from a single native Hermes pane.
 
@@ -137,7 +137,7 @@ Before installing, please review what this plugin reads, stores, and communicate
 - **Hook Observation**: Registers 11 Hermes Agent lifecycle hooks (`on_session_start`, `on_session_end`, `pre_llm_call`, `post_llm_call`, `post_api_request`, `post_auxiliary_call`, `api_request_error`, `pre_tool_call`, `post_tool_call`, `pre_approval_request`, `post_approval_response`) to emit session metadata, token usage counts, latency, tool names, and shell command audit records asynchronously into the active profile's `runtime.db`.
 - **Approval Respect**: Defaults to read-only `observe` mode and never auto-approves or bypasses Hermes's native approval system. In optional `gate` mode, operators always inspect the exact verbatim command before approving/denying, and timeouts default to `escalate` (handing control back to Hermes native approval). Hermes native approval mirrors (`pre_approval_request`) are strictly notification-only with no dashboard Approve/Deny controls.
 - **Credentials**: Never reads `.env`, `auth.json`, API keys, OAuth tokens, or external credential stores.
-- **Desktop Storage & Layout**: The Desktop UI (`desktop/plugin.js`) uses only `@hermes/plugin-sdk` (`ctx.rest`, `ctx.onEvent`, `ctx.os.notify`, `ROUTES_AREA`, `SIDEBAR_NAV_AREA`, `STATUSBAR_AREAS`, `KANBAN_CARD_AREAS`, `SESSION_ROW_AREAS`, `PALETTE_AREA`, `atom`, `useValue`, `host`) and standard `navigator.windowControlsOverlay` (never inspecting Desktop shell markup), and saves only UI display preferences (selected theme, USD/CNY currency, and EN/ZH language) in local storage.
+- **Desktop Storage & Layout**: The Desktop UI (`desktop/plugin.js`) uses only `@hermes/plugin-sdk` (`ctx.rest`, `ctx.onEvent`, `ctx.os.notify`, `ctx.os.openExternal`, `ctx.os.writeClipboard`, `ROUTES_AREA`, `SIDEBAR_NAV_AREA`, `STATUSBAR_AREAS`, `KANBAN_CARD_AREAS`, `SESSION_ROW_AREAS`, `PALETTE_AREA`, `atom`, `useValue`, `host`) and standard `navigator.windowControlsOverlay` (never inspecting Desktop shell markup), and saves only UI display preferences (selected theme, USD/CNY currency, and EN/ZH language) in local storage.
 - **Screenshots**: All screenshots in this README and catalog listing were captured using synthetic sample data.
 
 ---

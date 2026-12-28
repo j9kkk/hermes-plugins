@@ -2,6 +2,24 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.8.3] - 2026-12-28
+
+### Overlay Positioning, Settings UX, External Links, FX Default & Derived Dirty Tracking
+- **Containing-Block-Aware Overlay & Modal Positioning (`03-state.js`, `04-charts.js`, `07-surfaces.js`, `06f-modals.js`, `02-styles.js`)**:
+  - Added a zero-dependency fixed-frame coordinate probe (`measureFixedFrame` + `computeFixedTooltipPos` / `computeFixedBottomRightPos`) so chart hover/pinned tooltips across all 4 charts (`ThroughputChart`, `WorkerSparkChart`, `ConnectorHeatmapChart`, `CostTrendChart`) and the non-SDK Statusbar fallback popover align accurately inside Hermes Desktop's sidebar-offset / transformed route panes, keep vertical placement close to the hovered data point without covering the top header bar, prevent initial-render flash and shrink-wrap distortion, and re-clamp on resize.
+  - Updated modal widths (`DialogShell`, `PricingImportModal`, `UnsavedNavModal`) from `94vw/92vw` to container-relative `100%` (`max-height: min(85vh, 100%)`) to prevent narrow-pane clipping.
+- **Navigation Deduplication, Zero-Jitter Header & Unified Control Heights (`06g-page.js`, `06c-cost-view.js`, `04-charts.js`, `02-styles.js`, `01-i18n.js`)**:
+  - Removed the redundant Settings gear toggle button and separator in the Settings page header (keeping `← Back to {view} · Plugin Settings` as the single explicit exit action), made the active Diagnostics version pill non-navigating, aligned Estimated Cost KPI highlight to the Cost Ledger view (hover-only cue on Live HUD) with identical box-model sizing and fixed `54px` header `min-height` to eliminate view-switch jitter, and deduplicated pinned chart tooltip close buttons to a single bottom-right Close button across all 4 charts.
+  - Introduced `--am-ctrl-h: 26px` across `.am-input`, `.am-select`, `.am-ftabs`, `.am-btn`, `.am-rbtn`, `.am-gbtn`, and toolbar `.am-rinput` (plus `28px` `.am-vsw` alignment), top-aligned multi-row toolbars (`.am-pr-toolbar`, `.am-filters`), made sticky pricing table headers fully opaque over scrolling rows, and balanced the FX and Channel Multiplier cards into a symmetrical 3-row layout.
+- **Desktop External Pricing Links (`03-state.js`, `06e-settings-pricing.js`, `06g-page.js`)**:
+  - Added cross-platform `openExternalUrl(ctx, url)` routing Desktop official pricing `↗` links through `@hermes/plugin-sdk`'s `ctx.os.openExternal` (with clipboard copy + notice fallback when unavailable) while preserving native `<a target="_blank">` behavior in Web Dashboard.
+- **Default FX Rate `7`, Compact FX/Toolbar Layout & Default `LIVE HUD + 24H` (`pricing_catalog.py`, `pricing.py`, `03-state.js`, `06e-settings-pricing.js`, `06g-page.js`)**:
+  - Updated default `USD → CNY` FX rate to `7.0` via unified backend/frontend constants (`DEFAULT_USD_TO_CNY = 7`), automatically migrating unmodified `builtin` persisted/imported `pricing.json` entries while preserving manual or live-synced rates.
+  - Shortened FX card copy/buttons and adjusted `.am-pr-top-grid` / `.am-pr-toolbar` / channel card header spacing to prevent button wrapping and orphan sort-dropdown wrapping.
+  - Changed plugin initial defaults to `DEFAULT_VIEW = 'hud'` and `DEFAULT_RANGE = '24h'`.
+- **Derived `A → B → A` Dirty-State Tracking (`06a-shared-ui.js`, `06e-settings-pricing.js`, `06g-page.js`)**:
+  - Replaced sticky dirty flags across Guard/Surfaces and Model Pricing settings with baseline-isolated pure diff helpers (`areSettingsDraftsEqual`, `computePricingDiff`) using strict integer/float validation, `resetModels` vs `dirtyModels` meta preservation for synced/tiered models, and stable memoized row signatures so reverting edits (`A → B → A`) immediately clears unsaved-change banners and leave confirmations without risking background-refresh baseline drift.
+
 ## [1.8.2] - 2026-12-28
 
 ### Multi-Profile Gateway Isolation & Full-Command Disclosure

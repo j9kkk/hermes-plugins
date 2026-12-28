@@ -12,6 +12,7 @@ from .analytics_common import (
     parse_time_range,
     resolve_filters,
 )
+from .diagnostics_analytics import is_long_session, is_low_cache_session
 from .kanban_analytics import build_session_cost_graph, compute_kanban_chains_full
 from .projects import canonicalize_project_key
 
@@ -215,10 +216,32 @@ def get_facets(
     return {**result}
 
 
+def _resolve_strict_profile(requested: str, available_profiles: set[str]) -> Optional[str]:
+    """Resolve an explicitly requested profile strictly by exact canonical identity.
+
+    Supports stripping at most one leading ``hermes:`` agent-tag prefix (unless the raw
+    string itself matches an exact profile name). Never performs cross-case fallback so
+    isolated vs cross-profile mode cannot silently hit a different profile.
+    """
+    raw = str(requested)
+    if not raw.strip():
+        return None
+    if raw in available_profiles:
+        return raw
+    if raw.lower().startswith("hermes:"):
+        stripped = raw[7:]
+        if not stripped.strip():
+            return None
+        if stripped in available_profiles:
+            return stripped
+    return None
+
+
 def get_session_detail(
     store: Any,
     session_id: str,
     *,
+    profile: Optional[str] = None,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
     include_all_profiles: Optional[bool] = None,
@@ -230,15 +253,54 @@ def get_session_detail(
         ignored_workspaces=ignored_workspaces,
         include_all_profiles=include_all_profiles,
     )
-    rows = [r for r in snap["usageRecords"] if r["sessionId"] == session_id]
-    srec = snap["sessionsBySid"].get(session_id)
-    if not rows and srec is None:
-        return None
+
+    if profile is not None:
+        sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
+        available_profiles: set[str] = {str(p_name) for p_name, _, _ in (snap.get("stateDbs") or ())}
+        available_profiles.update(str(p_name) for p_name, _ in sessions_by_prof_sid)
+        available_profiles.update(str(r.get("profile") or "") for r in snap["usageRecords"] if r.get("profile"))
+
+        resolved_prof = _resolve_strict_profile(profile, available_profiles)
+        if not resolved_prof:
+            return None
+
+        rows = [
+            r
+            for r in snap["usageRecords"]
+            if r["sessionId"] == session_id and str(r.get("profile") or "") == resolved_prof
+        ]
+        srec = sessions_by_prof_sid.get((resolved_prof, session_id))
+        if not rows and srec is None:
+            return None
+        resolved_profile = resolved_prof
+        conn_calls = store.reader.query_session_tools(
+            snap,
+            session_id,
+            limit=80,
+            profile=resolved_prof,
+            exact_profile=True,
+        )
+    else:
+        rows = [r for r in snap["usageRecords"] if r["sessionId"] == session_id]
+        srec = snap["sessionsBySid"].get(session_id)
+        if not rows and srec is None:
+            return None
+        resolved_profile = (
+            str(srec.get("profile") or "")
+            if srec is not None
+            else (str(rows[0].get("profile") or "") if rows else "")
+        )
+        conn_calls = store.reader.query_session_tools(
+            snap,
+            session_id,
+            limit=80,
+            profile=None,
+        )
 
     rows.sort(key=lambda r: r["ts"], reverse=True)
-    conn_calls = store.reader.query_session_tools(snap, session_id, limit=80)
     return {
         "sessionId": session_id,
+        "profile": resolved_profile,
         "totalTaskRows": len(rows),
         "totalApiCalls": sum(r["apiCalls"] for r in rows),
         "totalTokens": sum(r["tokens"] for r in rows),
@@ -710,6 +772,8 @@ def get_session_costs(
     store: Any,
     raw_filters: Optional[dict[str, Any]] = None,
     *,
+    hint: str = "",
+    exclude_cron: bool = False,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
     include_all_profiles: Optional[bool] = None,
@@ -720,6 +784,8 @@ def get_session_costs(
         include_all_profiles=include_all_profiles,
     )
     filters = resolve_filters(raw_filters, "all", snap["bounds"])
+    hint_clean = str(hint or "").strip()
+    excl_cron = bool(exclude_cron)
     ck = (
         "session_costs",
         snap["snapshotKey"],
@@ -730,6 +796,8 @@ def get_session_costs(
         filters["model"],
         filters["status"],
         filters["q"],
+        hint_clean,
+        excl_cron,
     )
     cached_sessions = store._lru_get(store._analytics_cache, ck)
     if cached_sessions is None:
@@ -753,64 +821,70 @@ def get_session_costs(
         collect_subtree_sids = graph["collectSubtreeSids"]
         sessions: list[dict[str, Any]] = []
 
+        # Aggregate strictly per composite (profile, sessionId) so identical SIDs in different profiles never merge
+        by_prof_sid: dict[tuple[str, str], dict[str, Any]] = {}
         for sid, entries in by_session_id.items():
-            direct_cost_usd = 0.0
-            direct_savings_usd = 0.0
-            direct_tokens = 0
-            direct_input = 0
-            direct_cache_read = 0
-            direct_cache_write = 0
-            direct_api_calls = 0
-            model_set: list[str] = []
-            seen_models: set[str] = set()
-            first = entries[0]
-            min_first_ts = first["firstTs"]
-            max_last_ts = first["lastTs"]
-
             for e in entries:
-                direct_cost_usd += e["costUsd"]
-                direct_savings_usd += e["cacheSavingsUsd"]
-                direct_tokens += e["tokens"]
-                direct_input += e["inputTokens"]
-                direct_cache_read += e["cacheReadTokens"]
-                direct_cache_write += e["cacheWriteTokens"]
-                direct_api_calls += e["apiCalls"]
-                if e["firstTs"] < min_first_ts:
-                    min_first_ts = e["firstTs"]
-                if e["lastTs"] > max_last_ts:
-                    max_last_ts = e["lastTs"]
-                for m in e["models"]:
-                    if m not in seen_models:
-                        seen_models.add(m)
-                        model_set.append(m)
-                if e["costUsd"] > first["costUsd"]:
-                    first = e
+                by_prof_sid[(str(e["profile"]), sid)] = e
+
+        for (prof, sid), e in by_prof_sid.items():
+            direct_cost_usd = e["costUsd"]
+            direct_savings_usd = e["cacheSavingsUsd"]
+            direct_tokens = e["tokens"]
+            direct_input = e["inputTokens"]
+            direct_cache_read = e["cacheReadTokens"]
+            direct_cache_write = e["cacheWriteTokens"]
+            direct_api_calls = e["apiCalls"]
+            model_set = list(e["models"])
+            min_first_ts = e["firstTs"]
+            max_last_ts = e["lastTs"]
+
+            channel = str(e["channel"] or "cli").lower()
+            if excl_cron and channel == "cron":
+                continue
+
+            prompt_tokens = direct_input + direct_cache_read + direct_cache_write
+            hints: list[str] = []
+            if is_long_session(direct_api_calls):
+                hints.append("longSession")
+            if is_low_cache_session(direct_input, direct_cache_read, direct_cache_write):
+                hints.append("lowCache")
+
+            if hint_clean == "longSession" and "longSession" not in hints:
+                continue
+            if hint_clean == "lowCache" and "lowCache" not in hints:
+                continue
 
             subtree_sids = collect_subtree_sids([sid])
             tree_cost_usd = 0.0
             active_subagents = 0
             for sub_sid in subtree_sids:
-                sub_entries = by_session_id.get(sub_sid)
-                if sub_entries:
+                se = by_prof_sid.get((prof, sub_sid))
+                if se is not None:
                     if sub_sid != sid:
                         active_subagents += 1
-                    for se in sub_entries:
-                        tree_cost_usd += se["costUsd"]
+                    tree_cost_usd += se["costUsd"]
 
             sessions.append(
                 {
                     "sessionId": sid,
-                    "agent": first["agent"],
-                    "workspace": first["workspace"],
-                    "title": first["title"],
-                    "channel": first["channel"],
+                    "agent": e["agent"],
+                    "profile": prof,
+                    "workspace": e["workspace"],
+                    "title": e["title"],
+                    "channel": channel,
                     "firstTs": min_first_ts,
                     "lastTs": max_last_ts,
                     "apiCalls": direct_api_calls,
                     "tokens": direct_tokens,
-                    "cachePct": compute_cache_hit_pct(
-                        direct_input, direct_cache_read, direct_cache_write
+                    "promptTokens": prompt_tokens,
+                    "avgInputPerCall": round(prompt_tokens / direct_api_calls) if direct_api_calls > 0 else None,
+                    "cachePct": (
+                        compute_cache_hit_pct(direct_input, direct_cache_read, direct_cache_write)
+                        if prompt_tokens > 0
+                        else None
                     ),
+                    "hints": hints,
                     "directCostUsd": round(direct_cost_usd, 4),
                     "treeCostUsd": round(tree_cost_usd, 4),
                     "cacheSavingsUsd": round(direct_savings_usd, 4),
@@ -831,6 +905,8 @@ def get_session_costs(
     return {
         "filters": filters,
         "usdToCny": store.pricing.get_fx_rate(),
+        "hint": hint_clean,
+        "excludeCron": excl_cron,
         "total": total,
         "hasMore": (offset + len(page)) < total,
         "sessions": page,

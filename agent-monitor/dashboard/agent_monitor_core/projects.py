@@ -23,7 +23,14 @@ from .paths import (
     is_non_project_path,
     resolve_active_profile_home,
 )
-from .sqlite_utils import discover_kanban_boards, discover_profile_homes, open_readonly_sqlite, table_exists
+from .sqlite_utils import (
+    discover_kanban_boards,
+    discover_profile_homes,
+    is_allowed_base_path,
+    is_root_home,
+    open_readonly_sqlite,
+    table_exists,
+)
 
 
 def _normalize_aliases(aliases: Optional[dict[str, str]]) -> dict[str, str]:
@@ -146,13 +153,21 @@ class ProjectRegistry:
         ignored_names: Optional[set[str]] = None,
         read_ok: bool = True,
         by_profile_project_id: Optional[dict[tuple[str, str], str]] = None,
+        exact_profile_names: Optional[set[str]] = None,
+        by_board_project_id: Optional[dict[str, str]] = None,
+        by_profile_board_slug: Optional[dict[tuple[str, str], str]] = None,
+        ambiguous_board_slugs: Optional[set[str]] = None,
     ) -> None:
         self.hermes_home = hermes_home
         self.profile_names = profile_names
+        self.exact_profile_names = set(exact_profile_names) if exact_profile_names is not None else set(profile_names)
         self.projects_by_key = projects_by_key
         self.by_project_id = by_project_id
+        self.by_board_project_id = dict(by_board_project_id or {})
         self.by_profile_project_id = dict(by_profile_project_id or {})
         self.by_board_slug = by_board_slug
+        self.by_profile_board_slug = dict(by_profile_board_slug or {})
+        self.ambiguous_board_slugs = set(ambiguous_board_slugs or ())
         self.folder_entries = folder_entries
         self.aliases = _normalize_aliases(aliases)
         self.ignored_names = _normalize_ignored_names(ignored_names)
@@ -174,16 +189,26 @@ class ProjectRegistry:
         pid = str(project_id or "").strip()
         if not pid:
             return ""
-        prof_low = str(profile or "").strip().lower()
-        if prof_low:
-            hit = self.by_profile_project_id.get((prof_low, pid))
+        prof_exact = str(profile or "")
+        if prof_exact:
+            hit = self.by_profile_project_id.get((prof_exact, pid))
             if hit:
                 return hit
+            if prof_exact in self.exact_profile_names:
+                return self.by_board_project_id.get(pid, "")
+            return self.by_project_id.get(pid, "")
         return self.by_project_id.get(pid, "")
 
-    def resolve_board(self, board_slug: Any) -> str:
+    def resolve_board(self, board_slug: Any, profile: str = "") -> str:
         b = str(board_slug or "").strip().lower()
         if not b:
+            return ""
+        prof_exact = str(profile or "")
+        if prof_exact:
+            hit = self.by_profile_board_slug.get((prof_exact, b))
+            if hit:
+                return hit
+        if b in self.ambiguous_board_slugs:
             return ""
         return self.by_board_slug.get(b) or canonicalize_project_key(b, aliases=self.aliases)
 
@@ -235,7 +260,7 @@ class ProjectRegistry:
                 return from_git
 
         if board:
-            from_board = self.resolve_board(board)
+            from_board = self.resolve_board(board, profile=profile)
             if from_board and not self.is_non_project_name(from_board):
                 return from_board
 
@@ -269,13 +294,16 @@ def load_hermes_project_registry(
     root = resolve_active_profile_home(hermes_home)
     profile_homes = _discover_profile_homes(root, include_all_profiles=include_all_profiles)
     profile_names = {p.lower() for p, _ in profile_homes}
+    exact_profile_names = {p for p, _ in profile_homes}
     alias_map = _normalize_aliases(aliases)
     ignored_set = _normalize_ignored_names(ignored_names)
 
     projects_by_key: dict[str, dict[str, Any]] = {}
     by_profile_project_id: dict[tuple[str, str], str] = {}
     pid_candidates: dict[str, set[str]] = {}
-    by_board_slug: dict[str, str] = {}
+    board_pid_candidates: dict[str, set[str]] = {}
+    by_profile_board_slug: dict[tuple[str, str], str] = {}
+    board_slug_candidates: dict[str, set[str]] = {}
     folder_entries: list[tuple[str, str, str]] = []
     all_reads_ok = True
 
@@ -318,7 +346,11 @@ def load_hermes_project_registry(
 
     for profile, prof_dir in profile_homes:
         db_path = prof_dir / "projects.db"
-        if not db_path.is_file():
+        if not db_path.is_file() or not is_allowed_base_path(
+            db_path,
+            prof_dir,
+            exclude_profiles_subdir=is_root_home(prof_dir),
+        ):
             continue
         conn = _open_readonly_sqlite(db_path)
         if conn is None:
@@ -383,24 +415,25 @@ def load_hermes_project_registry(
                     archived=bool(r["archived"]),
                 )
                 assert entry is not None
-                prof_low = profile.lower()
-                entry["profiles"].add(prof_low)
+                entry["profiles"].add(profile)
                 pid_str = str(r["id"] or "")
                 for ap in agents_by_pid.get(pid_str, []):
                     entry["profiles"].add(ap)
                 if pid_str:
                     entry["projectIds"].add(pid_str)
-                    by_profile_project_id[(prof_low, pid_str)] = project_key
+                    by_profile_project_id[(profile, pid_str)] = project_key
                     pid_candidates.setdefault(pid_str, set()).add(project_key)
                 if r["board_slug"]:
                     b = str(r["board_slug"]).strip().lower()
                     if b:
                         entry["boardSlugs"].add(b)
-                        by_board_slug[b] = project_key
+                        by_profile_board_slug[(profile, b)] = project_key
+                        board_slug_candidates.setdefault(b, set()).add(project_key)
                 if r["slug"]:
                     sl = str(r["slug"]).strip().lower()
                     if sl:
-                        by_board_slug[sl] = project_key
+                        by_profile_board_slug.setdefault((profile, sl), project_key)
+                        board_slug_candidates.setdefault(sl, set()).add(project_key)
                 add_folder(entry, r["primary_path"])
                 for fp in folders_by_pid.get(pid_str, []):
                     add_folder(entry, fp)
@@ -409,8 +442,18 @@ def load_hermes_project_registry(
         finally:
             conn.close()
 
+    by_board_slug: dict[str, str] = {
+        b: next(iter(keys)) for b, keys in board_slug_candidates.items() if len(keys) == 1
+    }
+    ambiguous_board_slugs: set[str] = {
+        b for b, keys in board_slug_candidates.items() if len(keys) > 1
+    }
+
     for board_slug, kb_path in discover_kanban_boards(root, include_all_profiles=include_all_profiles):
-        project_key = by_board_slug.get(board_slug) or canonicalize_project_key(board_slug, aliases=alias_map)
+        if board_slug in ambiguous_board_slugs:
+            project_key = canonicalize_project_key(board_slug, aliases=alias_map)
+        else:
+            project_key = by_board_slug.get(board_slug) or canonicalize_project_key(board_slug, aliases=alias_map)
         if (
             not project_key
             or project_key in NON_PROJECT_NAMES
@@ -420,7 +463,8 @@ def load_hermes_project_registry(
         entry = ensure_project(project_key, displayName=project_key)
         assert entry is not None
         entry["boardSlugs"].add(board_slug)
-        by_board_slug[board_slug] = project_key
+        if board_slug not in ambiguous_board_slugs:
+            by_board_slug.setdefault(board_slug, project_key)
 
         conn = _open_readonly_sqlite(kb_path)
         if conn is None:
@@ -436,6 +480,7 @@ def load_hermes_project_registry(
                         pid = str(row["project_id"] or "").strip()
                         if pid:
                             pid_candidates.setdefault(pid, set()).add(project_key)
+                            board_pid_candidates.setdefault(pid, set()).add(project_key)
                             entry["projectIds"].add(pid)
         except sqlite3.Error:
             all_reads_ok = False
@@ -444,6 +489,9 @@ def load_hermes_project_registry(
 
     by_project_id: dict[str, str] = {
         pid: next(iter(keys)) for pid, keys in pid_candidates.items() if len(keys) == 1
+    }
+    by_board_project_id: dict[str, str] = {
+        pid: next(iter(keys)) for pid, keys in board_pid_candidates.items() if len(keys) == 1
     }
     folder_entries.sort(key=lambda item: len(item[0]), reverse=True)
     return ProjectRegistry(
@@ -457,4 +505,8 @@ def load_hermes_project_registry(
         aliases=alias_map,
         ignored_names=ignored_set,
         read_ok=all_reads_ok,
+        exact_profile_names=exact_profile_names,
+        by_board_project_id=by_board_project_id,
+        by_profile_board_slug=by_profile_board_slug,
+        ambiguous_board_slugs=ambiguous_board_slugs,
     )

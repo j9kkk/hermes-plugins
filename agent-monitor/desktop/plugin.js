@@ -62,7 +62,6 @@ const I18N = {
     prefsCurrencyLabel: 'Currency',
     prefsLangLabel: 'Language',
     settingsBtnTitle: 'Plugin Settings',
-    settingsBtnCloseTitle: 'Exit Settings',
     settingsUnsavedTip: 'Unsaved changes in Settings',
     versionBadgeTip: '{summary} · Click for version & build diagnostics',
     brandHomeTip: 'Return to {view}',
@@ -208,8 +207,6 @@ const I18N = {
     waitingSeries: 'Waiting for series data...',
     noConnectorHeatmap: 'No connector activity matrix in range',
     noCostSeries: 'No cost time-series in range',
-    pinnedLock: 'Pinned ×',
-    unpinTitle: 'Click to unpin',
     pinnedHint: 'Pinned · Click chart or press ESC to dismiss',
     clickToPin: 'Click to pin details',
     closeShort: 'Close',
@@ -356,9 +353,9 @@ const I18N = {
     prNoPendingChanges: 'No Unsaved Changes',
     prDiscardChanges: 'Discard',
     prFxCardTitle: 'EXCHANGE RATE (USD → CNY)',
-    prFxPreviewHint: '$1 / 1M tok ≈ ¥{cny} / 1M tok',
-    prFxFetchBtn: '↻ Fetch Live FX',
-    prFxFetching: 'Fetching FX...',
+    prFxPreviewHint: 'Base conversion: $1 / 1M tok ≈ ¥{cny} / 1M tok',
+    prFxFetchBtn: '↻ Live FX',
+    prFxFetching: 'Fetching...',
     prFxFetchedBanner: 'Live rate: 1 USD = ¥{rate} ({source})',
     prFxApplyNow: 'Apply Now',
     prFxStageToDraft: 'Stage in Draft',
@@ -379,7 +376,7 @@ const I18N = {
     prVendorAll: 'All Vendors ({n})',
     prFilterAll: 'All ({n})',
     prFilterUsed: 'Used ({n})',
-    prFilterCustom: 'Modified / Custom ({n})',
+    prFilterCustom: 'Custom ({n})',
     prFilterTiered: 'Tiered ({n})',
     prSortUsage: 'Sort: Usage / Spend',
     prSortModel: 'Sort: Model (A–Z)',
@@ -413,6 +410,8 @@ const I18N = {
     prBadgeDirty: 'Unsaved',
     prTieredTip: 'Date-tiered official pricing ({tiers}). Editing rates converts this model to flat pricing.',
     prOfficialLinkTip: 'Open official pricing documentation',
+    extLinkCopied: 'Copied pricing link to clipboard: {url}',
+    extLinkOpenFailed: 'Unable to open external link: {url}',
     prRowResetTip: 'Reset this model to built-in default',
     prRowDeleteTip: 'Delete custom/synced model',
     prEmptyMatch: 'No models match your search or filter criteria.',
@@ -542,7 +541,6 @@ const I18N = {
     prefsCurrencyLabel: '计价货币',
     prefsLangLabel: '界面语言',
     settingsBtnTitle: '插件设置',
-    settingsBtnCloseTitle: '退出设置并返回',
     settingsUnsavedTip: '设置中有未保存的修改',
     versionBadgeTip: '{summary} · 点击查看版本与双端构建诊断',
     brandHomeTip: '返回{view}',
@@ -688,8 +686,6 @@ const I18N = {
     waitingSeries: '等待吞吐序列数据...',
     noConnectorHeatmap: '当前范围内暂无连接器调用矩阵',
     noCostSeries: '当前范围内暂无成本时间序列数据',
-    pinnedLock: '已锁定 ×',
-    unpinTitle: '点击解除锁定',
     pinnedHint: '已锁定 · 点击图表或按 ESC 取消',
     clickToPin: '点击可锁定明细',
     closeShort: '关闭',
@@ -836,13 +832,13 @@ const I18N = {
     prNoPendingChanges: '无未保存修改',
     prDiscardChanges: '放弃修改',
     prFxCardTitle: '汇率配置（USD → CNY）',
-    prFxPreviewHint: '$1 / 1M tok ≈ ¥{cny} / 1M tok',
-    prFxFetchBtn: '↻ 获取最新汇率',
-    prFxFetching: '获取汇率中...',
+    prFxPreviewHint: '基准换算：$1 / 1M tok ≈ ¥{cny} / 1M tok',
+    prFxFetchBtn: '↻ 获取汇率',
+    prFxFetching: '获取中...',
     prFxFetchedBanner: '实时汇率：1 USD = ¥{rate}（{source}）',
     prFxApplyNow: '立即应用',
     prFxStageToDraft: '填入草稿',
-    prFxResetBtn: '恢复默认',
+    prFxResetBtn: '重置',
     prFxSrcBuiltin: '内置默认',
     prFxSrcManual: '手动设置',
     prChCardTitle: '渠道价格倍率（Channel Multipliers）',
@@ -859,7 +855,7 @@ const I18N = {
     prVendorAll: '全部厂商 ({n})',
     prFilterAll: '全部 ({n})',
     prFilterUsed: '已使用 ({n})',
-    prFilterCustom: '已修改 / 自定义 ({n})',
+    prFilterCustom: '已改/自定义 ({n})',
     prFilterTiered: '阶梯价 ({n})',
     prSortUsage: '排序：常用 / 花费优先',
     prSortModel: '排序：模型名 (A–Z)',
@@ -893,6 +889,8 @@ const I18N = {
     prBadgeDirty: '待保存',
     prTieredTip: '官方日期阶梯价（{tiers}）。修改任意单价将转为固定单价。',
     prOfficialLinkTip: '打开官方定价文档核对',
+    extLinkCopied: '已复制官方链接到剪贴板：{url}',
+    extLinkOpenFailed: '无法打开外部链接：{url}',
     prRowResetTip: '恢复该模型为内置官方默认价',
     prRowDeleteTip: '删除该自定义/同步模型',
     prEmptyMatch: '没有符合当前搜索或筛选条件的模型。',
@@ -1106,6 +1104,7 @@ const SCOPED_CSS = `
   --am-radius-panel: 8px;
   --am-radius-ctrl: 6px;
   --am-radius-chip: 4px;
+  --am-ctrl-h: 26px;
   --am-mono: var(--dt-font-mono, "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, Menlo, monospace);
   --am-sans: var(--dt-font-sans, "Inter", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif);
   --am-backdrop: rgba(0, 0, 0, 0.36);
@@ -1201,18 +1200,19 @@ const SCOPED_CSS = `
 .am-root * { box-sizing: border-box; }
 .am-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap;
-  padding: 7px 12px; min-height: 46px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
+  padding: 6px 12px; min-height: 54px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
   flex-shrink: 0; position: relative;
 }
 .am-brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 auto; }
 .am-brand-home {
   display: inline-flex; align-items: center; gap: 9px; min-width: 0;
   background: transparent; border: none; padding: 0; margin: 0; text-align: left; color: inherit;
+  font: inherit; line-height: inherit; appearance: none; -webkit-appearance: none;
 }
 .am-brand-home.clickable { cursor: pointer; }
 .am-brand-home.clickable:hover .am-title { color: var(--am-accent); }
 .am-brand-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.am-brand-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: nowrap; }
+.am-brand-row { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 18px; flex-wrap: nowrap; }
 .am-badge {
   width: 30px; height: 30px; border-radius: 7px;
   background: var(--am-accent-soft); color: var(--am-accent); border: 1px solid var(--am-accent-border);
@@ -1237,6 +1237,8 @@ const SCOPED_CSS = `
   cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: all .14s ease;
 }
 .am-ver-pill:hover { border-color: var(--am-border-hi); color: var(--am-text); background: var(--am-surface-hover); }
+.am-ver-pill.is-static { cursor: default; }
+.am-ver-pill.is-static:hover { border-color: var(--am-border); color: var(--am-text-2); background: var(--am-surface-2); }
 .am-ver-pill.is-err { border-color: var(--am-red-border); background: var(--am-red-soft); color: var(--am-red); }
 .am-ver-pill.is-warn { border-color: var(--am-amber-border); background: var(--am-amber-soft); color: var(--am-amber); }
 .am-ver-pill.is-info { border-color: var(--am-accent-border); background: var(--am-accent-soft); color: var(--am-accent); }
@@ -1264,8 +1266,10 @@ const SCOPED_CSS = `
 .am-kpi-l { font-family: var(--am-sans); font-size: 9.5px; color: var(--am-text-dim); letter-spacing: .03em; white-space: nowrap; }
 .am-root[data-theme="hud"] .am-kpi-l { font-family: var(--am-mono); font-size: 9px; letter-spacing: .06em; }
 .am-kpi-v { font-size: 13.5px; font-weight: 700; color: var(--am-text); white-space: nowrap; }
-.am-kpi-cost { cursor: pointer; padding: 3px 8px; border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-accent-border); background: var(--am-accent-soft); transition: border-color .15s ease; }
-.am-kpi-cost:hover { border-color: var(--am-accent); }
+.am-kpi-cost, .am-kpi-cost-active { padding: 3px 8px; border-radius: var(--am-radius-ctrl); border: 1px solid transparent; transition: border-color .15s ease, background-color .15s ease; }
+.am-kpi-cost { cursor: pointer; }
+.am-kpi-cost:hover { border-color: var(--am-accent-border); background: var(--am-accent-soft); }
+.am-kpi-cost-active { border-color: var(--am-accent-border); background: var(--am-accent-soft); }
 .am-settings-nav {
   display: flex; align-items: center; gap: 8px; flex-shrink: 0; font-family: var(--am-sans);
 }
@@ -1324,37 +1328,42 @@ const SCOPED_CSS = `
 .am-root[data-theme="hud"] .am-prefs-seg { padding: 0; gap: 0; background: #16110e; border-color: var(--am-border-hi); }
 .am-root[data-theme="hud"] .am-prefs-seg button { font-family: var(--am-mono); font-size: 10px; padding: 4px 8px; border-radius: 0; }
 .am-root[data-theme="hud"] .am-prefs-seg button.active { background: var(--am-accent); color: #120905; box-shadow: none; }
-.am-vsw { display: inline-flex; border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl); overflow: hidden; background: var(--am-surface-2); padding: 2px; gap: 2px; flex-shrink: 0; }
+.am-vsw { display: inline-flex; align-items: stretch; height: 28px; border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl); overflow: hidden; background: var(--am-surface-2); padding: 2px; gap: 2px; flex-shrink: 0; }
 .am-vsw button {
+  display: inline-flex; align-items: center; justify-content: center; height: 100%; line-height: 1;
   background: transparent; border: none; color: var(--am-text-dim); font-family: var(--am-sans);
-  font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: calc(var(--am-radius-ctrl) - 2px);
+  font-size: 11px; font-weight: 600; padding: 0 9px; border-radius: calc(var(--am-radius-ctrl) - 2px);
   cursor: pointer; transition: all .14s ease; white-space: nowrap;
 }
 .am-vsw button:hover { color: var(--am-text); }
 .am-vsw button.active { background: var(--am-surface); color: var(--am-text); box-shadow: inset 0 0 0 1px var(--am-border-hi); }
 .am-root[data-theme="hud"] .am-vsw { padding: 0; gap: 0; border-color: var(--am-border-hi); background: #120e0c; }
-.am-root[data-theme="hud"] .am-vsw button { font-family: var(--am-mono); font-size: 10px; font-weight: 700; padding: 5px 8px; border-radius: 0; }
+.am-root[data-theme="hud"] .am-vsw button { font-family: var(--am-mono); font-size: 10px; font-weight: 700; height: 100%; padding: 0 9px; line-height: 1; border-radius: 0; }
 .am-root[data-theme="hud"] .am-vsw button.active { background: var(--am-accent); color: #120905; box-shadow: none; }
 .am-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: var(--am-ctrl-h); line-height: 1;
   background: var(--am-surface-ctrl); border: 1px solid var(--am-border); color: var(--am-text-2);
-  font-family: var(--am-sans); font-size: 11px; font-weight: 500; padding: 4px 8px; border-radius: var(--am-radius-ctrl);
+  font-family: var(--am-sans); font-size: 11px; font-weight: 500; padding: 0 9px; border-radius: var(--am-radius-ctrl);
   cursor: pointer; transition: all .14s ease; white-space: nowrap;
 }
+.am-btn.am-btn-tab { height: 28px; padding: 0 11px; font-size: 11px; }
 .am-btn:hover:not(:disabled) { border-color: var(--am-border-hi); color: var(--am-text); background: var(--am-surface-hover); }
 .am-btn.active { background: var(--am-accent-soft); border-color: var(--am-accent-border); color: var(--am-accent); font-weight: 600; }
 .am-btn:disabled, .am-gbtn:disabled, .am-radio-card:disabled { opacity: 0.45; cursor: not-allowed; }
-.am-root[data-theme="hud"] .am-btn { background: #171311; border-color: var(--am-border-hi); font-family: var(--am-mono); font-size: 10px; padding: 3px 7px; }
+.am-root[data-theme="hud"] .am-btn { background: #171311; border-color: var(--am-border-hi); font-family: var(--am-mono); font-size: 10px; height: var(--am-ctrl-h); padding: 0 8px; }
+.am-root[data-theme="hud"] .am-btn.am-btn-tab { height: 28px; padding: 0 11px; }
 .am-root[data-theme="hud"] .am-btn:hover:not(:disabled) { border-color: var(--am-accent); color: #fff; background: rgba(255, 107, 43, 0.16); }
 .am-root[data-theme="hud"] .am-btn.active { background: var(--am-accent); border-color: var(--am-accent); color: #120905; font-weight: 700; }
 .am-filters {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   padding: 6px 10px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
   flex-shrink: 0;
 }
-.am-ranges { display: flex; gap: 3px; flex-wrap: wrap; flex-shrink: 0; }
+.am-ranges { display: flex; gap: 3px; flex-wrap: wrap; flex-shrink: 0; align-items: center; }
 .am-rbtn {
+  display: inline-flex; align-items: center; justify-content: center; height: var(--am-ctrl-h); line-height: 1;
   background: transparent; border: 1px solid transparent; color: var(--am-text-dim);
-  font-family: var(--am-mono); font-size: 10px; font-weight: 600; padding: 3px 8px; border-radius: var(--am-radius-ctrl); cursor: pointer; transition: all .14s ease;
+  font-family: var(--am-mono); font-size: 10px; font-weight: 600; padding: 0 8px; border-radius: var(--am-radius-ctrl); cursor: pointer; transition: all .14s ease;
 }
 .am-rbtn:hover { background: var(--am-surface-hover); color: var(--am-text); }
 .am-rbtn.active { background: var(--am-accent-soft); border-color: var(--am-accent-border); color: var(--am-accent); }
@@ -1373,11 +1382,11 @@ const SCOPED_CSS = `
   cursor: pointer;
 }
 .am-select {
-  height: 26px; padding: 0 24px 0 9px; max-width: 175px; min-width: 104px;
+  height: var(--am-ctrl-h); padding: 0 24px 0 9px; max-width: 175px; min-width: 104px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .am-input {
-  height: 26px; padding: 0 9px; max-width: 220px;
+  height: var(--am-ctrl-h); padding: 0 9px; max-width: 220px;
 }
 .am-search-input {
   flex: 1 1 190px; min-width: 150px; max-width: 340px;
@@ -1460,8 +1469,11 @@ const SCOPED_CSS = `
 .am-chart-crosshair { stroke: var(--am-text-dim); stroke-width: 1; stroke-dasharray: 3 3; opacity: .72; pointer-events: none; }
 .am-chart-bar { transition: opacity .12s ease; }
 .am-chart-cell { transition: opacity .1s ease, stroke .1s ease; }
+.am-fixed-frame {
+  position: fixed; inset: 0; pointer-events: none; visibility: hidden; z-index: -1;
+}
 .am-chart-tip {
-  position: fixed; z-index: 9500; min-width: 204px; max-width: 296px;
+  position: fixed; z-index: 9500; width: max-content; min-width: 204px; max-width: min(296px, calc(100% - 24px));
   padding: 9px 11px; border-radius: var(--am-radius-ctrl);
   background: var(--am-surface);
   background: color-mix(in srgb, var(--am-surface) 96%, transparent);
@@ -1470,7 +1482,7 @@ const SCOPED_CSS = `
   color: var(--am-text); font-family: var(--am-sans); font-size: 11px; line-height: 1.4;
   pointer-events: none;
 }
-.am-chart-tip.compact { min-width: 164px; max-width: 230px; padding: 7px 9px; }
+.am-chart-tip.compact { min-width: 164px; max-width: min(230px, calc(100% - 24px)); padding: 7px 9px; }
 .am-chart-tip.pinned {
   pointer-events: auto;
   border-color: var(--am-accent-border);
@@ -1543,14 +1555,17 @@ const SCOPED_CSS = `
 .am-bar-track { height: 7px; background: var(--am-bar-track); border-radius: 3px; overflow: hidden; }
 .am-bar-fill { height: 100%; background: var(--am-bar-fill); border-radius: 3px; }
 .am-ftabs {
-  display: inline-flex; gap: 2px; padding: 2px;
+  display: inline-flex; align-items: stretch; height: var(--am-ctrl-h); gap: 2px; padding: 2px;
   border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl); background: var(--am-surface-2);
 }
 .am-ftabs button {
+  display: inline-flex; align-items: center; justify-content: center; height: 100%; line-height: 1;
   background: transparent; border: none; color: var(--am-text-dim);
   font-family: var(--am-sans); font-size: 10px; font-weight: 600;
-  padding: 2px 7px; border-radius: calc(var(--am-radius-ctrl) - 2px); cursor: pointer; transition: all .14s ease; white-space: nowrap;
+  padding: 0 8px; border-radius: calc(var(--am-radius-ctrl) - 2px); cursor: pointer; transition: all .14s ease; white-space: nowrap;
 }
+.am-phead .am-ftabs { height: 22px; }
+.am-phead .am-ftabs button { padding: 0 7px; }
 .am-ftabs button:hover { color: var(--am-text); }
 .am-ftabs button.active { background: var(--am-surface); color: var(--am-accent); box-shadow: inset 0 0 0 1px var(--am-accent-border); }
 .am-root[data-theme="hud"] .am-ftabs { background: #120e0c; border-color: var(--am-border-hi); }
@@ -1666,7 +1681,8 @@ const SCOPED_CSS = `
 }
 .am-state-msg { max-width: 560px; font-family: var(--am-mono); font-size: 11px; line-height: 1.5; }
 .am-gbtn {
-  flex: 1; font-family: var(--am-sans); font-size: 10px; font-weight: 600; padding: 4px 7px;
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; height: var(--am-ctrl-h); line-height: 1;
+  font-family: var(--am-sans); font-size: 10px; font-weight: 600; padding: 0 7px;
   border-radius: var(--am-radius-chip); cursor: pointer; border: 1px solid transparent;
 }
 .am-gbtn-ok { background: var(--am-green-soft); border-color: var(--am-green-border); color: var(--am-green); }
@@ -1685,24 +1701,32 @@ const SCOPED_CSS = `
 .am-chain-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px; background: var(--am-surface); border: 1px solid var(--am-border); border-radius: var(--am-radius-chip); font-size: 10px; }
 .am-num { text-align: right !important; white-space: nowrap; }
 .am-rinput {
-  width: 72px; background: var(--am-surface-2); border: 1px solid var(--am-border-hi); color: var(--am-accent-bright);
-  font-family: var(--am-mono); font-size: 11px; padding: 3px 6px; border-radius: var(--am-radius-chip); text-align: right;
+  width: 72px; height: var(--am-ctrl-h); line-height: 1; background: var(--am-surface-2); border: 1px solid var(--am-border-hi); color: var(--am-accent-bright);
+  font-family: var(--am-mono); font-size: 11px; padding: 0 6px; border-radius: var(--am-radius-chip); text-align: right;
   transition: border-color .14s ease, background-color .14s ease;
 }
+.am-table .am-rinput { height: 24px; }
 .am-rinput:focus { outline: none; border-color: var(--am-accent); background: var(--am-surface); }
 .am-rinput.is-dirty { border-color: var(--am-amber-border); background: var(--am-amber-soft); }
 .am-pr-top-grid {
-  display: grid; grid-template-columns: minmax(250px, 1fr) minmax(360px, 1.85fr); gap: 10px; flex-shrink: 0;
+  display: grid; grid-template-columns: minmax(305px, 1.15fr) minmax(360px, 1.7fr); gap: 10px; flex-shrink: 0;
 }
 .am-pr-card {
   background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-panel);
-  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
 }
 .am-pr-card-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: var(--am-ctrl-h);
+}
+.am-pr-card-sub {
+  font-family: var(--am-mono); font-size: 9.5px; line-height: 1.35; color: var(--am-text-dim);
+  font-variant-numeric: tabular-nums;
 }
 .am-pr-ch-grid {
-  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 28px;
+}
+.am-pr-fx-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 28px;
 }
 .am-pr-ch-pill {
   display: inline-flex; align-items: center; gap: 5px;
@@ -1712,7 +1736,7 @@ const SCOPED_CSS = `
 }
 .am-pr-ch-pill.is-observed { border-color: var(--am-accent-border); }
 .am-pr-ch-pill.is-modified { border-color: var(--am-amber-border); background: var(--am-amber-soft); }
-.am-pr-ch-pill .am-rinput { width: 54px; padding: 2px 5px; font-size: 10.5px; }
+.am-pr-ch-pill .am-rinput { width: 54px; height: 20px; padding: 0 5px; font-size: 10.5px; }
 .am-pr-ch-del {
   background: transparent; border: none; color: var(--am-text-dim); cursor: pointer;
   padding: 0 2px; font-size: 11px; line-height: 1;
@@ -1733,15 +1757,17 @@ const SCOPED_CSS = `
 }
 .am-pr-unmatched-chip:hover { border-color: var(--am-accent); background: var(--am-surface-hover); }
 .am-pr-toolbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   padding: 7px 10px; background: var(--am-surface-2); border: 1px solid var(--am-border);
   border-radius: var(--am-radius-panel); flex-shrink: 0;
 }
 .am-pr-toolbar-left, .am-pr-toolbar-right {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 }
+.am-pr-toolbar-left { flex: 1 1 480px; min-width: 0; }
+.am-pr-toolbar-right { flex-shrink: 0; margin-left: auto; }
 .am-pr-search-wrap {
-  position: relative; display: inline-flex; align-items: center; min-width: 210px; flex: 1 1 220px; max-width: 300px;
+  position: relative; display: inline-flex; align-items: center; min-width: 150px; flex: 1 1 150px; max-width: 210px;
 }
 .am-pr-search-wrap .am-input { width: 100%; max-width: none; padding-right: 24px; }
 .am-pr-search-clr {
@@ -1758,7 +1784,9 @@ const SCOPED_CSS = `
   background: var(--am-surface);
 }
 .am-pr-table-wrap .am-table thead th {
-  position: sticky; top: 0; z-index: 2; background: var(--am-surface-2);
+  position: sticky; top: 0; z-index: 3;
+  background-color: var(--am-surface);
+  background-image: linear-gradient(var(--am-surface-2), var(--am-surface-2));
   box-shadow: inset 0 -1px 0 var(--am-border-hi);
 }
 .am-th-sort {
@@ -1789,9 +1817,12 @@ const SCOPED_CSS = `
   display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
 }
 .am-pr-ext-link {
-  color: var(--am-text-dim); text-decoration: none; font-size: 10px; padding: 0 2px;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; border-radius: 3px;
+  color: var(--am-text-dim); text-decoration: none; font-size: 11px; line-height: 1;
+  transition: color .12s ease, background-color .12s ease;
 }
-.am-pr-ext-link:hover { color: var(--am-accent); }
+.am-pr-ext-link:hover { color: var(--am-accent); background: var(--am-surface-hover); }
 .am-pr-row-act {
   background: transparent; border: 1px solid var(--am-border); color: var(--am-text-dim);
   border-radius: var(--am-radius-chip); cursor: pointer; font-family: var(--am-mono); font-size: 10px;
@@ -1818,7 +1849,7 @@ const SCOPED_CSS = `
   display: grid; place-items: center; padding: max(16px, var(--am-win-inset-top, 0px)) 16px 16px;
 }
 .am-modal {
-  width: min(860px, 94vw); max-height: 85vh; overflow-y: auto;
+  width: min(860px, 100%); max-height: min(85vh, 100%); overflow-y: auto;
   background: var(--am-surface); border: 1px solid var(--am-border-hi); border-radius: 10px; padding: 14px 16px;
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.36);
 }
@@ -1968,8 +1999,8 @@ const SCOPED_CSS = `
 
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
-const PLUGIN_VERSION = "1.8.2"
-const UI_BUILD = "1ae0e33625e7"
+const PLUGIN_VERSION = "1.8.3"
+const UI_BUILD = "f014d17470b3"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000
@@ -1980,6 +2011,9 @@ const DISMISSED_SYNC_STORAGE_KEY = 'am_dismissed_sync_pair'
 const STYLE_ID = 'agent-monitor-hud-style'
 const THEME_STORAGE_KEY = 'am_desktop_theme'
 const CURRENCY_STORAGE_KEY = 'am_desktop_currency'
+const DEFAULT_USD_TO_CNY = 7
+const DEFAULT_VIEW = 'hud'
+const DEFAULT_RANGE = '24h'
 /* @web-flag:IS_WEB_DASHBOARD */ const IS_WEB_DASHBOARD = false
 
 function readSavedCurrency() {
@@ -1993,8 +2027,8 @@ function readSavedCurrency() {
 // Shared reactive atoms synchronized across Statusbar Chip, Kanban Badges, Session Tags, and Full HUD.
 const $pulse = atom(null)
 const $pulseError = atom(null)
-const $kanbanBadges = atom({ tasks: {}, usdToCny: 7.25 })
-const $sessionBadges = atom({ sessions: {}, usdToCny: 7.25 })
+const $kanbanBadges = atom({ tasks: {}, usdToCny: DEFAULT_USD_TO_CNY })
+const $sessionBadges = atom({ sessions: {}, usdToCny: DEFAULT_USD_TO_CNY })
 const $currency = atom(readSavedCurrency())
 const $requestedView = atom(null)
 const $liveEventTick = atom(0)
@@ -2071,10 +2105,10 @@ function formatCount(n, opts) {
   return unit ? `${str} ${unit}` : str
 }
 
-function formatMoney(usd, currency, fx = 7.25, variant = 'standard') {
+function formatMoney(usd, currency, fx = DEFAULT_USD_TO_CNY, variant = 'standard') {
   const raw = Number(usd || 0)
   const safe = Number.isFinite(raw) ? raw : 0
-  const rate = Number(fx) > 0 ? Number(fx) : 7.25
+  const rate = Number(fx) > 0 ? Number(fx) : DEFAULT_USD_TO_CNY
   const val = currency === 'CNY' ? safe * rate : safe
   const sym = currency === 'CNY' ? '¥' : '$'
   const sign = val < 0 ? '-' : ''
@@ -2550,6 +2584,220 @@ function measureWindowControlsTopInset(rootEl) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Fixed Containing-Block Geometry & Safe External Link Helpers
+// Compensates for host ancestors that establish a position:fixed containing
+// block (e.g. transform / contain / backdrop-filter on Desktop route panes).
+// ---------------------------------------------------------------------------
+function intersectRects(a, b) {
+  if (!a || !b) return null
+  const left = Math.max(a.left, b.left)
+  const top = Math.max(a.top, b.top)
+  const right = Math.min(a.right, b.right)
+  const bottom = Math.min(a.bottom, b.bottom)
+  if (right <= left || bottom <= top) return null
+  return { left, top, right, bottom, width: right - left, height: bottom - top }
+}
+
+function clampBetween(val, lo, hi) {
+  if (hi < lo) return lo
+  return Math.max(lo, Math.min(hi, val))
+}
+
+function measureFixedFrame(frameEl, rootEl) {
+  const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280
+  const vh = (typeof window !== 'undefined' && window.innerHeight) || 800
+  const viewport = { left: 0, top: 0, right: vw, bottom: vh, width: vw, height: vh }
+  if (!frameEl || typeof frameEl.getBoundingClientRect !== 'function') {
+    const rootRect = rootEl && typeof rootEl.getBoundingClientRect === 'function' ? rootEl.getBoundingClientRect() : null
+    return {
+      originX: 0,
+      originY: 0,
+      scaleX: 1,
+      scaleY: 1,
+      frameCssW: vw,
+      frameCssH: vh,
+      frameRect: viewport,
+      vpBounds: viewport,
+      rootBounds: rootRect ? intersectRects(viewport, rootRect) : null,
+    }
+  }
+  const fRect = frameEl.getBoundingClientRect()
+  const cssW = frameEl.offsetWidth > 0 ? frameEl.offsetWidth : (fRect.width > 0 ? fRect.width : vw)
+  const cssH = frameEl.offsetHeight > 0 ? frameEl.offsetHeight : (fRect.height > 0 ? fRect.height : vh)
+  const scaleX = frameEl.offsetWidth > 0 && fRect.width > 0 ? (fRect.width / frameEl.offsetWidth) : 1
+  const scaleY = frameEl.offsetHeight > 0 && fRect.height > 0 ? (fRect.height / frameEl.offsetHeight) : 1
+  const frameRect = {
+    left: fRect.left,
+    top: fRect.top,
+    right: fRect.right,
+    bottom: fRect.bottom,
+    width: fRect.width > 0 ? fRect.width : vw,
+    height: fRect.height > 0 ? fRect.height : vh,
+  }
+  const vpBounds = intersectRects(frameRect, viewport) || viewport
+  const rootRect = rootEl && typeof rootEl.getBoundingClientRect === 'function' ? rootEl.getBoundingClientRect() : null
+  const rootBounds = rootRect ? intersectRects(vpBounds, rootRect) : null
+  return {
+    originX: frameRect.left,
+    originY: frameRect.top,
+    scaleX: Number.isFinite(scaleX) && scaleX > 0 ? scaleX : 1,
+    scaleY: Number.isFinite(scaleY) && scaleY > 0 ? scaleY : 1,
+    frameCssW: cssW,
+    frameCssH: cssH,
+    frameRect,
+    vpBounds,
+    rootBounds,
+  }
+}
+
+function computeFixedTooltipPos({ clientX, clientY, tipW, tipH, frame, margin = 12, offset = 14 }) {
+  const f = frame || {
+    originX: 0,
+    originY: 0,
+    scaleX: 1,
+    scaleY: 1,
+    vpBounds: { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800 },
+    rootBounds: null,
+  }
+  const sx = Number.isFinite(f.scaleX) && f.scaleX > 0 ? f.scaleX : 1
+  const sy = Number.isFinite(f.scaleY) && f.scaleY > 0 ? f.scaleY : 1
+  const w = Math.max(0, Number(tipW || 0))
+  const h = Math.max(0, Number(tipH || 0))
+  const cx = Number(clientX || 0)
+  const cy = Number(clientY || 0)
+  const mX = margin * sx
+  const mY = margin * sy
+  const offX = offset * sx
+  const offY = offset * sy
+
+  const vpB = f.vpBounds || { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800 }
+  const rb = f.rootBounds
+  const b = (rb && rb.width >= w + mX * 2 && rb.height >= h + mY * 2) ? rb : vpB
+
+  // Prefer right of cursor; flip left when overflowing right bound
+  let vx = cx + offX
+  if (vx + w > b.right - mX) {
+    vx = cx - w - offX
+  }
+  vx = clampBetween(vx, b.left + mX, b.right - w - mX)
+
+  // If horizontally clear of cursor, stay vertically close to hovered point;
+  // only flip above/below cursor when container is too narrow to avoid horizontal overlap.
+  const overlapsX = cx >= vx - 4 * sx && cx <= vx + w + 4 * sx
+  let vy
+  if (!overlapsX) {
+    vy = clampBetween(cy - 18 * sy, b.top + mY, b.bottom - h - mY)
+  } else {
+    vy = cy + offY
+    if (vy + h > b.bottom - mY) {
+      vy = cy - h - offY
+    }
+    vy = clampBetween(vy, b.top + mY, b.bottom - h - mY)
+  }
+
+  return {
+    left: Math.round((vx - f.originX) / sx),
+    top: Math.round((vy - f.originY) / sy),
+  }
+}
+
+function computeFixedBottomRightPos({ anchorRect, frame, popW = 324, margin = 8, gap = 8 }) {
+  const f = frame || {
+    originX: 0,
+    originY: 0,
+    scaleX: 1,
+    scaleY: 1,
+    frameCssW: 1280,
+    frameCssH: 800,
+    frameRect: { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800 },
+  }
+  const sx = Number.isFinite(f.scaleX) && f.scaleX > 0 ? f.scaleX : 1
+  const sy = Number.isFinite(f.scaleY) && f.scaleY > 0 ? f.scaleY : 1
+  const fr = f.frameRect || { left: f.originX, top: f.originY, right: f.originX + f.frameCssW * sx, bottom: f.originY + f.frameCssH * sy }
+  const maxWidth = Math.max(200, Math.round(f.frameCssW - margin * 2))
+  const effW = Math.min(popW, maxWidth)
+  const rawRight = Math.round((fr.right - Number(anchorRect?.right ?? fr.right)) / sx)
+  const right = Math.round(clampBetween(rawRight, margin, Math.max(margin, f.frameCssW - effW - margin)))
+  const rawBottom = Math.round((fr.bottom - Number(anchorRect?.top ?? fr.bottom)) / sy + gap)
+  const bottom = Math.max(28, rawBottom)
+  const maxHeight = Math.max(160, Math.min(520, Math.round(f.frameCssH - bottom - 12)))
+  return { right, bottom, maxWidth, maxHeight }
+}
+
+function isSafeHttpsUrl(raw) {
+  if (typeof raw !== 'string') return false
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    const u = new URL(trimmed)
+    return u.protocol === 'https:' && Boolean(u.hostname)
+  } catch {
+    return false
+  }
+}
+
+function hasNativeExternalOpener(ctx) {
+  if (typeof ctx?.os?.openExternal === 'function') return true
+  if (typeof host !== 'undefined' && typeof host?.openExternal === 'function') return true
+  return false
+}
+
+function shouldInterceptExternalLink(ctx) {
+  return !IS_WEB_DASHBOARD || hasNativeExternalOpener(ctx)
+}
+
+async function copyTextFallback(ctx, text) {
+  if (typeof ctx?.os?.writeClipboard === 'function') {
+    try {
+      const res = await ctx.os.writeClipboard(text)
+      if (res !== false) return true
+    } catch {}
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator?.clipboard?.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {}
+  }
+  return false
+}
+
+async function openExternalUrl(ctx, rawUrl, onFallbackNotice) {
+  if (!isSafeHttpsUrl(rawUrl)) return { ok: false, action: 'invalid' }
+  const safeUrl = rawUrl.trim()
+  const osOpen = typeof ctx?.os?.openExternal === 'function' ? ctx.os.openExternal.bind(ctx.os) : null
+  const hostOpen = (typeof host !== 'undefined' && typeof host?.openExternal === 'function')
+    ? host.openExternal.bind(host)
+    : null
+  const opener = osOpen || hostOpen
+
+  if (opener) {
+    try {
+      const res = await opener(safeUrl)
+      if (res !== false) return { ok: true, action: 'opened' }
+    } catch {
+      // fall through to clipboard fallback
+    }
+  } else if (IS_WEB_DASHBOARD) {
+    return { ok: true, action: 'browser' }
+  }
+
+  const copied = await copyTextFallback(ctx, safeUrl)
+  if (typeof onFallbackNotice === 'function') {
+    try { onFallbackNotice(copied, safeUrl) } catch {}
+  } else if (typeof host !== 'undefined' && typeof host?.notify === 'function') {
+    try {
+      host.notify({
+        kind: copied ? 'info' : 'warning',
+        title: 'Agent Monitor',
+        message: copied ? safeUrl : 'Unable to open external link',
+      })
+    } catch {}
+  }
+  return { ok: copied, action: copied ? 'copied' : 'failed' }
+}
+
 // === module: ui-src/04-charts.js ===
 // ---------------------------------------------------------------------------
 // Canvas 2D Prep (for 3D Funnel) & Interactive Crisp SVG Chart Components
@@ -2725,18 +2973,50 @@ function ChartTooltipOverlay() {
   const tip = useValue($chartTip)
   const lang = useValue($lang)
   const tipElRef = useRef(null)
+  const frameRef = useRef(null)
   const tipDataRef = useRef(tip)
   tipDataRef.current = tip
   const hasTip = Boolean(tip)
-  const [pos, setPos] = useState({ left: -9999, top: -9999 })
+  const [pos, setPos] = useState({ left: -9999, top: -9999, ready: false })
 
   const handleUnpin = useCallback(() => {
     setSharedChartTip(null)
   }, [])
 
-  // Attach global dismiss listeners once while any tooltip is visible (zero per-pixel churn)
+  const recomputePos = useCallback(() => {
+    const curTip = tipDataRef.current
+    if (!curTip) return
+    const el = tipElRef.current
+    const rootEl = el && typeof el.closest === 'function' ? el.closest('.am-root') : null
+    const frame = measureFixedFrame(frameRef.current, rootEl)
+    const tipRect = el && typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null
+    const tipW = (tipRect && tipRect.width > 0)
+      ? tipRect.width
+      : (el ? el.offsetWidth * frame.scaleX : (curTip.compact ? 190 : 256))
+    const tipH = (tipRect && tipRect.height > 0)
+      ? tipRect.height
+      : (el ? el.offsetHeight * frame.scaleY : (curTip.compact ? 72 : 165))
+    const next = computeFixedTooltipPos({
+      clientX: curTip.clientX,
+      clientY: curTip.clientY,
+      tipW,
+      tipH,
+      frame,
+    })
+    setPos(prev => (
+      prev.ready && prev.left === next.left && prev.top === next.top
+        ? prev
+        : { left: next.left, top: next.top, ready: true }
+    ))
+  }, [])
+
+  // Attach global dismiss & resize listeners once while any tooltip is visible (zero per-pixel churn)
   useEffect(() => {
-    if (!hasTip || typeof window === 'undefined') return
+    if (!hasTip) {
+      setPos(prev => (prev.ready ? { left: -9999, top: -9999, ready: false } : prev))
+      return
+    }
+    if (typeof window === 'undefined') return
     const onKey = (e) => {
       if (e.key === 'Escape') setSharedChartTip(null)
     }
@@ -2751,105 +3031,98 @@ function ChartTooltipOverlay() {
         setSharedChartTip(null)
       }
     }
+    const onResize = () => {
+      if (tipDataRef.current?.pinned) {
+        recomputePos()
+      }
+    }
     window.addEventListener('keydown', onKey)
     window.addEventListener('click', onOutsideClick)
     window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onResize)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('click', onOutsideClick)
       window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
     }
-  }, [hasTip])
+  }, [hasTip, recomputePos])
 
   useLayoutEffect(() => {
     if (!tip) return
-    const el = tipElRef.current
-    const vw = window.innerWidth || 1280
-    const vh = window.innerHeight || 800
-    const tw = el ? el.offsetWidth : (tip.compact ? 190 : 256)
-    const th = el ? el.offsetHeight : (tip.compact ? 72 : 165)
-    const margin = 12
-    const offset = 14
-    let left = (tip.clientX || 0) + offset
-    if (left + tw > vw - margin) {
-      left = (tip.clientX || 0) - tw - offset
-    }
-    left = Math.max(margin, Math.min(vw - tw - margin, left))
-    let top = (tip.clientY || 0) - th - 10
-    if (top < margin) {
-      top = (tip.clientY || 0) + offset
-    }
-    top = Math.max(margin, Math.min(vh - th - margin, top))
-    const nextLeft = Math.round(left)
-    const nextTop = Math.round(top)
-    setPos(prev => (prev.left === nextLeft && prev.top === nextTop ? prev : { left: nextLeft, top: nextTop }))
-  }, [tip])
+    recomputePos()
+  }, [tip, recomputePos])
 
   if (!tip) return null
 
-  return jsxs('div', {
-    ref: tipElRef,
-    className: `am-chart-tip${tip.compact ? ' compact' : ''}${tip.pinned ? ' pinned' : ''}`,
-    style: { left: pos.left, top: pos.top },
-    onClick: e => e.stopPropagation(),
+  return jsxs(React.Fragment, {
     children: [
+      jsx('div', { ref: frameRef, className: 'am-fixed-frame', 'aria-hidden': 'true' }),
       jsxs('div', {
-        className: 'am-tip-head',
+        ref: tipElRef,
+        className: `am-chart-tip${tip.compact ? ' compact' : ''}${tip.pinned ? ' pinned' : ''}`,
+        style: { left: pos.left, top: pos.top, visibility: pos.ready ? 'visible' : 'hidden' },
+        onClick: e => e.stopPropagation(),
         children: [
-          jsx('span', { className: 'am-tip-title', children: tip.title }),
-          tip.badge
-            ? jsx('span', { className: `am-tip-badge ${tip.badge.tone || 'ok'}`, children: tip.badge.text })
-            : (tip.pinned ? jsx('button', { type: 'button', className: 'am-tip-badge pin', onClick: handleUnpin, title: tr('unpinTitle', lang), 'aria-label': tr('unpinTitle', lang), children: tr('pinnedLock', lang) }) : null)
-        ]
-      }),
-      jsx('div', {
-        className: 'am-tip-rows',
-        children: (tip.rows || []).map((r, i) =>
-          r.divider
-            ? jsx('div', { className: 'am-tip-div' }, 'div-' + i)
-            : jsxs('div', {
-                className: 'am-tip-row',
-                children: [
-                  jsxs('span', {
-                    className: 'am-tip-k',
-                    children: [
-                      r.color ? jsx('span', { className: `am-tip-swatch${r.round ? ' round' : ''}`, style: { background: r.color } }) : null,
-                      r.label
-                    ]
-                  }),
-                  jsx('span', { className: `am-tip-v${r.tone ? ' ' + r.tone : ''}`, children: r.value })
-                ]
-              }, 'row-' + i)
-        )
-      }),
-      tip.providers && tip.providers.length > 0 ? jsxs('div', {
-        children: [
-          jsx('div', { className: 'am-tip-div' }),
-          jsx('div', {
-            className: 'am-tip-prov-bar',
-            children: tip.providers.map(p =>
-              jsx('div', { style: { width: `${Math.max(4, p.pct)}%`, background: p.color } }, p.name)
-            )
+          jsxs('div', {
+            className: 'am-tip-head',
+            children: [
+              jsx('span', { className: 'am-tip-title', children: tip.title }),
+              tip.badge
+                ? jsx('span', { className: `am-tip-badge ${tip.badge.tone || 'ok'}`, children: tip.badge.text })
+                : null
+            ]
           }),
           jsx('div', {
-            className: 'am-tip-prov-list',
-            children: tip.providers.map(p =>
-              jsxs('span', {
-                style: { display: 'inline-flex', alignItems: 'center', gap: 4 },
-                children: [
-                  jsx('span', { className: 'am-tip-swatch round', style: { background: p.color } }),
-                  `${p.name} ${formatCount(p.tokens, { unit: 'tok' })} (${p.pct}%)`
-                ]
-              }, p.name)
+            className: 'am-tip-rows',
+            children: (tip.rows || []).map((r, i) =>
+              r.divider
+                ? jsx('div', { className: 'am-tip-div' }, 'div-' + i)
+                : jsxs('div', {
+                    className: 'am-tip-row',
+                    children: [
+                      jsxs('span', {
+                        className: 'am-tip-k',
+                        children: [
+                          r.color ? jsx('span', { className: `am-tip-swatch${r.round ? ' round' : ''}`, style: { background: r.color } }) : null,
+                          r.label
+                        ]
+                      }),
+                      jsx('span', { className: `am-tip-v${r.tone ? ' ' + r.tone : ''}`, children: r.value })
+                    ]
+                  }, 'row-' + i)
             )
+          }),
+          tip.providers && tip.providers.length > 0 ? jsxs('div', {
+            children: [
+              jsx('div', { className: 'am-tip-div' }),
+              jsx('div', {
+                className: 'am-tip-prov-bar',
+                children: tip.providers.map(p =>
+                  jsx('div', { style: { width: `${Math.max(4, p.pct)}%`, background: p.color } }, p.name)
+                )
+              }),
+              jsx('div', {
+                className: 'am-tip-prov-list',
+                children: tip.providers.map(p =>
+                  jsxs('span', {
+                    style: { display: 'inline-flex', alignItems: 'center', gap: 4 },
+                    children: [
+                      jsx('span', { className: 'am-tip-swatch round', style: { background: p.color } }),
+                      `${p.name} ${formatCount(p.tokens, { unit: 'tok' })} (${p.pct}%)`
+                    ]
+                  }, p.name)
+                )
+              })
+            ]
+          }) : null,
+          jsxs('div', {
+            className: 'am-tip-foot',
+            children: [
+              jsx('span', { children: tip.pinned ? tr('pinnedHint', lang) : tr('clickToPin', lang) }),
+              tip.pinned ? jsx('button', { type: 'button', className: 'am-tip-badge pin', onClick: handleUnpin, 'aria-label': tr('closeShort', lang), children: tr('closeShort', lang) }) : null
+            ]
           })
-        ]
-      }) : null,
-      jsxs('div', {
-        className: 'am-tip-foot',
-        children: [
-          jsx('span', { children: tip.pinned ? tr('pinnedHint', lang) : tr('clickToPin', lang) }),
-          tip.pinned ? jsx('button', { type: 'button', className: 'am-tip-badge pin', onClick: handleUnpin, 'aria-label': tr('closeShort', lang), children: tr('closeShort', lang) }) : null
         ]
       })
     ]
@@ -3381,7 +3654,7 @@ const CostTrendChart = memo(function CostTrendChart({ series, bucketMs, range, c
   const barGradId = useSvgId('am-cost-bar-grad')
   const { w, h } = useChartSize(wrapRef)
   const [hoverIdx, setHoverIdx] = useState(null)
-  const mult = currency === 'CNY' ? (Number(fx) || 7.25) : 1
+  const mult = currency === 'CNY' ? (Number(fx) || DEFAULT_USD_TO_CNY) : 1
   const bMs = resolveBucketMs(series, bucketMs)
   const pinnedIdx = pinnedTip && pinnedTip.chartId === 'costTrend' ? pinnedTip.idx : null
   const activeIdx = pinnedIdx !== null ? pinnedIdx : hoverIdx
@@ -4640,37 +4913,7 @@ const WEB_FALLBACK_POLL_MS = 15000
 // ---------------------------------------------------------------------------
 // Main Native Hermes Desktop & Web Dashboard Page
 // ---------------------------------------------------------------------------
-const EMPTY_PRICING_EDITS = () => ({
-  fxChanged: false,
-  fxMeta: null,
-  dirtyModels: [],
-  resetModels: [],
-  deleteModels: [],
-  dirtyChannels: [],
-  deleteChannels: [],
-})
-
-function addUnique(list, item) {
-  return list.includes(item) ? list : [...list, item]
-}
-
-function removeItem(list, item) {
-  return list.includes(item) ? list.filter(x => x !== item) : list
-}
-
 let _amStyleMountCount = 0
-
-function isSafeHttpsUrl(raw) {
-  if (typeof raw !== 'string') return false
-  const trimmed = raw.trim()
-  if (!trimmed) return false
-  try {
-    const u = new URL(trimmed)
-    return u.protocol === 'https:' && Boolean(u.hostname)
-  } catch {
-    return false
-  }
-}
 
 function parseStrictNumber(raw, { allowZero = true, min = 0, max = 100000 } = {}) {
   if (raw === null || raw === undefined || typeof raw === 'boolean') return null
@@ -4683,9 +4926,15 @@ function parseStrictNumber(raw, { allowZero = true, min = 0, max = 100000 } = {}
   return n
 }
 
+function parseStrictInt(raw, { min = 0, max = 1000000 } = {}) {
+  const n = parseStrictNumber(raw, { allowZero: true, min, max })
+  if (n === null || !Number.isInteger(n)) return null
+  return n
+}
+
 function formatCnyPreview(usdVal, fxRate) {
   const n = parseStrictNumber(usdVal, { allowZero: true, min: 0, max: 100000 })
-  const r = parseStrictNumber(fxRate, { allowZero: false, min: 0, max: 1000 }) || 7.25
+  const r = parseStrictNumber(fxRate, { allowZero: false, min: 0, max: 1000 }) || DEFAULT_USD_TO_CNY
   if (n === null) return '—'
   const cny = n * r
   if (cny === 0) return '¥0'
@@ -4707,6 +4956,192 @@ function buildSettingsDraftFromConfig(cfg) {
   show_session_badges: cfg.show_session_badges !== false,
   aliasesText: Object.entries(cfg.project_aliases || {}).map(([k, v]) => `${k}=${v}`).join('\n'),
   ignoredText: Array.isArray(cfg.ignored_workspaces) ? cfg.ignored_workspaces.join(', ') : '',
+  }
+}
+
+function parseAliasesForCompare(rawText) {
+  const lines = String(rawText || '').split('\n').map(s => s.trim()).filter(Boolean)
+  const map = new Map()
+  for (const line of lines) {
+    const eq = line.indexOf('=')
+    if (eq <= 0) return { valid: false, raw: lines }
+    const k = line.slice(0, eq).trim()
+    const v = line.slice(eq + 1).trim()
+    if (!k || !v) return { valid: false, raw: lines }
+    map.set(k, v)
+  }
+  return { valid: true, entries: Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0])) }
+}
+
+function normalizeSettingsDraftForCompare(draft) {
+  const timeoutInt = parseStrictInt(draft?.approval_timeout_ms, { min: 2000, max: 26000 })
+  const retentionInt = parseStrictInt(draft?.retention_days, { min: 0, max: 3650 })
+  return {
+    approval_mode: String(draft?.approval_mode || 'observe'),
+    approval_timeout_ms: timeoutInt !== null ? timeoutInt : `INVALID:${String(draft?.approval_timeout_ms ?? '')}`,
+    on_timeout: String(draft?.on_timeout || 'escalate'),
+    retention_days: retentionInt !== null ? retentionInt : `INVALID:${String(draft?.retention_days ?? '')}`,
+    high_risk_patterns: String(draft?.patternsText || '').split('\n').map(s => s.trim()).filter(Boolean),
+    include_all_profiles: Boolean(draft?.include_all_profiles),
+    show_statusbar_chip: Boolean(draft?.show_statusbar_chip),
+    show_kanban_badges: Boolean(draft?.show_kanban_badges),
+    show_session_badges: Boolean(draft?.show_session_badges),
+    project_aliases: parseAliasesForCompare(draft?.aliasesText),
+    ignored_workspaces: String(draft?.ignoredText || '').split(/[\n,;]+/).map(s => s.trim()).filter(Boolean),
+  }
+}
+
+function areSettingsDraftsEqual(draft, baselineConfig) {
+  if (!draft || !baselineConfig) return true
+  const a = normalizeSettingsDraftForCompare(draft)
+  const b = normalizeSettingsDraftForCompare(buildSettingsDraftFromConfig(baselineConfig))
+  if (
+    a.approval_mode !== b.approval_mode ||
+    a.approval_timeout_ms !== b.approval_timeout_ms ||
+    a.on_timeout !== b.on_timeout ||
+    a.retention_days !== b.retention_days ||
+    a.include_all_profiles !== b.include_all_profiles ||
+    a.show_statusbar_chip !== b.show_statusbar_chip ||
+    a.show_kanban_badges !== b.show_kanban_badges ||
+    a.show_session_badges !== b.show_session_badges
+  ) {
+    return false
+  }
+  if (a.high_risk_patterns.length !== b.high_risk_patterns.length) return false
+  for (let i = 0; i < a.high_risk_patterns.length; i++) {
+    if (a.high_risk_patterns[i] !== b.high_risk_patterns[i]) return false
+  }
+  if (a.ignored_workspaces.length !== b.ignored_workspaces.length) return false
+  for (let i = 0; i < a.ignored_workspaces.length; i++) {
+    if (a.ignored_workspaces[i] !== b.ignored_workspaces[i]) return false
+  }
+  if (!a.project_aliases.valid || !b.project_aliases.valid) return false
+  if (a.project_aliases.entries.length !== b.project_aliases.entries.length) return false
+  for (let i = 0; i < a.project_aliases.entries.length; i++) {
+    if (
+      a.project_aliases.entries[i][0] !== b.project_aliases.entries[i][0] ||
+      a.project_aliases.entries[i][1] !== b.project_aliases.entries[i][1]
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function pricingModelsMatch(curM, refM) {
+  if (!curM || !refM) return false
+  if (String(curM.provider || 'Custom').trim() !== String(refM.provider || 'Custom').trim()) return false
+  if (String(curM.note || '').trim() !== String(refM.note || '').trim()) return false
+  for (const field of ['input', 'output', 'cacheRead', 'cacheWrite']) {
+    const cv = parseStrictNumber(curM[field], { allowZero: true, min: 0, max: 100000 })
+    const rv = parseStrictNumber(refM[field], { allowZero: true, min: 0, max: 100000 })
+    if (cv === null || rv === null) return false
+    if (Math.abs(cv - rv) > 1e-6) return false
+  }
+  return true
+}
+
+function computePricingDiff(pricingCfg, baselineCfg, stagedFxMeta = null) {
+  if (!pricingCfg || !baselineCfg) {
+    return {
+      fxChanged: false,
+      fxMeta: null,
+      dirtyModels: [],
+      resetModels: [],
+      deleteModels: [],
+      dirtyChannels: [],
+      deleteChannels: [],
+      changeCount: 0,
+      dirtyModelSet: new Set(),
+      dirtySig: '',
+    }
+  }
+
+  const curFx = parseStrictNumber(pricingCfg.usdToCny, { allowZero: false, min: 0, max: 1000 })
+  const baseFx = parseStrictNumber(baselineCfg.usdToCny, { allowZero: false, min: 0, max: 1000 }) ?? DEFAULT_USD_TO_CNY
+  const baseFxSrc = String(baselineCfg.fxMeta?.source || 'builtin')
+  const curFxSrc = String((stagedFxMeta || pricingCfg.fxMeta)?.source || baseFxSrc)
+  const fxChanged = (
+    curFx === null ||
+    Math.abs(curFx - baseFx) > 1e-6 ||
+    (stagedFxMeta !== null && curFxSrc !== baseFxSrc)
+  )
+
+  const curCh = pricingCfg.channelMultipliers || {}
+  const baseCh = baselineCfg.channelMultipliers || {}
+  const dirtyChannels = []
+  const deleteChannels = []
+  for (const ch of Object.keys(curCh).sort()) {
+    const cv = parseStrictNumber(curCh[ch], { allowZero: true, min: 0, max: 100 })
+    if (!(ch in baseCh)) {
+      dirtyChannels.push(ch)
+    } else {
+      const bv = parseStrictNumber(baseCh[ch], { allowZero: true, min: 0, max: 100 })
+      if (cv === null || bv === null || Math.abs(cv - bv) > 1e-6) {
+        dirtyChannels.push(ch)
+      }
+    }
+  }
+  for (const ch of Object.keys(baseCh).sort()) {
+    if (!(ch in curCh)) deleteChannels.push(ch)
+  }
+
+  const curModels = pricingCfg.models || {}
+  const baseModels = baselineCfg.models || {}
+  const curMetaMap = pricingCfg.modelMeta || {}
+  const baseMetaMap = baselineCfg.modelMeta || {}
+  const dirtyModels = []
+  const resetModels = []
+  const deleteModels = []
+
+  for (const mk of Object.keys(curModels).sort()) {
+    const curM = curModels[mk]
+    if (!(mk in baseModels)) {
+      dirtyModels.push(mk)
+      continue
+    }
+    const baseM = baseModels[mk]
+    const curMeta = curMetaMap[mk]
+    const baseMeta = baseMetaMap[mk]
+    const isExplicitBuiltinReset = Boolean(
+      baseMeta?.isBuiltin &&
+      baseMeta.origin !== 'builtin' &&
+      curMeta?.origin === 'builtin' &&
+      baseMeta.defaultValues &&
+      pricingModelsMatch(curM, baseMeta.defaultValues)
+    )
+    if (isExplicitBuiltinReset) {
+      resetModels.push(mk)
+    } else if (!pricingModelsMatch(curM, baseM)) {
+      dirtyModels.push(mk)
+    }
+  }
+  for (const mk of Object.keys(baseModels).sort()) {
+    if (!(mk in curModels)) deleteModels.push(mk)
+  }
+
+  const changeCount = (
+    (fxChanged ? 1 : 0) +
+    dirtyModels.length +
+    resetModels.length +
+    deleteModels.length +
+    dirtyChannels.length +
+    deleteChannels.length
+  )
+  const dirtyModelSet = new Set([...dirtyModels, ...resetModels])
+  const dirtySig = [...dirtyModels, '|', ...resetModels].join('\0')
+
+  return {
+    fxChanged,
+    fxMeta: fxChanged ? stagedFxMeta : null,
+    dirtyModels,
+    resetModels,
+    deleteModels,
+    dirtyChannels,
+    deleteChannels,
+    changeCount,
+    dirtyModelSet,
+    dirtySig,
   }
 }
 
@@ -5261,8 +5696,7 @@ function CostLedgerView({
                         type: 'button',
                         role: 'tab',
                         'aria-selected': costTab === id,
-                        className: `am-btn ${costTab === id ? 'active' : ''}`,
-                        style: { padding: '5px 10px', fontSize: 11 },
+                        className: `am-btn am-btn-tab ${costTab === id ? 'active' : ''}`,
                         onClick: () => setCostTab(id),
                         children: label
                       }, id)
@@ -6062,6 +6496,7 @@ const PricingModelRow = memo(function PricingModelRow({
   onFieldChange,
   onResetModel,
   onDeleteModel,
+  onOpenExternal,
 }) {
   const rowCls = [
     isDirty ? 'am-pr-row-dirty' : '',
@@ -6096,7 +6531,8 @@ const PricingModelRow = memo(function PricingModelRow({
               href: safeUrl,
               target: '_blank',
               rel: 'noopener noreferrer',
-              title: tr('prOfficialLinkTip', lang),
+              onClick: onOpenExternal ? (e => onOpenExternal(e, safeUrl)) : undefined,
+              title: `${tr('prOfficialLinkTip', lang)} (${safeUrl})`,
               'aria-label': `${mk} ${tr('prOfficialLinkTip', lang)}`,
               children: '↗'
             }) : null
@@ -6186,8 +6622,9 @@ function SettingsPricingTab({
   pricingState,
   pricingCfg,
   setPricingCfg,
+  pricingDiff,
   pricingEdits,
-  setPricingEdits,
+  setStagedFxMeta,
   pricingSaving,
   newModelDraft,
   setNewModelDraft,
@@ -6236,17 +6673,19 @@ function SettingsPricingTab({
   handlePrefillUnmatched,
   togglePricingSort,
   handleModelFieldChange,
+  handleOpenExternal,
   pricingViewData,
   showCnySub,
 }) {
+  const activeDiff = pricingDiff || pricingEdits || { fxChanged: false, dirtyModels: [], resetModels: [], deleteModels: [], dirtyChannels: [], deleteChannels: [] }
   return (
   pricingState.status === 'error' && !pricingCfg
     ? jsx(PanelState, { status: 'error', error: pricingState.error, onRetry: () => loadSettings({ force: true }), lang })
     : !pricingCfg
       ? jsx(PanelState, { status: 'loading', lang })
       : (() => {
-          const effectiveFx = Number(pricingCfg.usdToCny) > 0 ? Number(pricingCfg.usdToCny) : 7.25
-          const defaultFx = Number(pricingCfg.defaultUsdToCny || 7.25)
+          const effectiveFx = Number(pricingCfg.usdToCny) > 0 ? Number(pricingCfg.usdToCny) : DEFAULT_USD_TO_CNY
+          const defaultFx = Number(pricingCfg.defaultUsdToCny || DEFAULT_USD_TO_CNY)
           const fxMeta = pricingCfg.fxMeta || {}
           const fxSrcLabel = fxMeta.source === 'builtin' || !fxMeta.source
             ? tr('prFxSrcBuiltin', lang)
@@ -6290,12 +6729,16 @@ function SettingsPricingTab({
                           })
                         ]
                       }),
+                      jsx('div', {
+                        className: 'am-pr-card-sub',
+                        children: tr('prFxPreviewHint', lang, { cny: effectiveFx.toFixed(2) })
+                      }),
                       jsxs('div', {
-                        style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+                        className: 'am-pr-fx-row',
                         children: [
                           jsx('input', {
-                            className: `am-rinput ${pricingEdits.fxChanged ? 'is-dirty' : ''}`,
-                            style: { width: 82 },
+                            className: `am-rinput ${activeDiff.fxChanged ? 'is-dirty' : ''}`,
+                            style: { width: 88 },
                             type: 'number',
                             step: '0.01',
                             min: '0.01',
@@ -6304,15 +6747,11 @@ function SettingsPricingTab({
                             onChange: e => {
                               const val = e.target.value
                               setPricingCfg(prev => ({ ...prev, usdToCny: val }))
-                              setPricingEdits(prev => ({ ...prev, fxChanged: true, fxMeta: null }))
+                              if (typeof setStagedFxMeta === 'function') setStagedFxMeta(null)
                             }
                           }),
-                          jsx('span', {
-                            className: 'am-mono',
-                            children: tr('prFxPreviewHint', lang, { cny: effectiveFx.toFixed(2) })
-                          }),
                           jsxs('div', {
-                            style: { display: 'flex', gap: 5, marginLeft: 'auto', flexWrap: 'wrap' },
+                            style: { display: 'flex', gap: 5, marginLeft: 'auto', flexShrink: 0, flexWrap: 'nowrap' },
                             children: [
                               jsx('button', {
                                 type: 'button',
@@ -6321,7 +6760,7 @@ function SettingsPricingTab({
                                 onClick: handleFetchLiveFx,
                                 children: fxSyncLoading ? tr('prFxFetching', lang) : tr('prFxFetchBtn', lang)
                               }),
-                              (pricingEdits.fxChanged || parseStrictNumber(pricingCfg.usdToCny, { allowZero: false, min: 0, max: 1000 }) === null || Math.abs(Number(pricingCfg.usdToCny) - defaultFx) > 1e-6) ? jsx('button', {
+                              (activeDiff.fxChanged || parseStrictNumber(pricingCfg.usdToCny, { allowZero: false, min: 0, max: 1000 }) === null || Math.abs(Number(pricingCfg.usdToCny) - defaultFx) > 1e-6) ? jsx('button', {
                                 type: 'button',
                                 className: 'am-btn',
                                 onClick: () => {
@@ -6330,11 +6769,9 @@ function SettingsPricingTab({
                                     usdToCny: defaultFx,
                                     fxMeta: { source: 'builtin', updatedAt: '', manual: false }
                                   }))
-                                  setPricingEdits(prev => ({
-                                    ...prev,
-                                    fxChanged: Math.abs(Number(pricingState.data?.usdToCny || defaultFx) - defaultFx) > 1e-6,
-                                    fxMeta: { source: 'builtin', updatedAt: '', manual: false }
-                                  }))
+                                  if (typeof setStagedFxMeta === 'function') {
+                                    setStagedFxMeta({ source: 'builtin', updatedAt: '', manual: false })
+                                  }
                                   setFxPreview(null)
                                 },
                                 children: tr('prFxResetBtn', lang)
@@ -6382,15 +6819,9 @@ function SettingsPricingTab({
                       jsxs('div', {
                         className: 'am-pr-card-head',
                         children: [
+                          jsx('div', { className: 'am-ptitle', children: tr('prChCardTitle', lang) }),
                           jsxs('div', {
-                            style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
-                            children: [
-                              jsx('div', { className: 'am-ptitle', children: tr('prChCardTitle', lang) }),
-                              jsx('div', { className: 'am-mono', style: { fontSize: 9.5 }, children: tr('prChHelpText', lang) })
-                            ]
-                          }),
-                          jsxs('div', {
-                            style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+                            style: { display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'nowrap' },
                             children: [
                               allChannelEntries.length > primaryChannels.length ? jsx('button', {
                                 type: 'button',
@@ -6414,6 +6845,7 @@ function SettingsPricingTab({
                           })
                         ]
                       }),
+                      jsx('div', { className: 'am-pr-card-sub', children: tr('prChHelpText', lang) }),
                       showAddChannel ? jsxs('div', {
                         style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
                         children: [
@@ -6462,11 +6894,6 @@ function SettingsPricingTab({
                                   setPricingCfg(prev => ({
                                     ...prev,
                                     channelMultipliers: { ...prev.channelMultipliers, [ch]: val }
-                                  }))
-                                  setPricingEdits(prev => ({
-                                    ...prev,
-                                    dirtyChannels: addUnique(prev.dirtyChannels, ch),
-                                    deleteChannels: removeItem(prev.deleteChannels, ch),
                                   }))
                                 }
                               }),
@@ -6803,7 +7230,7 @@ function SettingsPricingTab({
                     })
                   : (() => {
                       const ariaSortFor = (colKey) => prSort.key === colKey ? (prSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
-                      const dirtySet = new Set([...pricingEdits.dirtyModels, ...pricingEdits.resetModels])
+                      const dirtySet = activeDiff.dirtyModelSet || new Set([...(activeDiff.dirtyModels || []), ...(activeDiff.resetModels || [])])
                       const usageMap = pricingCfg.usageStats?.byModel || {}
                       const metaMap = pricingCfg.modelMeta || {}
                       const defaultMeta = { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
@@ -6859,6 +7286,7 @@ function SettingsPricingTab({
                                 onFieldChange: handleModelFieldChange,
                                 onResetModel: handleResetSingleModel,
                                 onDeleteModel: handleDeleteSingleModel,
+                                onOpenExternal: handleOpenExternal,
                               }, mk)
                             })
                           })
@@ -7367,7 +7795,7 @@ function PricingImportModal({
     open: importModalOpen,
     onClose: () => setImportModalOpen(false),
     titleId: 'am-import-modal-title',
-    widthStyle: 'min(640px, 92vw)',
+    widthStyle: 'min(640px, 100%)',
     children: importModalOpen ? jsxs(React.Fragment, {
       children: [
         jsxs('div', {
@@ -7423,7 +7851,7 @@ function PricingImportModal({
               style: { minHeight: 180 },
               spellCheck: false,
               'aria-label': tr('prImportModalTitle', lang),
-              placeholder: '{"schemaVersion": 2, "usdToCny": 7.25, ...}',
+              placeholder: '{"schemaVersion": 2, "usdToCny": 7, ...}',
               value: importText,
               onChange: e => {
                 setImportText(e.target.value)
@@ -7464,7 +7892,7 @@ function UnsavedNavModal({
     open: Boolean(pendingNavAction),
     onClose: () => setPendingNavAction(null),
     titleId: 'am-unsaved-nav-title',
-    widthStyle: 'min(440px, 92vw)',
+    widthStyle: 'min(440px, 100%)',
     children: pendingNavAction ? jsxs('div', {
       style: { display: 'flex', flexDirection: 'column', gap: 12 },
       children: [
@@ -7490,8 +7918,8 @@ function UnsavedNavModal({
 
 // === module: ui-src/06g-page.js ===
 function AgentMonitorPage({ ctx }) {
-  const [view, setView] = useState(() => $requestedView.get() || 'hud') // hud | cost | settings
-  const [lastDataView, setLastDataView] = useState(() => ($requestedView.get() === 'cost' ? 'cost' : 'hud'))
+  const [view, setView] = useState(() => $requestedView.get() || DEFAULT_VIEW) // hud | cost | settings
+  const [lastDataView, setLastDataView] = useState(() => ($requestedView.get() === 'cost' ? 'cost' : DEFAULT_VIEW))
   const [costTab, setCostTab] = useState('projects') // projects | profiles | kanban | sessions
   const [settingsTab, setSettingsTab] = useState('guard') // guard | pricing | surfaces
   const [prefsOpen, setPrefsOpen] = useState(false)
@@ -7510,9 +7938,9 @@ function AgentMonitorPage({ ctx }) {
       return 'hermes'
     }
   })
-  const [fx, setFx] = useState(7.25)
+  const [fx, setFx] = useState(DEFAULT_USD_TO_CNY)
 
-  const [filters, setFilters] = useState({ range: '7d', workspace: '', provider: '', model: '', agent: '', q: '' })
+  const [filters, setFilters] = useState({ range: DEFAULT_RANGE, workspace: '', provider: '', model: '', agent: '', q: '' })
   const [searchDraft, setSearchDraft] = useState('')
 
   // Isolated per-resource async states (prevents cross-endpoint error clobbering)
@@ -7549,7 +7977,8 @@ function AgentMonitorPage({ ctx }) {
   const [webPushActive, setWebPushActive] = useState(false)
 
   const [pricingCfg, setPricingCfg] = useState(null)
-  const [pricingEdits, setPricingEdits] = useState(EMPTY_PRICING_EDITS)
+  const [pricingBaseline, setPricingBaseline] = useState(null)
+  const [stagedFxMeta, setStagedFxMeta] = useState(null)
   const [pricingStale, setPricingStale] = useState(false)
   const [pricingSaving, setPricingSaving] = useState(false)
   const [pricingSaveMsg, setPricingSaveMsg] = useState('')
@@ -7591,7 +8020,7 @@ function AgentMonitorPage({ ctx }) {
   const [importBusy, setImportBusy] = useState(false)
 
   const [settingsDraft, setSettingsDraft] = useState(null)
-  const [settingsDirty, setSettingsDirty] = useState(false)
+  const [settingsBaseline, setSettingsBaseline] = useState(null)
   const [settingsStale, setSettingsStale] = useState(false)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [settingsSaveMsg, setSettingsSaveMsg] = useState('')
@@ -7624,15 +8053,16 @@ function AgentMonitorPage({ ctx }) {
     sessionModal: 0,
   })
 
-  const pricingChangeCount = useMemo(() => (
-    (pricingEdits.fxChanged ? 1 : 0)
-    + pricingEdits.dirtyModels.length
-    + pricingEdits.resetModels.length
-    + pricingEdits.deleteModels.length
-    + pricingEdits.dirtyChannels.length
-    + pricingEdits.deleteChannels.length
-  ), [pricingEdits])
+  const pricingDiff = useMemo(
+    () => computePricingDiff(pricingCfg, pricingBaseline, stagedFxMeta),
+    [pricingCfg, pricingBaseline, stagedFxMeta]
+  )
+  const pricingChangeCount = pricingDiff.changeCount
   const pricingDirty = pricingChangeCount > 0
+  const settingsDirty = useMemo(
+    () => !areSettingsDraftsEqual(settingsDraft, settingsBaseline),
+    [settingsDraft, settingsBaseline]
+  )
 
   settingsDirtyRef.current = settingsDirty
   pricingDirtyRef.current = pricingDirty
@@ -7724,7 +8154,7 @@ function AgentMonitorPage({ ctx }) {
 
   const qs = useMemo(() => {
     const sp = new URLSearchParams()
-    sp.set('range', filters.range || '7d')
+    sp.set('range', filters.range || DEFAULT_RANGE)
     if (filters.workspace) sp.set('workspace', filters.workspace)
     if (filters.provider) sp.set('provider', filters.provider)
     if (filters.model) sp.set('model', filters.model)
@@ -7840,8 +8270,8 @@ function AgentMonitorPage({ ctx }) {
           if (!force && settingsDirtyRef.current) {
             setSettingsStale(true)
           } else {
+            setSettingsBaseline(sRes.config)
             setSettingsDraft(buildSettingsDraftFromConfig(sRes.config))
-            setSettingsDirty(false)
             setSettingsStale(false)
             setSettingsErr('')
           }
@@ -7860,8 +8290,9 @@ function AgentMonitorPage({ ctx }) {
           if (!force && pricingDirtyRef.current) {
             setPricingStale(true)
           } else {
+            setPricingBaseline(pRes)
             setPricingCfg(pRes)
-            setPricingEdits(EMPTY_PRICING_EDITS())
+            setStagedFxMeta(null)
             setPricingStale(false)
             setPricingErr('')
             setConfirmResetAll(false)
@@ -7917,31 +8348,36 @@ function AgentMonitorPage({ ctx }) {
     const act = pendingNavAction
     setPendingNavAction(null)
     if (!act) return
-    // Discard unsaved edits cleanly and restore server snapshots before leaving
-    setSettingsDirty(false)
+    // Discard unsaved edits cleanly and restore latest server snapshots before leaving
     setSettingsStale(false)
     setSettingsErr('')
-    if (settingsState.data?.config) {
-      setSettingsDraft(buildSettingsDraftFromConfig(settingsState.data.config))
+    const latestSettingsCfg = settingsState.data?.config || settingsBaseline
+    if (latestSettingsCfg) {
+      setSettingsBaseline(latestSettingsCfg)
+      setSettingsDraft(buildSettingsDraftFromConfig(latestSettingsCfg))
     }
-    setPricingEdits(EMPTY_PRICING_EDITS())
+    setStagedFxMeta(null)
+    setFxPreview(null)
     setPricingStale(false)
     setPricingErr('')
     setConfirmResetAll(false)
-    if (pricingState.data) {
-      setPricingCfg(pricingState.data)
+    const latestPricing = pricingState.data || pricingBaseline
+    if (latestPricing) {
+      setPricingBaseline(latestPricing)
+      setPricingCfg(latestPricing)
     }
     if (act.type === 'view') {
       performNavigateView(act.target)
     } else if (act.type === 'session') {
       openNativeSession(act.sessionId, act.agent)
     }
-  }, [pendingNavAction, performNavigateView, settingsState.data, pricingState.data])
+  }, [pendingNavAction, performNavigateView, settingsState.data, settingsBaseline, pricingState.data, pricingBaseline])
 
   const openVersionDiagnostics = useCallback(() => {
+    if (view === 'settings' && settingsTab === 'surfaces') return
     setSettingsTab('surfaces')
-    setView('settings')
-  }, [])
+    performNavigateView('settings')
+  }, [view, settingsTab, performNavigateView])
 
   // Reset sessions pagination offset whenever filters change
   useEffect(() => {
@@ -8253,10 +8689,11 @@ function AgentMonitorPage({ ctx }) {
   const refreshAfterPricingMutation = useCallback(async (nextConfig, feedbackMsg) => {
     if (nextConfig) {
       setPricingState({ status: 'ready', data: nextConfig, error: null })
+      setPricingBaseline(nextConfig)
       setPricingCfg(nextConfig)
       if (nextConfig.usdToCny) setFx(nextConfig.usdToCny)
     }
-    setPricingEdits(EMPTY_PRICING_EDITS())
+    setStagedFxMeta(null)
     setPricingStale(false)
     setConfirmResetAll(false)
     if (feedbackMsg) {
@@ -8276,23 +8713,23 @@ function AgentMonitorPage({ ctx }) {
     setPricingErr('')
     const patch = {}
 
-    if (pricingEdits.fxChanged) {
+    if (pricingDiff.fxChanged) {
       const usdToCny = parseStrictNumber(pricingCfg.usdToCny, { allowZero: false, min: 0, max: 1000 })
       if (usdToCny === null) {
         setPricingErr(tr('errInvalidNumber', lang))
         return
       }
       patch.usdToCny = usdToCny
-      if (pricingEdits.fxMeta) patch.fxMeta = pricingEdits.fxMeta
+      if (pricingDiff.fxMeta) patch.fxMeta = pricingDiff.fxMeta
     }
 
-    if (pricingEdits.deleteChannels.length > 0) {
-      patch.deleteChannels = pricingEdits.deleteChannels
+    if (pricingDiff.deleteChannels.length > 0) {
+      patch.deleteChannels = pricingDiff.deleteChannels
     }
 
-    if (pricingEdits.dirtyChannels.length > 0) {
+    if (pricingDiff.dirtyChannels.length > 0) {
       const cleanMultipliers = {}
-      for (const ch of pricingEdits.dirtyChannels) {
+      for (const ch of pricingDiff.dirtyChannels) {
         if (!(ch in (pricingCfg.channelMultipliers || {}))) continue
         const num = parseStrictNumber(pricingCfg.channelMultipliers[ch], { allowZero: true, min: 0, max: 100 })
         if (num === null) {
@@ -8306,17 +8743,17 @@ function AgentMonitorPage({ ctx }) {
       }
     }
 
-    if (pricingEdits.resetModels.length > 0) {
-      patch.resetModels = pricingEdits.resetModels
+    if (pricingDiff.resetModels.length > 0) {
+      patch.resetModels = pricingDiff.resetModels
     }
 
-    if (pricingEdits.deleteModels.length > 0) {
-      patch.deleteModels = pricingEdits.deleteModels
+    if (pricingDiff.deleteModels.length > 0) {
+      patch.deleteModels = pricingDiff.deleteModels
     }
 
-    if (pricingEdits.dirtyModels.length > 0) {
+    if (pricingDiff.dirtyModels.length > 0) {
       const cleanModels = {}
-      for (const k of pricingEdits.dirtyModels) {
+      for (const k of pricingDiff.dirtyModels) {
         const m = pricingCfg.models?.[k]
         if (!m) continue
         const inp = parseStrictNumber(m.input, { allowZero: true, min: 0, max: 100000 })
@@ -8360,16 +8797,19 @@ function AgentMonitorPage({ ctx }) {
     } finally {
       setPricingSaving(false)
     }
-  }, [ctx, lang, pricingCfg, pricingEdits, pricingSaving, pricingChangeCount, refreshAfterPricingMutation])
+  }, [ctx, lang, pricingCfg, pricingDiff, pricingSaving, pricingChangeCount, refreshAfterPricingMutation])
 
   const handleDiscardPricing = useCallback(() => {
-    if (!pricingState.data) return
-    setPricingCfg(pricingState.data)
-    setPricingEdits(EMPTY_PRICING_EDITS())
+    const latest = pricingState.data || pricingBaseline
+    if (!latest) return
+    setPricingBaseline(latest)
+    setPricingCfg(latest)
+    setStagedFxMeta(null)
+    setPricingStale(false)
     setPricingErr('')
     setFxPreview(null)
     setConfirmResetAll(false)
-  }, [pricingState.data])
+  }, [pricingState.data, pricingBaseline])
 
   const handleResetAllPricing = useCallback(async () => {
     if (pricingSaving) return
@@ -8412,12 +8852,6 @@ function AgentMonitorPage({ ctx }) {
       return
     }
     setPricingErr('')
-    setPricingEdits(prev => ({
-      ...prev,
-      dirtyModels: addUnique(prev.dirtyModels, mk),
-      resetModels: removeItem(prev.resetModels, mk),
-      deleteModels: removeItem(prev.deleteModels, mk),
-    }))
     setPricingCfg(prev => {
       const existingMeta = prev?.modelMeta?.[mk]
       return {
@@ -8449,8 +8883,8 @@ function AgentMonitorPage({ ctx }) {
   const handleResetSingleModel = useCallback((mk) => {
     if (!pricingCfg) return
     const meta = pricingCfg.modelMeta?.[mk]
-    const serverMeta = pricingState.data?.modelMeta?.[mk]
-    const defVals = meta?.defaultValues || serverMeta?.defaultValues
+    const baseMeta = pricingBaseline?.modelMeta?.[mk]
+    const defVals = meta?.defaultValues || baseMeta?.defaultValues
     if (!defVals) return
     setPricingErr('')
     setPricingCfg(prev => ({
@@ -8467,25 +8901,16 @@ function AgentMonitorPage({ ctx }) {
         [mk]: {
           ...(prev?.modelMeta?.[mk] || {}),
           origin: 'builtin',
-          hasTiers: Boolean(serverMeta?.tiers?.length || meta?.tiers?.length),
+          hasTiers: Boolean(baseMeta?.tiers?.length || meta?.tiers?.length),
         },
       },
     }))
-    setPricingEdits(prev => {
-      const needsServerReset = serverMeta && serverMeta.origin !== 'builtin'
-      return {
-        ...prev,
-        dirtyModels: removeItem(prev.dirtyModels, mk),
-        resetModels: needsServerReset ? addUnique(prev.resetModels, mk) : removeItem(prev.resetModels, mk),
-      }
-    })
-  }, [pricingCfg, pricingState.data])
+  }, [pricingCfg, pricingBaseline])
 
   const handleDeleteSingleModel = useCallback((mk) => {
     if (!pricingCfg) return
     const meta = pricingCfg.modelMeta?.[mk]
     if (meta?.isBuiltin) return
-    const existedOnServer = Boolean(pricingState.data?.models?.[mk])
     setPricingErr('')
     setPricingCfg(prev => {
       const nextModels = { ...(prev?.models || {}) }
@@ -8494,13 +8919,7 @@ function AgentMonitorPage({ ctx }) {
       delete nextMeta[mk]
       return { ...prev, models: nextModels, modelMeta: nextMeta }
     })
-    setPricingEdits(prev => ({
-      ...prev,
-      dirtyModels: removeItem(prev.dirtyModels, mk),
-      resetModels: removeItem(prev.resetModels, mk),
-      deleteModels: existedOnServer ? addUnique(prev.deleteModels, mk) : removeItem(prev.deleteModels, mk),
-    }))
-  }, [pricingCfg, pricingState.data])
+  }, [pricingCfg])
 
   const handleAddChannel = useCallback(() => {
     const ch = String(newChannelDraft.name || '').trim().toLowerCase()
@@ -8523,11 +8942,6 @@ function AgentMonitorPage({ ctx }) {
       ...prev,
       channelMultipliers: { ...(prev?.channelMultipliers || {}), [ch]: mv },
     }))
-    setPricingEdits(prev => ({
-      ...prev,
-      dirtyChannels: addUnique(prev.dirtyChannels, ch),
-      deleteChannels: removeItem(prev.deleteChannels, ch),
-    }))
     setNewChannelDraft({ name: '', mult: '1.0' })
     setShowAddChannel(false)
   }, [newChannelDraft, pricingCfg, lang])
@@ -8536,18 +8950,12 @@ function AgentMonitorPage({ ctx }) {
     if (!pricingCfg) return
     const builtins = pricingCfg.builtinChannels || []
     if (builtins.includes(ch)) return
-    const existedOnServer = Boolean(pricingState.data?.channelMultipliers && ch in pricingState.data.channelMultipliers)
     setPricingCfg(prev => {
       const next = { ...(prev?.channelMultipliers || {}) }
       delete next[ch]
       return { ...prev, channelMultipliers: next }
     })
-    setPricingEdits(prev => ({
-      ...prev,
-      dirtyChannels: removeItem(prev.dirtyChannels, ch),
-      deleteChannels: existedOnServer ? addUnique(prev.deleteChannels, ch) : removeItem(prev.deleteChannels, ch),
-    }))
-  }, [pricingCfg, pricingState.data])
+  }, [pricingCfg])
 
   const handleResetAllChannelsDraft = useCallback(() => {
     if (!pricingCfg) return
@@ -8557,27 +8965,12 @@ function AgentMonitorPage({ ctx }) {
     }
     setPricingErr('')
     const builtins = pricingCfg.builtinChannels
-    const serverChs = pricingState.data?.channelMultipliers || {}
-    const currentChs = Object.keys(pricingCfg.channelMultipliers || {})
     const nextMap = {}
-    const nextDirty = []
-    const nextDel = []
     for (const b of builtins) {
       nextMap[b] = 1
-      if (Math.abs(Number(serverChs[b] ?? 1) - 1) > 1e-6) nextDirty.push(b)
-    }
-    for (const ch of currentChs) {
-      if (!builtins.includes(ch) && ch in serverChs) {
-        nextDel.push(ch)
-      }
     }
     setPricingCfg(prev => ({ ...prev, channelMultipliers: nextMap }))
-    setPricingEdits(prev => ({
-      ...prev,
-      dirtyChannels: nextDirty,
-      deleteChannels: Array.from(new Set([...prev.deleteChannels, ...nextDel])),
-    }))
-  }, [pricingCfg, pricingState.data, lang])
+  }, [pricingCfg, lang])
 
   const handleFetchLiveFx = useCallback(async () => {
     if (fxSyncLoading) return
@@ -8602,16 +8995,13 @@ function AgentMonitorPage({ ctx }) {
     setPricingErr('')
     if (pricingChangeCount > 0) {
       // Preserve other unsaved edits by staging FX into draft
+      const nextMeta = { source: fxPreview.source, updatedAt: fxPreview.updatedAt, manual: false }
       setPricingCfg(prev => ({
         ...prev,
         usdToCny: fxPreview.usdToCny,
-        fxMeta: { source: fxPreview.source, updatedAt: fxPreview.updatedAt, manual: false },
+        fxMeta: nextMeta,
       }))
-      setPricingEdits(prev => ({
-        ...prev,
-        fxChanged: true,
-        fxMeta: { source: fxPreview.source, updatedAt: fxPreview.updatedAt, manual: false },
-      }))
+      setStagedFxMeta(nextMeta)
       setFxPreview(null)
       return
     }
@@ -8781,21 +9171,37 @@ function AgentMonitorPage({ ctx }) {
     })
   }, [])
 
+  const pricingBaselineRef = useRef(pricingBaseline)
+  pricingBaselineRef.current = pricingBaseline
+
   const handleModelFieldChange = useCallback((mk, field, val) => {
-    setPricingEdits(prev => ({
-      ...prev,
-      dirtyModels: addUnique(prev.dirtyModels, mk),
-      resetModels: removeItem(prev.resetModels, mk),
-      deleteModels: removeItem(prev.deleteModels, mk),
-    }))
     setPricingCfg(prev => {
       if (!prev?.models?.[mk]) return prev
+      const baseMeta = pricingBaselineRef.current?.modelMeta?.[mk]
+      const curMeta = prev.modelMeta?.[mk]
+      let nextModelMeta = prev.modelMeta
+      if (curMeta && baseMeta && curMeta.origin === 'builtin' && baseMeta.origin !== 'builtin') {
+        nextModelMeta = {
+          ...(prev.modelMeta || {}),
+          [mk]: { ...curMeta, origin: baseMeta.origin, hasTiers: Boolean(baseMeta.hasTiers) },
+        }
+      }
       return {
         ...prev,
-        models: { ...prev.models, [mk]: { ...prev.models[mk], [field]: val } }
+        models: { ...prev.models, [mk]: { ...prev.models[mk], [field]: val } },
+        modelMeta: nextModelMeta,
       }
     })
   }, [])
+
+  const handleOpenExternal = useCallback((e, url) => {
+    if (!shouldInterceptExternalLink(ctx)) return
+    if (e && typeof e.preventDefault === 'function') e.preventDefault()
+    void openExternalUrl(ctx, url, (copied, safeUrl) => {
+      setActionNotice(tr(copied ? 'extLinkCopied' : 'extLinkOpenFailed', lang, { url: safeUrl }))
+      scheduleFeedbackClear('actionNotice', () => setActionNotice(''), 3500)
+    })
+  }, [ctx, lang, scheduleFeedbackClear])
 
   const handleToggleSyncSelect = useCallback((key, checked) => {
     setSyncSelected(prev => {
@@ -8831,6 +9237,10 @@ function AgentMonitorPage({ ctx }) {
   const pricingModelsRef = useRef(pricingCfg?.models)
   pricingModelsRef.current = pricingCfg?.models
 
+  const pricingDirtySetRef = useRef(pricingDiff.dirtyModelSet)
+  pricingDirtySetRef.current = pricingDiff.dirtyModelSet
+  const pricingDirtySig = pricingDiff.dirtySig
+
   const pricingViewData = useMemo(() => {
     const modelsObj = pricingModelsRef.current
     if (!pricingCfg || !modelsObj) {
@@ -8838,8 +9248,8 @@ function AgentMonitorPage({ ctx }) {
     }
     const usageMap = pricingCfg.usageStats?.byModel || {}
     const metaMap = pricingCfg.modelMeta || {}
-    const serverModels = pricingState.data?.models || {}
-    const dirtySet = new Set([...pricingEdits.dirtyModels, ...pricingEdits.resetModels])
+    const serverModels = pricingBaseline?.models || pricingState.data?.models || {}
+    const dirtySet = pricingDirtySetRef.current
     const allRows = Object.entries(modelsObj).map(([mk, m]) => {
       const meta = metaMap[mk] || { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
       const usage = usageMap[mk] || null
@@ -8916,20 +9326,20 @@ function AgentMonitorPage({ ctx }) {
       vendors,
       counts: { all: allRows.length, used: usedCount, custom: customCount, tiered: tieredCount },
     }
-  }, [pricingModelKeysSig, pricingCfg?.usageStats, pricingCfg?.modelMeta, pricingState.data, pricingEdits.dirtyModels, pricingEdits.resetModels, prSearch, prVendor, prFilterMode, prSort])
+  }, [pricingModelKeysSig, pricingCfg?.usageStats, pricingCfg?.modelMeta, pricingBaseline, pricingState.data, pricingDirtySig, prSearch, prVendor, prFilterMode, prSort])
 
   const showCnySub = prShowCnyOverride !== null ? prShowCnyOverride : (currency === 'CNY')
 
   const handleSaveSettings = useCallback(async () => {
-    if (!settingsDraft || settingsSaving) return
+    if (!settingsDraft || settingsSaving || !settingsDirty) return
     setSettingsErr('')
-    const timeoutMs = Number(settingsDraft.approval_timeout_ms)
-    if (!Number.isFinite(timeoutMs) || timeoutMs < 2000 || timeoutMs > 26000) {
+    const timeoutMs = parseStrictInt(settingsDraft.approval_timeout_ms, { min: 2000, max: 26000 })
+    if (timeoutMs === null) {
       setSettingsErr(tr('errTimeoutRange', lang))
       return
     }
-    const retentionDays = Number(settingsDraft.retention_days)
-    if (!Number.isFinite(retentionDays) || retentionDays < 0 || retentionDays > 3650) {
+    const retentionDays = parseStrictInt(settingsDraft.retention_days, { min: 0, max: 3650 })
+    if (retentionDays === null) {
       setSettingsErr(tr('errRetentionRange', lang))
       return
     }
@@ -8961,9 +9371,9 @@ function AgentMonitorPage({ ctx }) {
         method: 'PUT',
         body: {
           approval_mode: settingsDraft.approval_mode,
-          approval_timeout_ms: Math.round(timeoutMs),
+          approval_timeout_ms: timeoutMs,
           on_timeout: settingsDraft.on_timeout,
-          retention_days: Math.round(retentionDays),
+          retention_days: retentionDays,
           high_risk_patterns: patterns,
           include_all_profiles: Boolean(settingsDraft.include_all_profiles),
           show_statusbar_chip: Boolean(settingsDraft.show_statusbar_chip),
@@ -8975,7 +9385,6 @@ function AgentMonitorPage({ ctx }) {
       })
       if (out?.ok) {
         recordBackendMeta(out)
-        setSettingsDirty(false)
         setSettingsStale(false)
         setSettingsSaveMsg(tr('savedOk', lang))
         await loadSettings({ force: true })
@@ -8992,10 +9401,18 @@ function AgentMonitorPage({ ctx }) {
     } finally {
       setSettingsSaving(false)
     }
-  }, [ctx, lang, settingsDraft, settingsSaving, loadSettings, loadFacets, loadHud, scheduleFeedbackClear])
+  }, [ctx, lang, settingsDraft, settingsSaving, settingsDirty, loadSettings, loadFacets, loadHud, scheduleFeedbackClear])
+
+  const handleDiscardSettings = useCallback(() => {
+    const latest = settingsState.data?.config || settingsBaseline
+    if (!latest) return
+    setSettingsBaseline(latest)
+    setSettingsDraft(buildSettingsDraftFromConfig(latest))
+    setSettingsStale(false)
+    setSettingsErr('')
+  }, [settingsState.data, settingsBaseline])
 
   const updateSettingsField = (patch) => {
-    setSettingsDirty(true)
     setSettingsDraft(prev => (prev ? { ...prev, ...patch } : prev))
   }
 
@@ -9172,17 +9589,27 @@ function AgentMonitorPage({ ctx }) {
                                 children: jsx('span', { className: 'am-title', children: 'Agent Monitor' })
                               })
                             : jsx('span', { className: 'am-title', children: 'Agent Monitor' }),
-                          jsxs('button', {
-                            type: 'button',
-                            className: headerHealth.pillCls,
-                            onClick: openVersionDiagnostics,
-                            title: tr('versionBadgeTip', lang, { summary: dualBuildSummary }),
-                            children: [
-                              jsx('span', { className: headerHealth.dotCls }),
-                              jsx('span', { children: `v${PLUGIN_VERSION}` }),
-                              headerHealth.alertLabel ? jsx('span', { children: `· ${headerHealth.alertLabel}` }) : null
-                            ]
-                          }),
+                          (view === 'settings' && settingsTab === 'surfaces')
+                            ? jsxs('span', {
+                                className: `${headerHealth.pillCls} is-static`,
+                                title: dualBuildSummary,
+                                children: [
+                                  jsx('span', { className: headerHealth.dotCls }),
+                                  jsx('span', { children: `v${PLUGIN_VERSION}` }),
+                                  headerHealth.alertLabel ? jsx('span', { children: `· ${headerHealth.alertLabel}` }) : null
+                                ]
+                              })
+                            : jsxs('button', {
+                                type: 'button',
+                                className: headerHealth.pillCls,
+                                onClick: openVersionDiagnostics,
+                                title: tr('versionBadgeTip', lang, { summary: dualBuildSummary }),
+                                children: [
+                                  jsx('span', { className: headerHealth.dotCls }),
+                                  jsx('span', { children: `v${PLUGIN_VERSION}` }),
+                                  headerHealth.alertLabel ? jsx('span', { children: `· ${headerHealth.alertLabel}` }) : null
+                                ]
+                              }),
                           hotReloadNotice ? jsx('span', { className: 'am-toast-chip', children: hotReloadNotice }) : null
                         ]
                       }),
@@ -9220,18 +9647,26 @@ function AgentMonitorPage({ ctx }) {
                         children: [
                           jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiCalls', lang) }), jsx('div', { className: 'am-kpi-v', children: formatCount(headerCalls) })] }),
                           jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiTokens', lang) }), jsx('div', { className: 'am-kpi-v', children: formatCount(headerTokens) })] }),
-                          jsxs('div', {
-                            className: 'am-kpi am-kpi-cost',
-                            role: 'button',
-                            tabIndex: 0,
-                            onClick: () => navigateView('cost'),
-                            onKeyDown: onKeyActivate(() => navigateView('cost')),
-                            title: tr('costKpiTooltip', lang),
-                            children: [
-                              jsx('div', { className: 'am-kpi-l', children: tr('kpiEstCost', lang) }),
-                              jsx('div', { className: 'am-kpi-v am-orange', children: formatMoney(headerCostUsd, currency, fx) })
-                            ]
-                          }),
+                          view === 'cost'
+                            ? jsxs('div', {
+                                className: 'am-kpi am-kpi-cost-active',
+                                children: [
+                                  jsx('div', { className: 'am-kpi-l', children: tr('kpiEstCost', lang) }),
+                                  jsx('div', { className: 'am-kpi-v am-orange', children: formatMoney(headerCostUsd, currency, fx) })
+                                ]
+                              })
+                            : jsxs('div', {
+                                className: 'am-kpi am-kpi-cost',
+                                role: 'button',
+                                tabIndex: 0,
+                                onClick: () => navigateView('cost'),
+                                onKeyDown: onKeyActivate(() => navigateView('cost')),
+                                title: tr('costKpiTooltip', lang),
+                                children: [
+                                  jsx('div', { className: 'am-kpi-l', children: tr('kpiEstCost', lang) }),
+                                  jsx('div', { className: 'am-kpi-v am-orange', children: formatMoney(headerCostUsd, currency, fx) })
+                                ]
+                              }),
                           jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiApproved', lang) }), jsx('div', { className: 'am-kpi-v am-amber', children: Number(k.approvedPct ?? 100).toFixed(1) + '%' })] }),
                         ]
                       })
@@ -9345,16 +9780,13 @@ function AgentMonitorPage({ ctx }) {
                           ]
                         })
                       }),
-                      jsx('span', { className: 'am-tool-sep', 'aria-hidden': 'true' }),
-                      jsxs('button', {
+                      view !== 'settings' ? jsx('span', { className: 'am-tool-sep', 'aria-hidden': 'true' }) : null,
+                      view !== 'settings' ? jsxs('button', {
                         type: 'button',
-                        className: `am-icon-btn${view === 'settings' ? ' active' : ''}`,
+                        className: 'am-icon-btn',
                         onClick: toggleSettingsView,
-                        title: view === 'settings'
-                          ? tr('settingsBtnCloseTitle', lang)
-                          : (hasUnsavedSettings ? tr('settingsUnsavedTip', lang) : tr('settingsBtnTitle', lang)),
+                        title: hasUnsavedSettings ? tr('settingsUnsavedTip', lang) : tr('settingsBtnTitle', lang),
                         'aria-label': tr('viewSettings', lang),
-                        'aria-pressed': view === 'settings',
                         children: [
                           jsxs('svg', {
                             viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
@@ -9365,7 +9797,7 @@ function AgentMonitorPage({ ctx }) {
                           }),
                           hasUnsavedSettings ? jsx('span', { className: 'am-dirty-dot', 'aria-hidden': 'true' }) : null
                         ]
-                      })
+                      }) : null
                     ]
                   })
                 ]
@@ -9635,8 +10067,7 @@ function AgentMonitorPage({ ctx }) {
                             type: 'button',
                             role: 'tab',
                             'aria-selected': settingsTab === id,
-                            className: `am-btn ${settingsTab === id ? 'active' : ''}`,
-                            style: { padding: '5px 11px', fontSize: 11 },
+                            className: `am-btn am-btn-tab ${settingsTab === id ? 'active' : ''}`,
                             onClick: () => setSettingsTab(id),
                             children: label
                           }, id)
@@ -9648,28 +10079,40 @@ function AgentMonitorPage({ ctx }) {
                             children: [
                               pricingChangeCount > 0 ? jsx('button', {
                                 type: 'button',
-                                className: 'am-btn',
+                                className: 'am-btn am-btn-tab',
                                 disabled: pricingSaving,
                                 onClick: handleDiscardPricing,
                                 children: tr('prDiscardChanges', lang)
                               }) : null,
                               jsx('button', {
                                 type: 'button',
-                                className: `am-btn ${pricingChangeCount > 0 || pricingSaveMsg ? 'active' : ''}`,
-                                style: { padding: '5px 14px', fontSize: 11, minWidth: 96 },
+                                className: `am-btn am-btn-tab ${pricingChangeCount > 0 || pricingSaveMsg ? 'active' : ''}`,
+                                style: { minWidth: 96 },
                                 disabled: savePricingDisabled || (pricingChangeCount === 0 && !pricingSaveMsg),
                                 onClick: handleSavePricing,
                                 children: pricingSaveMsg || (pricingChangeCount > 0 ? tr('prSaveCountBtn', lang, { n: pricingChangeCount }) : tr('prNoPendingChanges', lang))
                               })
                             ]
                           })
-                        : jsx('button', {
-                            type: 'button',
-                            className: 'am-btn active',
-                            style: { padding: '5px 14px', fontSize: 11, minWidth: 64 },
-                            disabled: saveSettingsDisabled,
-                            onClick: handleSaveSettings,
-                            children: settingsSaveMsg || tr('saveBtn', lang)
+                        : jsxs('div', {
+                            style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                            children: [
+                              settingsDirty ? jsx('button', {
+                                type: 'button',
+                                className: 'am-btn am-btn-tab',
+                                disabled: settingsSaving,
+                                onClick: handleDiscardSettings,
+                                children: tr('prDiscardChanges', lang)
+                              }) : null,
+                              jsx('button', {
+                                type: 'button',
+                                className: `am-btn am-btn-tab ${settingsDirty || settingsSaveMsg ? 'active' : ''}`,
+                                style: { minWidth: 64 },
+                                disabled: saveSettingsDisabled || (!settingsDirty && !settingsSaveMsg),
+                                onClick: handleSaveSettings,
+                                children: settingsSaveMsg || (settingsDirty ? tr('saveBtn', lang) : tr('prNoPendingChanges', lang))
+                              })
+                            ]
                           })
                     ]
                   }),
@@ -9709,8 +10152,8 @@ function AgentMonitorPage({ ctx }) {
                     pricingState,
                     pricingCfg,
                     setPricingCfg,
-                    pricingEdits,
-                    setPricingEdits,
+                    pricingDiff,
+                    setStagedFxMeta,
                     pricingSaving,
                     newModelDraft,
                     setNewModelDraft,
@@ -9759,6 +10202,7 @@ function AgentMonitorPage({ ctx }) {
                     handlePrefillUnmatched,
                     togglePricingSort,
                     handleModelFieldChange,
+                    handleOpenExternal,
                     pricingViewData,
                     showCnySub,
                   }) : null,
@@ -9879,7 +10323,7 @@ function buildKanbanCardBadges(card) {
 
   const cur = $currency.get()
   const lang = $lang.get()
-  const fx = Number(map?.usdToCny || pulse?.usdToCny || 7.25)
+  const fx = Number(map?.usdToCny || pulse?.usdToCny || DEFAULT_USD_TO_CNY)
   const badges = []
 
   if (displayCost > 0) {
@@ -9952,7 +10396,7 @@ function AgentMonitorSessionTag({ sessionId }) {
 
   const costUsd = Number(entry.costUsd || 0)
   if (costUsd < 0.005) return null
-  const fx = Number(bag?.usdToCny || pulse?.usdToCny || 7.25)
+  const fx = Number(bag?.usdToCny || pulse?.usdToCny || DEFAULT_USD_TO_CNY)
 
   return jsx('span', {
     title: `Agent Monitor: ${formatMoney(costUsd, cur, fx)} · ${formatCount(entry.tokens || 0, { unit: 'tok' })} · ${tr('sessCacheShort', lang, { pct: entry.cachePct || 0 })}`,
@@ -9981,13 +10425,14 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
   const lang = useValue($lang)
   const livePush = useValue($livePushConnected)
   const [open, setOpen] = useState(false)
-  const [popPos, setPopPos] = useState({ right: 12, bottom: 34 })
+  const [popPos, setPopPos] = useState({ right: 12, bottom: 34, maxWidth: 324, maxHeight: 520 })
   const [busyId, setBusyId] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [popActionErr, setPopActionErr] = useState('')
   const [debouncedStalePairKey, setDebouncedStalePairKey] = useState('')
   const popRef = useRef(null)
   const btnRef = useRef(null)
+  const frameRef = useRef(null)
 
   useEffect(() => {
     if (!open) setPopActionErr('')
@@ -9998,11 +10443,8 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
     const updatePos = () => {
       const rect = btnRef.current?.getBoundingClientRect()
       if (!rect) return
-      const vw = window.innerWidth || 1280
-      const vh = window.innerHeight || 800
-      const right = Math.max(8, Math.min(Math.max(8, vw - 332), Math.round(vw - rect.right)))
-      const bottom = Math.max(28, Math.round(vh - rect.top + 8))
-      setPopPos({ right, bottom })
+      const frame = measureFixedFrame(frameRef.current, null)
+      setPopPos(computeFixedBottomRightPos({ anchorRect: rect, frame, popW: 324, margin: 8, gap: 8 }))
     }
     updatePos()
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
@@ -10040,7 +10482,7 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
 
   if (pulse?.uiPrefs && pulse.uiPrefs.showStatusbarChip === false) return null
 
-  const fx = Number(pulse?.usdToCny || 7.25)
+  const fx = Number(pulse?.usdToCny || DEFAULT_USD_TO_CNY)
   const today = pulse?.today || { costUsd: 0, cacheSavingsUsd: 0, tokens: 0, apiCalls: 0, cacheHitPct: 0, activeSessions: 0 }
   const sess = pulse?.session || null
   const pending = Array.isArray(pulse?.pendingApprovals) ? pulse.pendingApprovals : []
@@ -10683,15 +11125,20 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
     children: [
       chipButton,
       open ? jsx('div', {
+        ref: frameRef,
+        'aria-hidden': 'true',
+        style: { position: 'fixed', inset: 0, pointerEvents: 'none', visibility: 'hidden', zIndex: -1 },
+      }) : null,
+      open ? jsx('div', {
         ref: popRef,
         style: {
           position: 'fixed',
           right: `${popPos.right}px`,
           bottom: `${popPos.bottom}px`,
           width: '324px',
-          maxWidth: 'calc(100vw - 16px)',
+          maxWidth: `${popPos.maxWidth}px`,
           height: 'auto',
-          maxHeight: `min(520px, calc(100vh - ${popPos.bottom + 12}px))`,
+          maxHeight: `${popPos.maxHeight}px`,
           overflowY: 'auto',
           boxSizing: 'border-box',
           zIndex: 9999,
@@ -10744,7 +11191,7 @@ export default {
       const tasks = map?.tasks || {}
       const keys = Object.keys(tasks).sort()
       const showKb = $pulse.get()?.uiPrefs?.showKanbanBadges !== false ? '1' : '0'
-      const fx = Number(map?.usdToCny || $pulse.get()?.usdToCny || 7.25)
+      const fx = Number(map?.usdToCny || $pulse.get()?.usdToCny || DEFAULT_USD_TO_CNY)
       const parts = [showKb, $currency.get(), $lang.get(), fx]
       for (const k of keys) {
         const t = tasks[k]
@@ -10850,7 +11297,7 @@ export default {
             $pulse.set({
               ok: true,
               degraded: true,
-              usdToCny: fallback.usdToCny || 7.25,
+              usdToCny: fallback.usdToCny || DEFAULT_USD_TO_CNY,
               today: {
                 costUsd: fk.totalCostUsd || 0,
                 cacheSavingsUsd: fk.totalCacheSavingsUsd || 0,

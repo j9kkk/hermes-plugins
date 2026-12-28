@@ -7,7 +7,7 @@ RATE_FIELDS: tuple[str, ...] = ("input", "output", "cacheRead", "cacheWrite")
 
 DEFAULT_PRICING_CONFIG: dict[str, Any] = {
     "version": "2026-12-official-v2",
-    "usdToCny": 7.25,
+    "usdToCny": 7.0,
     "channelMultipliers": {
         "official": 1.0,
         "custom": 1.0,

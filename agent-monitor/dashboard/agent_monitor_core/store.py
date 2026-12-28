@@ -40,6 +40,11 @@ from .cost_analytics import (
     get_session_costs as _get_session_costs,
     get_session_detail as _get_session_detail,
 )
+from .diagnostics_analytics import (
+    get_cost_diagnostics as _get_cost_diagnostics,
+    get_workflow_detail as _get_workflow_detail,
+    get_workflows as _get_workflows,
+)
 from .hud_analytics import (
     get_live_pulse as _get_live_pulse,
     get_session_row_badges as _get_session_row_badges,
@@ -51,6 +56,7 @@ from .kanban_analytics import (
     get_kanban_card_badges as _get_kanban_card_badges,
     get_kanban_chain_costs as _get_kanban_chain_costs,
 )
+from .kanban_evidence import KanbanEvidenceReader
 from .paths import detect_active_profile_name, resolve_active_profile_home
 from .pricing import PricingEngine
 from .raw_reader import RawHermesReader
@@ -94,6 +100,7 @@ class TelemetryStore:
         self._runtime_finalizer = weakref.finalize(self, _close_runtime_safe, self.runtime)
         self.db_path = self.runtime.db_path
         self.reader = RawHermesReader(self.hermes_home, self.pricing)
+        self.evidence_reader = KanbanEvidenceReader(self.hermes_home)
 
     def close(self) -> None:
         self._runtime_finalizer()
@@ -105,6 +112,7 @@ class TelemetryStore:
             self._hud_cache.clear()
             self._session_badge_cache.clear()
             self.reader.invalidate()
+            self.evidence_reader.invalidate()
 
     def _lru_get(self, cache: OrderedDict[tuple[Any, ...], Any], key: tuple[Any, ...]) -> Any:
         with self._lock:
@@ -310,6 +318,7 @@ class TelemetryStore:
         self,
         session_id: str,
         *,
+        profile: Optional[str] = None,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
         include_all_profiles: Optional[bool] = None,
@@ -317,6 +326,7 @@ class TelemetryStore:
         return _get_session_detail(
             self,
             session_id,
+            profile=profile,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
             include_all_profiles=include_all_profiles,
@@ -390,6 +400,8 @@ class TelemetryStore:
         self,
         raw_filters: Optional[dict[str, Any]] = None,
         *,
+        hint: str = "",
+        exclude_cron: bool = False,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
         include_all_profiles: Optional[bool] = None,
@@ -397,6 +409,66 @@ class TelemetryStore:
         return _get_session_costs(
             self,
             raw_filters,
+            hint=hint,
+            exclude_cron=exclude_cron,
+            project_aliases=project_aliases,
+            ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
+        )
+
+    def get_cost_diagnostics(
+        self,
+        raw_filters: Optional[dict[str, Any]] = None,
+        *,
+        exclude_cron: bool = False,
+        project_aliases: Optional[dict[str, str]] = None,
+        ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        return _get_cost_diagnostics(
+            self,
+            raw_filters,
+            exclude_cron=exclude_cron,
+            project_aliases=project_aliases,
+            ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
+        )
+
+    def get_workflows(
+        self,
+        raw_filters: Optional[dict[str, Any]] = None,
+        *,
+        sort: str = "rework",
+        project_aliases: Optional[dict[str, str]] = None,
+        ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        return _get_workflows(
+            self,
+            raw_filters,
+            sort=sort,
+            project_aliases=project_aliases,
+            ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
+        )
+
+    def get_workflow_detail(
+        self,
+        *,
+        source_key: str,
+        board: str,
+        task_id: str,
+        raw_filters: Optional[dict[str, Any]] = None,
+        project_aliases: Optional[dict[str, str]] = None,
+        ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
+    ) -> Optional[dict[str, Any]]:
+        return _get_workflow_detail(
+            self,
+            source_key=source_key,
+            board=board,
+            task_id=task_id,
+            raw_filters=raw_filters,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
             include_all_profiles=include_all_profiles,

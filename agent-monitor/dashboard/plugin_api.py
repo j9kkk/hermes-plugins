@@ -16,6 +16,7 @@ import asyncio
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import json
 import logging
 import os
@@ -487,6 +488,14 @@ async def get_health() -> JSONResponse:
     return await _run_embedded("/health", _run)
 
 
+def _store_kwargs(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "project_aliases": cfg.get("project_aliases"),
+        "ignored_workspaces": cfg.get("ignored_workspaces"),
+        "include_all_profiles": bool(cfg.get("include_all_profiles", False)),
+    }
+
+
 @router.get("/live-pulse")
 async def get_live_pulse(request: Request) -> JSONResponse:
     session_id = request.query_params.get("sessionId") or ""
@@ -501,19 +510,19 @@ async def get_live_pulse(request: Request) -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
         _maybe_prune(store, cfg)
-        try:
-            payload = store.get_live_pulse(
-                session_id=session_id,
-                project_aliases=cfg.get("project_aliases"),
-                ignored_workspaces=cfg.get("ignored_workspaces"),
-                tz_offset_min=tz_offset_min,
-            )
-        except TypeError:
-            payload = store.get_live_pulse(
-                session_id=session_id,
-                project_aliases=cfg.get("project_aliases"),
-                ignored_workspaces=cfg.get("ignored_workspaces"),
-            )
+        skw = _store_kwargs(cfg)
+        sig = inspect.signature(store.get_live_pulse)
+        params = sig.parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        call_kwargs: dict[str, Any] = {
+            "session_id": session_id,
+            "project_aliases": skw["project_aliases"],
+            "ignored_workspaces": skw["ignored_workspaces"],
+            "include_all_profiles": skw["include_all_profiles"],
+        }
+        if has_var_kw or "tz_offset_min" in params:
+            call_kwargs["tz_offset_min"] = tz_offset_min
+        payload = store.get_live_pulse(**call_kwargs)
         response = {
             **payload,
             **_runtime_meta(),
@@ -533,10 +542,7 @@ async def get_live_pulse(request: Request) -> JSONResponse:
 async def get_badges_kanban() -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_kanban_card_badges(
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_kanban_card_badges(**_store_kwargs(cfg))
 
     return await _run_embedded("/badges/kanban", _run)
 
@@ -551,11 +557,7 @@ async def get_badges_sessions(request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_session_row_badges(
-            limit=limit,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_session_row_badges(limit=limit, **_store_kwargs(cfg))
 
     return await _run_embedded("/badges/sessions", _run)
 
@@ -567,11 +569,7 @@ async def get_query(request: Request) -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
         _maybe_prune(store, cfg)
-        payload = store.query(
-            filters,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        payload = store.query(filters, **_store_kwargs(cfg))
         response = {
             **payload,
             **_runtime_meta(),
@@ -593,27 +591,33 @@ async def get_facets(request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_facets(
-            params,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_facets(params, **_store_kwargs(cfg))
 
     return await _run_embedded("/facets", _run)
 
 
 @router.get("/sessions/{session_id:path}")
-async def get_session(session_id: str) -> JSONResponse:
+async def get_session(session_id: str, request: Request) -> JSONResponse:
     id_err = _validate_path_id(session_id, "session_id")
     if id_err:
         return JSONResponse(content={"ok": False, "error": id_err}, status_code=400)
+    has_profile_param = "profile" in request.query_params
+    profile_arg: Optional[str] = None
+    if has_profile_param:
+        raw_profile = str(request.query_params.get("profile") or "")
+        prof_err = _validate_path_id(raw_profile, "profile", max_len=64)
+        if prof_err:
+            return JSONResponse(content={"ok": False, "error": prof_err}, status_code=400)
+        if raw_profile.lower().startswith("hermes:") and not raw_profile[7:].strip():
+            return JSONResponse(content={"ok": False, "error": "profile must not be empty"}, status_code=400)
+        profile_arg = raw_profile
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
         detail = store.get_session_detail(
             session_id,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
+            profile=profile_arg,
+            **_store_kwargs(cfg),
         )
         if detail is None:
             return 404, {"ok": False, "error": "Session not found"}
@@ -628,11 +632,7 @@ async def get_costs_summary(request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_cost_summary(
-            filters,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_cost_summary(filters, **_store_kwargs(cfg))
 
     return await _run_embedded("/costs/summary", _run)
 
@@ -643,11 +643,7 @@ async def get_costs_projects(request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_project_costs(
-            filters,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_project_costs(filters, **_store_kwargs(cfg))
 
     return await _run_embedded("/costs/projects", _run)
 
@@ -658,11 +654,7 @@ async def get_costs_profiles(request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_profile_costs(
-            filters,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_profile_costs(filters, **_store_kwargs(cfg))
 
     return await _run_embedded("/costs/profiles", _run)
 
@@ -673,11 +665,7 @@ async def get_costs_kanban(request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_kanban_chain_costs(
-            filters,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_kanban_chain_costs(filters, **_store_kwargs(cfg))
 
     return await _run_embedded("/costs/kanban", _run)
 
@@ -688,11 +676,7 @@ async def get_costs_sessions(request: Request) -> JSONResponse:
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_session_costs(
-            filters,
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        return 200, store.get_session_costs(filters, **_store_kwargs(cfg))
 
     return await _run_embedded("/costs/sessions", _run)
 
@@ -711,10 +695,7 @@ async def get_settings() -> JSONResponse:
             },
             "envOverrides": get_env_overrides(),
             "settingsPath": str(store.data_dir / "settings.json"),
-            "diagnostics": store.get_diagnostics(
-                project_aliases=cfg.get("project_aliases"),
-                ignored_workspaces=cfg.get("ignored_workspaces"),
-            ),
+            "diagnostics": store.get_diagnostics(**_store_kwargs(cfg)),
         }
 
     return await _run_embedded("/settings", _run)
@@ -763,10 +744,7 @@ async def put_settings(request: Request) -> JSONResponse:
 
 def _build_pricing_response(store: TelemetryStore, cfg: dict[str, Any]) -> dict[str, Any]:
     pricing_cfg = store.pricing.get_config()
-    usage_stats = store.get_pricing_usage_stats(
-        project_aliases=cfg.get("project_aliases"),
-        ignored_workspaces=cfg.get("ignored_workspaces"),
-    )
+    usage_stats = store.get_pricing_usage_stats(**_store_kwargs(cfg))
     unmatched = usage_stats.get("unmatchedModels") or []
     if unmatched:
         suggestions = lookup_local_cache_suggestions(
@@ -815,10 +793,7 @@ async def put_pricing(request: Request) -> JSONResponse:
             store.pricing.update_config(patch)
         except ValueError as exc:
             return 400, {"ok": False, "error": str(exc)}
-        recalc = store.recalculate_all_costs(
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        recalc = store.recalculate_all_costs(**_store_kwargs(cfg))
         emit_plugin_event(
             "telemetry.updated",
             {"reason": "pricing_updated", "updated": recalc.get("updated", 0)},
@@ -861,10 +836,7 @@ async def post_pricing_sync_fx(request: Request) -> JSONResponse:
             )
         except ValueError as exc:
             return 400, {"ok": False, "error": str(exc)}
-        recalc = store.recalculate_all_costs(
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        recalc = store.recalculate_all_costs(**_store_kwargs(cfg))
         emit_plugin_event(
             "telemetry.updated",
             {"reason": "fx_synced", "usdToCny": fx_res["usdToCny"]},
@@ -924,10 +896,7 @@ async def post_pricing_sync_catalog(request: Request) -> JSONResponse:
             log.exception("Failed to fetch catalog from %s", source)
             return 502, {"ok": False, "error": f"Failed to fetch catalog from {source}"}
 
-        usage_stats = store.get_pricing_usage_stats(
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        usage_stats = store.get_pricing_usage_stats(**_store_kwargs(cfg))
         used_keys = set((usage_stats.get("byModel") or {}).keys())
         unmatched_keys = {u["canonicalModel"] for u in (usage_stats.get("unmatchedModels") or [])}
 
@@ -965,10 +934,7 @@ async def post_pricing_sync_catalog(request: Request) -> JSONResponse:
         except ValueError as exc:
             return 400, {"ok": False, "error": str(exc)}
 
-        recalc = store.recalculate_all_costs(
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
-        )
+        recalc = store.recalculate_all_costs(**_store_kwargs(cfg))
         emit_plugin_event(
             "telemetry.updated",
             {"reason": "catalog_synced", "source": source, "applied": res["applied"]},
@@ -1056,8 +1022,7 @@ async def post_import_hermes(request: Request) -> JSONResponse:
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
         result = store.refresh_sources(
-            project_aliases=cfg.get("project_aliases"),
-            ignored_workspaces=cfg.get("ignored_workspaces"),
+            **_store_kwargs(cfg),
             force_full=True,
         )
         _maybe_prune(store, cfg)

@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-PLUGIN_VERSION = "1.8.2"
+PLUGIN_VERSION = "1.8.3"
 API_VERSION = 2
 
 NON_PROJECT_NAMES: frozenset[str] = frozenset(
@@ -171,13 +171,28 @@ def resolve_active_profile_home(hermes_home: Optional[str | Path] = None) -> Pat
     return _get_runtime_hermes_home()
 
 
+def canonical_profile_name_for_dir(dir_name: str) -> str:
+    """Bijective canonical identity for a directory under ``<root>/profiles/<dir_name>``.
+
+    Preserves exact directory names (including whitespace and case) while escaping
+    ``default`` (reserved for root ``~/.hermes``) and any name starting with ``profile:``
+    so no filesystem directory name can ever collide with root or another profile.
+    """
+    name = str(dir_name or "")
+    if not name:
+        return "default"
+    if name == "default" or name.startswith("profile:"):
+        return f"profile:{name}"
+    return name
+
+
 def detect_active_profile_name(hermes_home: Optional[str | Path] = None) -> str:
     """Return the active Hermes profile name (``default`` for root ``~/.hermes``)."""
     active = resolve_active_profile_home(hermes_home)
     clean = str(active).replace("\\", "/").rstrip("/")
     m = _PROFILE_SUFFIX_RE.match(clean)
     if m and m.group(2):
-        return m.group(2)
+        return canonical_profile_name_for_dir(m.group(2))
     return "default"
 
 

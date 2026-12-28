@@ -47,6 +47,8 @@ from .sqlite_utils import (
     discover_hermes_state_dbs,
     discover_kanban_boards,
     discover_profile_homes,
+    is_allowed_base_path,
+    is_root_home,
     open_readonly_sqlite,
     stat_sqlite_pair,
 )
@@ -430,7 +432,7 @@ class RawHermesReader:
             if not read_ok:
                 with self._lock:
                     prev = self._stage1_cache.get(profile)
-                if prev is not None:
+                if prev is not None and prev.get("path") == path_str:
                     return {**prev, "readOk": False}
                 return {
                     "profile": profile,
@@ -609,7 +611,7 @@ class RawHermesReader:
                                             "board": board,
                                             "task_id": td["task_id"],
                                             "run_id": 0,
-                                            "profile": str(td["assignee"] or "default").lower(),
+                                            "profile": str(td["assignee"] or ""),
                                             "step_key": "main",
                                             "session_id": td["session_id"],
                                             "status": td["status"],
@@ -633,7 +635,7 @@ class RawHermesReader:
                                 f"""
                                 SELECT {_trcol('id', '0')},
                                        task_id,
-                                       {_trcol('profile', "'default'")},
+                                       {_trcol('profile', "''")},
                                        {_trcol('step_key', "''")},
                                        {_trcol('status', "''")},
                                        {_trcol('started_at', '0')},
@@ -648,7 +650,7 @@ class RawHermesReader:
                                             "board": board,
                                             "task_id": str(r["task_id"]),
                                             "run_id": safe_int(r["id"], 0),
-                                            "profile": str(r["profile"] or "default").lower(),
+                                            "profile": str(r["profile"] or ""),
                                             "step_key": str(r["step_key"] or ""),
                                             "session_id": sid,
                                             "status": str(r["status"] or ""),
@@ -663,7 +665,7 @@ class RawHermesReader:
             if not read_ok:
                 with self._lock:
                     prev = self._kanban_cache.get(board)
-                if prev is not None:
+                if prev is not None and prev.get("path") == path_str:
                     return {**prev, "readOk": False}
                 return {
                     "board": board,
@@ -695,18 +697,24 @@ class RawHermesReader:
         kanban_stamps: tuple[Any, ...],
         include_all_profiles: bool = False,
     ) -> tuple[Any, ...]:
-        proj_files: list[Path] = []
-        for _, prof_dir in discover_profile_homes(
+        prof_homes = discover_profile_homes(
             self.hermes_home,
             include_all_profiles=include_all_profiles,
-        ):
+        )
+        prof_sig = tuple((p_name, str(p_dir)) for p_name, p_dir in prof_homes)
+        proj_files: list[Path] = []
+        for _, prof_dir in prof_homes:
             pdb = prof_dir / "projects.db"
-            if pdb.is_file():
+            if pdb.is_file() and is_allowed_base_path(
+                pdb,
+                prof_dir,
+                exclude_profiles_subdir=is_root_home(prof_dir),
+            ):
                 proj_files.append(pdb)
         proj_stamps = tuple((str(p), _stat_sqlite_pair(p)) for p in proj_files)
         alias_key = tuple(sorted((aliases or {}).items()))
         ignored_key = tuple(sorted(ignored_workspaces or ()))
-        return (bool(include_all_profiles), proj_stamps, kanban_stamps, alias_key, ignored_key)
+        return (bool(include_all_profiles), prof_sig, proj_stamps, kanban_stamps, alias_key, ignored_key)
 
     def _load_project_registry(
         self,
@@ -750,16 +758,16 @@ class RawHermesReader:
         state_dbs = discover_hermes_state_dbs(self.hermes_home, include_all_profiles=include_all)
         kanban_dbs = discover_kanban_boards(self.hermes_home, include_all_profiles=include_all)
 
-        # Prune removed profiles/boards from per-file caches
-        live_profiles = {p for p, _ in state_dbs}
-        live_boards = {b for b, _ in kanban_dbs}
+        # Prune removed or re-pointed profiles/boards from per-file caches
+        live_profile_paths = {p: str(path) for p, path in state_dbs}
+        live_board_paths = {b: str(path) for b, path in kanban_dbs}
         with self._lock:
-            for stale in list(self._stage1_cache):
-                if stale not in live_profiles:
+            for stale, cached in list(self._stage1_cache.items()):
+                if live_profile_paths.get(stale) != cached.get("path"):
                     self._stage1_cache.pop(stale, None)
                     self._msg_tool_cache.pop(stale, None)
-            for stale in list(self._kanban_cache):
-                if stale not in live_boards:
+            for stale, cached in list(self._kanban_cache.items()):
+                if live_board_paths.get(stale) != cached.get("path"):
                     self._kanban_cache.pop(stale, None)
 
         state_stamps = tuple((p, str(path), _stat_sqlite_pair(path)) for p, path in state_dbs)
@@ -811,66 +819,117 @@ class RawHermesReader:
         )
 
         # Stage 2: fast O(S + U) in-memory cross-profile project inheritance & Kanban linking
-        boards_by_sid: dict[str, set[str]] = {}
         all_kanban_tasks: list[dict[str, Any]] = []
         all_kanban_links: list[dict[str, Any]] = []
         all_kanban_runs: list[dict[str, Any]] = []
-        for kb in loaded_kanbans:
-            all_kanban_tasks.extend(kb["tasks"])
-            all_kanban_links.extend(kb["links"])
-            all_kanban_runs.extend(kb["runSessions"])
-            for t in kb["tasks"]:
-                if t["session_id"]:
-                    boards_by_sid.setdefault(t["session_id"], set()).add(kb["board"])
-            for rs in kb["runSessions"]:
-                if rs["session_id"]:
-                    boards_by_sid.setdefault(rs["session_id"], set()).add(kb["board"])
+        boards_by_sid: dict[str, set[str]] = {}
+        boards_by_prof_sid: dict[tuple[str, str], set[str]] = {}
 
-        single_board_by_sid = {
-            sid: next(iter(bset)) for sid, bset in boards_by_sid.items() if len(bset) == 1
-        }
-
+        # Pre-compute which profiles contain each session_id to prevent cross-profile SID collisions
+        profiles_by_sid: dict[str, set[str]] = {}
+        known_prof_sids: set[tuple[str, str]] = set()
         parent_by_prof_sid: dict[tuple[str, str], str] = {}
-        global_parent_by_sid: dict[str, str] = {}
-        direct_project_by_prof_sid: dict[tuple[str, str], str] = {}
-        direct_project_by_sid: dict[str, str] = {}
+        parent_candidates_by_sid: dict[str, set[str]] = {}
         for st in loaded_states:
             prof = st["profile"]
             for cs in st["sessions"]:
                 sid = cs["id"]
+                known_prof_sids.add((prof, sid))
+                profiles_by_sid.setdefault(sid, set()).add(prof)
                 if cs["parent_session_id"]:
                     psid = cs["parent_session_id"]
                     parent_by_prof_sid[(prof, sid)] = psid
-                    global_parent_by_sid[sid] = psid
+                    parent_candidates_by_sid.setdefault(sid, set()).add(psid)
+
+        state_profiles = {st["profile"] for st in loaded_states}
+        state_profiles_ci: dict[str, list[str]] = {}
+        for sp in state_profiles:
+            state_profiles_ci.setdefault(sp.lower(), []).append(sp)
+
+        def _match_kanban_profile(raw_prof: str) -> Optional[str]:
+            p = str(raw_prof or "")
+            if not p.strip():
+                return None
+            return p if p in state_profiles else None
+
+        for kb in loaded_kanbans:
+            all_kanban_tasks.extend(kb["tasks"])
+            all_kanban_links.extend(kb["links"])
+            all_kanban_runs.extend(kb["runSessions"])
+            kb_p = Path(kb["path"])
+            if kb_p.parent.parent.name == "boards" and kb_p.parent.parent.parent.name == "kanban":
+                kb_base_dir = kb_p.parent.parent.parent.parent
+            else:
+                kb_base_dir = kb_p.parent
+            kb_owner_prof = detect_active_profile_name(kb_base_dir)
+            for t in kb["tasks"]:
+                if t["session_id"]:
+                    boards_by_sid.setdefault(t["session_id"], set()).add(kb["board"])
+                    t_prof = _match_kanban_profile(t.get("assignee") or "") or _match_kanban_profile(kb_owner_prof)
+                    if t_prof:
+                        boards_by_prof_sid.setdefault((t_prof, t["session_id"]), set()).add(kb["board"])
+            for rs in kb["runSessions"]:
+                if rs["session_id"]:
+                    boards_by_sid.setdefault(rs["session_id"], set()).add(kb["board"])
+                    r_prof = _match_kanban_profile(rs.get("profile") or "") or _match_kanban_profile(kb_owner_prof)
+                    if r_prof:
+                        boards_by_prof_sid.setdefault((r_prof, rs["session_id"]), set()).add(kb["board"])
+
+        single_board_by_sid = {
+            sid: next(iter(bset)) for sid, bset in boards_by_sid.items() if len(bset) == 1
+        }
+        single_board_by_prof_sid = {
+            k: next(iter(bset)) for k, bset in boards_by_prof_sid.items() if len(bset) == 1
+        }
+
+        direct_project_by_prof_sid: dict[tuple[str, str], str] = {}
+        for st in loaded_states:
+            prof = st["profile"]
+            for cs in st["sessions"]:
+                sid = cs["id"]
                 git_root = cs["git_repo_root"]
                 ws_path = git_root or cs["cwd"]
+                # Only use bare-SID board fallback when sid is unique across loaded profiles
+                board_hint = single_board_by_prof_sid.get((prof, sid), "")
+                if not board_hint and len(profiles_by_sid.get(sid, ())) == 1:
+                    board_hint = single_board_by_sid.get(sid, "")
                 resolved = registry.resolve_project(
                     project_id=cs["project_id"],
                     workspace_path=ws_path,
                     git_repo_root=git_root,
-                    board=single_board_by_sid.get(sid, ""),
+                    board=board_hint,
                     profile=prof,
                 )
                 if resolved:
                     direct_project_by_prof_sid[(prof, sid)] = resolved
-                    direct_project_by_sid[sid] = resolved
+
+        unique_profile_by_sid = {
+            sid: next(iter(profs))
+            for sid, profs in profiles_by_sid.items()
+            if len(profs) == 1
+        }
 
         def resolve_session_project(profile: str, sid: str) -> str:
-            cur = sid
-            seen: set[str] = set()
-            depth = 0
-            while cur and cur not in seen:
-                seen.add(cur)
-                hit = direct_project_by_prof_sid.get((profile, cur))
+            cur_prof = profile
+            cur_sid = sid
+            seen: set[tuple[str, str]] = set()
+            while cur_sid and (cur_prof, cur_sid) not in seen:
+                seen.add((cur_prof, cur_sid))
+                hit = direct_project_by_prof_sid.get((cur_prof, cur_sid))
                 if hit:
                     return hit
-                # Only fall back across profiles when walking ancestor parent_session_id
-                if depth > 0:
-                    cross_hit = direct_project_by_sid.get(cur)
-                    if cross_hit:
-                        return cross_hit
-                cur = parent_by_prof_sid.get((profile, cur)) or global_parent_by_sid.get(cur, "")
-                depth += 1
+                if (cur_prof, cur_sid) not in known_prof_sids:
+                    return ""
+                next_sid = parent_by_prof_sid.get((cur_prof, cur_sid), "")
+                if not next_sid:
+                    return ""
+                if (cur_prof, next_sid) in known_prof_sids:
+                    cur_sid = next_sid
+                elif next_sid in unique_profile_by_sid:
+                    cur_prof = unique_profile_by_sid[next_sid]
+                    cur_sid = next_sid
+                else:
+                    return ""
             return ""
 
         usage_records: list[dict[str, Any]] = []
@@ -1281,7 +1340,9 @@ class RawHermesReader:
         snap: dict[str, Any],
         session_id: str,
         limit: int = 80,
-        profile: str = "",
+        profile: Optional[str] = None,
+        *,
+        exact_profile: bool = False,
     ) -> list[dict[str, Any]]:
         """Fast indexed lookup of a single session's tool calls from raw ``messages`` across matching profiles."""
         sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
@@ -1293,22 +1354,48 @@ class RawHermesReader:
                 seen_paths.add(path_str)
                 candidates.append(path_str)
 
-        if profile:
-            hit = sessions_by_prof_sid.get((profile, session_id))
+        if profile is not None:
+            raw_prof = str(profile)
+            if not raw_prof.strip():
+                return []
+
+            available_profiles: set[str] = {str(p_name) for p_name, _, _ in (snap.get("stateDbs") or ())}
+            available_profiles.update(str(p_name) for p_name, _ in sessions_by_prof_sid)
+
+            resolved_prof: Optional[str] = None
+            if exact_profile:
+                if raw_prof in available_profiles:
+                    resolved_prof = raw_prof
+            else:
+                if raw_prof in available_profiles:
+                    resolved_prof = raw_prof
+                elif raw_prof.lower().startswith("hermes:"):
+                    stripped = raw_prof[7:]
+                    if stripped.strip() and stripped in available_profiles:
+                        resolved_prof = stripped
+            if not resolved_prof:
+                return []
+
+            hit = sessions_by_prof_sid.get((resolved_prof, session_id))
             if hit and hit.get("dbPath"):
                 _add_candidate(hit["dbPath"])
+            else:
+                for p_name, p_path, _ in snap.get("stateDbs") or ():
+                    if str(p_name) == resolved_prof:
+                        _add_candidate(p_path)
+            if not candidates:
+                return []
         else:
             for (prof, sid), rec in sessions_by_prof_sid.items():
                 if sid == session_id and rec.get("dbPath"):
                     _add_candidate(rec["dbPath"])
-
-        if not candidates:
-            srec = snap["sessionsBySid"].get(session_id)
-            if srec and srec.get("dbPath"):
-                _add_candidate(srec["dbPath"])
-            else:
-                for _, p, _ in snap["stateDbs"]:
-                    _add_candidate(p)
+            if not candidates:
+                srec = snap["sessionsBySid"].get(session_id)
+                if srec and srec.get("dbPath"):
+                    _add_candidate(srec["dbPath"])
+                else:
+                    for _, p, _ in snap["stateDbs"]:
+                        _add_candidate(p)
 
         out: list[dict[str, Any]] = []
         multi_db = len(candidates) > 1

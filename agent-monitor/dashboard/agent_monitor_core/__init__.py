@@ -21,6 +21,9 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
     "get_env_overrides": ("config", "get_env_overrides"),
     "load_effective_config": ("config", "load_effective_config"),
     "save_user_settings": ("config", "save_user_settings"),
+    # diagnostics
+    "VALID_SESSION_HINTS": ("diagnostics_analytics", "VALID_SESSION_HINTS"),
+    "VALID_WORKFLOW_SORTS": ("diagnostics_analytics", "VALID_WORKFLOW_SORTS"),
     # events
     "emit_plugin_event": ("events", "emit_plugin_event"),
     # paths

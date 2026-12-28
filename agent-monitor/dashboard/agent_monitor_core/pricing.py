@@ -243,6 +243,8 @@ def _parse_state_from_dict(parsed: Mapping[str, Any], *, strict: bool = False) -
             if math.isfinite(fx) and 0.0 < fx <= 1000.0:
                 state["usdToCny"] = fx
     state["fxMeta"] = _normalize_fx_meta(parsed.get("fxMeta"), state["usdToCny"])
+    if state["fxMeta"].get("source") == "builtin" and not state["fxMeta"].get("manual"):
+        state["usdToCny"] = DEFAULT_PRICING_CONFIG["usdToCny"]
 
     cm = parsed.get("channelMultipliers")
     if cm is not None:
