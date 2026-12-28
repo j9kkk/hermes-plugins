@@ -5,7 +5,7 @@ Do not hand-edit. Contains deterministic version and UI content fingerprints onl
 """
 from __future__ import annotations
 
-PLUGIN_VERSION = "1.8.4"
-SERVER_UI_BUILD = "5f48a88329cb"
-SERVER_DESKTOP_UI_BUILD = "5f48a88329cb"
-SERVER_WEB_UI_BUILD = "343f681d1dbc"
+PLUGIN_VERSION = "1.9.0"
+SERVER_UI_BUILD = "bf5de1103993"
+SERVER_DESKTOP_UI_BUILD = "bf5de1103993"
+SERVER_WEB_UI_BUILD = "3811617c6fba"

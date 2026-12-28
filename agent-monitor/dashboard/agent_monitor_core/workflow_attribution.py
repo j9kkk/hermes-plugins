@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .analytics_common import KANBAN_TASK_WS_RE, compute_cache_hit_pct
+from .paths import canonical_profile_name_for_dir, resolve_hermes_root
 
 FAILURE_OUTCOMES = frozenset(
     {"crashed", "timed_out", "rate_limited", "spawn_failed", "reclaimed", "gave_up", "failed"}
@@ -41,6 +42,84 @@ def _normalize_real_path_str(raw: str) -> str:
     while "//" in s:
         s = s.replace("//", "/")
     return s.rstrip("/")
+
+
+def _build_hermes_root_prefixes(snap: dict[str, Any]) -> tuple[str, ...]:
+    """Return normalized active Hermes root prefix(es) without probing sibling profile dirs."""
+    raw_home = str((snap.get("diagnostics") or {}).get("hermesHome") or "").strip()
+    if not raw_home:
+        return ()
+    root_p = resolve_hermes_root(raw_home)
+    prefixes: list[str] = []
+    norm_raw = _normalize_real_path_str(str(root_p))
+    if norm_raw:
+        prefixes.append(norm_raw)
+    try:
+        norm_res = _normalize_real_path_str(str(root_p.resolve()))
+        if norm_res and norm_res not in prefixes:
+            prefixes.append(norm_res)
+    except OSError:
+        pass
+    return tuple(prefixes)
+
+
+def _sanitize_profile_label(raw: str) -> str:
+    """Strip control characters and path separators from profile labels before exposing them."""
+    s = "".join(ch if (32 <= ord(ch) < 127 or ord(ch) >= 160) else " " for ch in str(raw or ""))
+    s = s.replace("/", " ").replace("\\", " ")
+    s = " ".join(s.split()).strip()
+    return s[:64]
+
+
+def _format_external_label(hint: str, *, from_db_path: bool) -> str:
+    """Format a privacy-safe label for external/migrated DBs or removed profiles (never exposes host paths)."""
+    clean = _sanitize_profile_label(hint)
+    if from_db_path:
+        if clean and clean.lower() != "external":
+            return f"external:{clean}"
+        return "external"
+    return clean or "external"
+
+
+def _classify_unauth_db_path(
+    norm_db: str,
+    profile_hint: str,
+    fallback_profile: str,
+    *,
+    include_all: bool,
+    hermes_roots: tuple[str, ...],
+) -> tuple[str, str]:
+    """Classify an unauthorized ``owner_admitted.db`` purely by path prefix (zero FS probing).
+
+    Returns ``(exclusion_kind, label)`` where ``exclusion_kind`` is:
+      - ``"isolation"``: belongs to another profile under the SAME ``hermes_root`` while
+        ``includeAllProfiles`` is disabled (resolvable by enabling cross-profile analytics).
+      - ``"external"``: belongs to another host/directory or appears when ``includeAllProfiles``
+        is already enabled (not resolvable by toggling cross-profile analytics).
+    """
+    is_same_hermes_root = False
+    matched_root_profile = ""
+    if not include_all and norm_db and hermes_roots:
+        segs = norm_db.split("/")
+        if ".." not in segs and "." not in segs:
+            for root in hermes_roots:
+                if norm_db == f"{root}/state.db":
+                    is_same_hermes_root = True
+                    matched_root_profile = "default"
+                    break
+                prefix = f"{root}/profiles/"
+                if norm_db.startswith(prefix) and norm_db.endswith("/state.db"):
+                    rest = norm_db[len(prefix) : -len("/state.db")]
+                    if rest and "/" not in rest and not rest.startswith("."):
+                        is_same_hermes_root = True
+                        matched_root_profile = canonical_profile_name_for_dir(rest)
+                        break
+
+    if is_same_hermes_root:
+        label = _sanitize_profile_label(matched_root_profile or profile_hint or fallback_profile) or "other"
+        return "isolation", label
+
+    return "external", _format_external_label(profile_hint or fallback_profile, from_db_path=True)
 
 
 def _build_authorized_db_map(snap: dict[str, Any]) -> tuple[dict[str, str], set[str]]:
@@ -247,6 +326,8 @@ def build_attribution_ledger(
     attribution weights remain 100% stable across query parameters.
     """
     db_to_profile, auth_profiles = _build_authorized_db_map(snap)
+    include_all = bool((snap.get("diagnostics") or {}).get("includeAllProfiles", False))
+    hermes_roots = _build_hermes_root_prefixes(snap)
     sidx = _build_session_indexes(snap)
     sessions_by_prof_sid = sidx["sessionsByProfSid"]
     children_by_prof_sid = sidx["childrenByProfSid"]
@@ -261,15 +342,27 @@ def build_attribution_ledger(
     decomp_children_by_task: dict[tuple[str, str], list[str]] = {}
     dep_links_by_board: dict[str, list[dict[str, str]]] = {}
     board_meta: dict[str, dict[str, Any]] = {}
-    excluded_profiles: set[str] = set()
+    isolation_excluded_profiles: set[str] = set()
+    external_excluded_labels: set[str] = set()
     any_unstable = False
 
     # Direct bindings: (profile, sid) -> list of run_keys
     direct_bindings_by_session: dict[tuple[str, str], list[tuple[str, str, int]]] = {}
     run_direct_sessions: dict[tuple[str, str, int], set[tuple[str, str]]] = {}
     run_excluded_profiles: dict[tuple[str, str, int], set[str]] = {}
+    run_isolation_excluded: dict[tuple[str, str, int], set[str]] = {}
+    run_external_excluded: dict[tuple[str, str, int], set[str]] = {}
     task_level_events: dict[tuple[str, str], list[dict[str, Any]]] = {}
     run_level_events: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
+
+    def _record_run_exclusion(rk: tuple[str, str, int], kind: str, label: str) -> None:
+        if kind == "isolation":
+            run_isolation_excluded[rk].add(label)
+            isolation_excluded_profiles.add(label)
+        else:
+            run_external_excluded[rk].add(label)
+            external_excluded_labels.add(label)
+        run_excluded_profiles[rk].add(label)
 
     for b in board_evidences:
         skey = b["sourceKey"]
@@ -308,8 +401,8 @@ def build_attribution_ledger(
                 task_level_events.setdefault(tkey, []).append(ev)
 
         # Detect board-wide unassociated (taskId='') or task-level (run_id=NULL) unauthorized owner_admitted
-        task_unauth_hints: dict[tuple[str, str], set[str]] = {}
-        board_unauth_hints: set[str] = set()
+        task_unauth_entries: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        board_unauth_entries: set[tuple[str, str]] = set()
         for tkey_ev, t_evs_list in task_level_events.items():
             if tkey_ev[0] != skey:
                 continue
@@ -318,12 +411,21 @@ def build_attribution_ledger(
                     continue
                 norm_db = _normalize_real_path_str(ev.get("dbPath") or "")
                 if norm_db and norm_db not in db_to_profile:
-                    hint = ev.get("profileHint") or "external"
-                    excluded_profiles.add(hint)
-                    if tkey_ev[1]:
-                        task_unauth_hints.setdefault(tkey_ev, set()).add(hint)
+                    ex_kind, ex_label = _classify_unauth_db_path(
+                        norm_db,
+                        ev.get("profileHint") or "",
+                        "",
+                        include_all=include_all,
+                        hermes_roots=hermes_roots,
+                    )
+                    if ex_kind == "isolation":
+                        isolation_excluded_profiles.add(ex_label)
                     else:
-                        board_unauth_hints.add(hint)
+                        external_excluded_labels.add(ex_label)
+                    if tkey_ev[1]:
+                        task_unauth_entries.setdefault(tkey_ev, set()).add((ex_kind, ex_label))
+                    else:
+                        board_unauth_entries.add((ex_kind, ex_label))
 
         for r in b.get("runs") or ():
             tkey = (skey, r["taskId"])
@@ -336,6 +438,8 @@ def build_attribution_ledger(
             runs_by_task.setdefault(tkey, []).append(rec)
             run_direct_sessions[rkey] = set()
             run_excluded_profiles[rkey] = set()
+            run_isolation_excluded[rkey] = set()
+            run_external_excluded[rkey] = set()
 
             # Priority 1: owner_admitted events matched ONLY against authorized DB paths.
             # Check DB authorization BEFORE session_id; ANY unauthorized DB invalidates ALL bindings for this Run!
@@ -348,9 +452,14 @@ def build_attribution_ledger(
                 matched_prof = db_to_profile.get(norm_db) if norm_db else None
                 if norm_db and matched_prof is None:
                     has_unauthorized_owner_db = True
-                    hint = ev.get("profileHint") or rec.get("profile") or "external"
-                    run_excluded_profiles[rkey].add(hint)
-                    excluded_profiles.add(hint)
+                    ex_kind, ex_label = _classify_unauth_db_path(
+                        norm_db,
+                        ev.get("profileHint") or "",
+                        rec.get("profile") or "",
+                        include_all=include_all,
+                        hermes_roots=hermes_roots,
+                    )
+                    _record_run_exclusion(rkey, ex_kind, ex_label)
                     continue
                 sid = str(ev.get("sessionId") or "").strip()
                 if not sid:
@@ -359,36 +468,51 @@ def build_attribution_ledger(
                     run_direct_sessions[rkey].add((matched_prof, sid))
                 else:
                     has_unauthorized_owner_db = True
-                    hint = ev.get("profileHint") or rec.get("profile") or "external"
-                    run_excluded_profiles[rkey].add(hint)
-                    excluded_profiles.add(hint)
+                    declared = _sanitize_profile_label(ev.get("profileHint") or rec.get("profile") or "")
+                    if not include_all and declared and declared not in auth_profiles:
+                        _record_run_exclusion(rkey, "isolation", declared)
+                    else:
+                        _record_run_exclusion(rkey, "external", _format_external_label(declared, from_db_path=True))
 
             if has_unauthorized_owner_db:
                 run_direct_sessions[rkey].clear()
-            elif (tkey in task_unauth_hints or board_unauth_hints) and not run_direct_sessions[rkey]:
+            elif (tkey in task_unauth_entries or board_unauth_entries) and not run_direct_sessions[rkey]:
                 # Unassociated unauthorized owner_admitted on this task/board -> conservatively block fallback
                 has_unauthorized_owner_db = True
-                for h in (task_unauth_hints.get(tkey) or board_unauth_hints):
-                    run_excluded_profiles[rkey].add(h)
+                combined_unauth = (task_unauth_entries.get(tkey) or set()) | board_unauth_entries
+                for ex_kind, ex_label in combined_unauth:
+                    _record_run_exclusion(rkey, ex_kind, ex_label)
 
             # Priority 2: explicit task_runs.metadata worker_session_id (only when no unauthorized owner_admitted)
+            declared_prof = str(rec.get("profile") or "").strip()
             if not run_direct_sessions[rkey] and not has_unauthorized_owner_db:
-                run_prof = _match_authorized_profile(rec.get("profile") or "", auth_profiles)
-                if not run_prof and not rec.get("profile"):
+                run_prof = _match_authorized_profile(declared_prof, auth_profiles)
+                if not run_prof and not declared_prof:
                     run_prof = _match_authorized_profile(b["ownerProfile"], auth_profiles)
                 if run_prof:
                     for wsid in rec.get("workerSessionIds") or ():
                         if (run_prof, wsid) in sessions_by_prof_sid or (run_prof, wsid) in usage_by_prof_sid:
                             run_direct_sessions[rkey].add((run_prof, wsid))
-                elif rec.get("profile"):
-                    run_excluded_profiles[rkey].add(rec["profile"])
-                    excluded_profiles.add(rec["profile"])
+                elif declared_prof:
+                    prof_label = _sanitize_profile_label(declared_prof) or "external"
+                    if not include_all:
+                        _record_run_exclusion(rkey, "isolation", prof_label)
+                    else:
+                        _record_run_exclusion(rkey, "external", _format_external_label(prof_label, from_db_path=False))
 
             # Even if no session was found, check if run's own declared profile is excluded
-            declared_prof = str(rec.get("profile") or "").strip()
-            if declared_prof and declared_prof not in auth_profiles and not run_direct_sessions[rkey]:
-                run_excluded_profiles[rkey].add(declared_prof)
-                excluded_profiles.add(declared_prof)
+            # (skip when already classified by an unauthorized owner_admitted dbPath to avoid misclassifying external DBs!)
+            if (
+                declared_prof
+                and declared_prof not in auth_profiles
+                and not run_direct_sessions[rkey]
+                and not has_unauthorized_owner_db
+            ):
+                prof_label = _sanitize_profile_label(declared_prof) or "external"
+                if not include_all:
+                    _record_run_exclusion(rkey, "isolation", prof_label)
+                else:
+                    _record_run_exclusion(rkey, "external", _format_external_label(prof_label, from_db_path=False))
 
             for ps_key in run_direct_sessions[rkey]:
                 direct_bindings_by_session.setdefault(ps_key, []).append(rkey)
@@ -592,15 +716,24 @@ def build_attribution_ledger(
 
             allocs = run_alloc_records.get(rk) or []
             direct_sids = sorted(run_direct_sessions.get(rk) or ())
+            excl_iso = sorted(run_isolation_excluded.get(rk) or ())
+            excl_ext = sorted(run_external_excluded.get(rk) or ())
             excl_profs = sorted(run_excluded_profiles.get(rk) or ())
 
             # Determine run attribution status
             if excl_profs and not allocs:
                 attr_status = "profile_excluded"
                 can_open = False
-                primary_prof = excl_profs[0]
+                primary_prof = excl_iso[0] if excl_iso else excl_profs[0]
                 primary_sid = ""
+                if excl_iso and not excl_ext:
+                    exclusion_kind = "isolation"
+                elif excl_ext and not excl_iso:
+                    exclusion_kind = "external"
+                else:
+                    exclusion_kind = "isolation" if not include_all else "external"
             elif allocs:
+                exclusion_kind = "none"
                 modes = {a["mode"] for a in allocs}
                 has_local_only = all(a["usage"].get("provider") == "LOCAL" for a in allocs)
                 has_unpriced = any(
@@ -628,6 +761,7 @@ def build_attribution_ledger(
                     primary_sid = str(top_u.get("sessionId") or "")
                     can_open = bool(primary_sid and primary_prof in auth_profiles)
             else:
+                exclusion_kind = "none"
                 attr_status = "unresolved"
                 can_open = bool(direct_sids)
                 primary_prof, primary_sid = direct_sids[0] if direct_sids else (str(r.get("profile") or ""), "")
@@ -669,7 +803,10 @@ def build_attribution_ledger(
                 "isRejection": is_rej,
                 "isReviewRun": is_rev,
                 "attributionStatus": attr_status,
+                "exclusionKind": exclusion_kind,
                 "excludedProfiles": excl_profs,
+                "isolationExcludedProfiles": excl_iso,
+                "externalExcludedLabels": excl_ext,
                 "reasonExcerpt": reason_excerpt,
                 "allocations": allocs,  # list of (usage_record, weight, mode)
             }
@@ -716,9 +853,12 @@ def build_attribution_ledger(
     )
 
     return {
+        "includeAllProfiles": include_all,
         "authorizedProfiles": auth_profiles,
-        "excludedProfiles": sorted(excluded_profiles),
-        "crossProfileIncomplete": len(excluded_profiles) > 0,
+        "excludedProfiles": sorted(isolation_excluded_profiles),
+        "crossProfileIncomplete": (not include_all) and (len(isolation_excluded_profiles) > 0),
+        "externalExcludedLabels": sorted(external_excluded_labels),
+        "externalIncomplete": len(external_excluded_labels) > 0,
         "snapshotUnstable": any_unstable,
         "boardMeta": board_meta,
         "taskFacts": task_facts,
@@ -906,6 +1046,12 @@ def summarize_run_cost(
 ) -> dict[str, Any]:
     """Evaluate a single Run's conserved cost/tokens under full-lifecycle or filtered window."""
     if rf["attributionStatus"] == "profile_excluded":
+        in_window = False
+        if window_from is not None and window_to is not None:
+            r_start = int(rf.get("startedAt") or 0)
+            r_end = int(rf.get("endedAt") or r_start)
+            if r_start > 0 and r_end >= window_from and r_start <= window_to:
+                in_window = True
         return {
             "costUsd": None,
             "costUnits": None,
@@ -914,7 +1060,7 @@ def summarize_run_cost(
             "apiCalls": None,
             "cacheHitPct": None,
             "models": [],
-            "inFilterWindow": False,
+            "inFilterWindow": in_window,
         }
 
     cost_units = 0
@@ -993,10 +1139,15 @@ def summarize_task_costs(
     attributed_runs = 0
     shared_runs = 0
     excluded_profile_runs = 0
+    isolation_excluded_runs = 0
+    external_excluded_runs = 0
+    unwindowable_excluded_runs = 0
     unresolved_runs = 0
     unpriced_runs = 0
     local_free_runs = 0
     roles: set[str] = set()
+    isolation_excluded_profiles: set[str] = set()
+    external_excluded_labels: set[str] = set()
 
     for rf in tf["runs"]:
         if rf["profile"]:
@@ -1005,6 +1156,14 @@ def summarize_task_costs(
         st = rf["attributionStatus"]
         if st == "profile_excluded":
             excluded_profile_runs += 1
+            if int(rf.get("startedAt") or 0) <= 0:
+                unwindowable_excluded_runs += 1
+            if rf.get("exclusionKind") == "isolation":
+                isolation_excluded_runs += 1
+            else:
+                external_excluded_runs += 1
+            isolation_excluded_profiles.update(rf.get("isolationExcludedProfiles") or ())
+            external_excluded_labels.update(rf.get("externalExcludedLabels") or ())
         elif st == "unresolved":
             unresolved_runs += 1
         else:
@@ -1083,10 +1242,15 @@ def summarize_task_costs(
             "attributedRuns": attributed_runs,
             "sharedRuns": shared_runs,
             "excludedProfileRuns": excluded_profile_runs,
+            "isolationExcludedRuns": isolation_excluded_runs,
+            "externalExcludedRuns": external_excluded_runs,
             "unresolvedRuns": unresolved_runs,
             "unpricedRuns": unpriced_runs,
             "localFreeRuns": local_free_runs,
         },
+        "unwindowableExcludedRuns": unwindowable_excluded_runs,
+        "isolationExcludedProfiles": sorted(isolation_excluded_profiles),
+        "externalExcludedLabels": sorted(external_excluded_labels),
         "evidence": evidence,
         "roles": sorted(roles),
     }

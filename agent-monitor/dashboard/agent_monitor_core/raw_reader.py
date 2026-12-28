@@ -44,6 +44,8 @@ from .projects import (
 )
 from .runtime_state import classify_connector
 from .sqlite_utils import (
+    compute_kanban_content_stamp,
+    compute_kanban_content_stamp_from_conn,
     discover_hermes_state_dbs,
     discover_kanban_boards,
     discover_profile_homes,
@@ -539,6 +541,62 @@ class RawHermesReader:
                 self._stage1_cache[profile] = entry
             return entry
 
+    def _resolve_kanban_content_stamp(self, board: str, db_path: Path) -> tuple[Any, ...]:
+        """Return a heartbeat-immune content stamp for a Kanban board.
+
+        Fast path (0 SQLite opens) when raw file stat is unchanged; when file stat
+        changes solely due to worker heartbeats, updates cached file stamp in place
+        and preserves the exact same content stamp so ``get_snapshot()`` stays cached.
+        """
+        path_str = str(db_path)
+        raw_stat = _stat_sqlite_pair(db_path)
+        with self._lock:
+            cached = self._kanban_cache.get(board)
+            if (
+                cached
+                and cached["path"] == path_str
+                and cached.get("readOk", False)
+                and cached.get("contentStamp") is not None
+                and cached["stamp"] == raw_stat
+            ):
+                return cached["contentStamp"]
+
+        if (
+            cached
+            and cached["path"] == path_str
+            and cached.get("readOk", False)
+            and cached.get("contentStamp") is not None
+        ):
+            kb_lock = self._get_kanban_board_lock(board)
+            with kb_lock:
+                raw_stat = _stat_sqlite_pair(db_path)
+                with self._lock:
+                    cached = self._kanban_cache.get(board)
+                    if (
+                        cached
+                        and cached["path"] == path_str
+                        and cached.get("readOk", False)
+                        and cached.get("contentStamp") is not None
+                        and cached["stamp"] == raw_stat
+                    ):
+                        return cached["contentStamp"]
+                new_cs = compute_kanban_content_stamp(db_path, include_events=False)
+                if (
+                    new_cs is not None
+                    and cached
+                    and cached["path"] == path_str
+                    and cached.get("readOk", False)
+                    and new_cs == cached.get("contentStamp")
+                ):
+                    with self._lock:
+                        cur = self._kanban_cache.get(board)
+                        if cur is cached:
+                            cur["stamp"] = raw_stat
+                    return new_cs
+                if new_cs is not None:
+                    return new_cs
+        return ("raw_stat", raw_stat)
+
     def _read_kanban_db(self, board: str, db_path: Path) -> dict[str, Any]:
         path_str = str(db_path)
         stamp = _stat_sqlite_pair(db_path)
@@ -555,15 +613,32 @@ class RawHermesReader:
                 if cached and cached["stamp"] == stamp and cached["path"] == path_str and cached.get("readOk", False):
                     return cached
 
+            if (
+                cached
+                and cached["path"] == path_str
+                and cached.get("readOk", False)
+                and cached.get("contentStamp") is not None
+            ):
+                new_cs = compute_kanban_content_stamp(db_path, include_events=False)
+                if new_cs is not None and new_cs == cached.get("contentStamp"):
+                    with self._lock:
+                        cur = self._kanban_cache.get(board)
+                        if cur is cached:
+                            cur["stamp"] = stamp
+                    return cached
+
             tasks: list[dict[str, Any]] = []
             links: list[dict[str, Any]] = []
             run_sessions: list[dict[str, Any]] = []
             ws = normalize_workspace("", board)
             read_ok = False
+            content_stamp: Optional[tuple[Any, ...]] = None
 
+            stamp_before = _stat_sqlite_pair(db_path)
             conn = _open_readonly_sqlite(db_path)
             if conn is not None:
                 try:
+                    conn.execute("BEGIN DEFERRED")
                     tables = {
                         r["name"]
                         for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -656,12 +731,19 @@ class RawHermesReader:
                                             "status": str(r["status"] or ""),
                                         }
                                     )
+                    content_stamp = compute_kanban_content_stamp_from_conn(conn, include_events=False)
+                    conn.execute("COMMIT")
                     read_ok = True
                 except sqlite3.Error:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
                     read_ok = False
                 finally:
                     conn.close()
 
+            stamp_after = _stat_sqlite_pair(db_path)
             if not read_ok:
                 with self._lock:
                     prev = self._kanban_cache.get(board)
@@ -671,6 +753,7 @@ class RawHermesReader:
                     "board": board,
                     "path": path_str,
                     "stamp": (-1, -1, -1, -1, -1),
+                    "contentStamp": None,
                     "tasks": [],
                     "links": [],
                     "runSessions": [],
@@ -680,14 +763,16 @@ class RawHermesReader:
             entry = {
                 "board": board,
                 "path": path_str,
-                "stamp": stamp,
+                "stamp": stamp_after,
+                "contentStamp": content_stamp if stamp_after == stamp_before else None,
                 "tasks": tasks,
                 "links": links,
                 "runSessions": run_sessions,
                 "readOk": True,
             }
-            with self._lock:
-                self._kanban_cache[board] = entry
+            if stamp_after == stamp_before:
+                with self._lock:
+                    self._kanban_cache[board] = entry
             return entry
 
     def _compute_project_cache_key(
@@ -771,7 +856,7 @@ class RawHermesReader:
                     self._kanban_cache.pop(stale, None)
 
         state_stamps = tuple((p, str(path), _stat_sqlite_pair(path)) for p, path in state_dbs)
-        kanban_stamps = tuple((b, str(path), _stat_sqlite_pair(path)) for b, path in kanban_dbs)
+        kanban_stamps = tuple((b, str(path), self._resolve_kanban_content_stamp(b, path)) for b, path in kanban_dbs)
 
         # Fast-path check BEFORE any SQLite reads or config copies
         pricing_ver = self.pricing.get_version()
@@ -796,14 +881,20 @@ class RawHermesReader:
         # Zero-copy read-only reference to active pricing catalog
         pricing_ver, pricing_cfg = self.pricing.get_readonly_snapshot()
         pricing_models = pricing_cfg.get("models") or {}
-        snap_key = (include_all, state_stamps, kanban_stamps, proj_key, pricing_ver, alias_key, ignored_key)
 
-        # Stage 1: per-profile incremental SQLite read + vendor/pricing enrichment (outside global _lock)
-        registry, _ = self._load_project_registry(
+        # Stage 1: load Kanban boards first so we have atomic post-read contentStamps
+        # BEFORE computing proj_key / loading ProjectRegistry under _projects_lock.
+        # This eliminates any post-hoc _projects_cache overwrite or projects.db re-stat race.
+        loaded_kanbans = [self._read_kanban_db(board, path) for board, path in kanban_dbs]
+        final_kanban_stamps = (
+            tuple((kb["board"], kb["path"], kb["contentStamp"]) for kb in loaded_kanbans)
+            if all(kb.get("readOk", True) and kb.get("contentStamp") is not None for kb in loaded_kanbans)
+            else kanban_stamps
+        )
+        registry, proj_key = self._load_project_registry(
             project_aliases,
             ignored_workspaces,
-            kanban_stamps,
-            cache_key=proj_key,
+            final_kanban_stamps,
             include_all_profiles=include_all,
         )
         proj_ok = bool(getattr(registry, "read_ok", True))
@@ -811,11 +902,19 @@ class RawHermesReader:
             self._read_stage1_profile(prof, path, pricing_ver, pricing_models)
             for prof, path in state_dbs
         ]
-        loaded_kanbans = [self._read_kanban_db(board, path) for board, path in kanban_dbs]
         all_reads_ok = (
             proj_ok
             and all(st.get("readOk", True) for st in loaded_states)
             and all(kb.get("readOk", True) for kb in loaded_kanbans)
+        )
+        snap_key = (
+            include_all,
+            state_stamps,
+            final_kanban_stamps,
+            proj_key,
+            pricing_ver,
+            alias_key,
+            ignored_key,
         )
 
         # Stage 2: fast O(S + U) in-memory cross-profile project inheritance & Kanban linking

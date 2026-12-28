@@ -1,12 +1,13 @@
 """Shared read-only SQLite connection, stat-stamping, and Hermes DB discovery helpers."""
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote as _url_quote
 
-from .paths import canonical_profile_name_for_dir, detect_active_profile_name, resolve_hermes_root
+from .paths import canonical_profile_name_for_dir, detect_active_profile_name, resolve_hermes_root, safe_int
 
 
 def open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
@@ -50,6 +51,223 @@ def stat_sqlite_pair(db_path: Path) -> tuple[int, int, int, int, int]:
     except OSError:
         pass
     return (db_ino, db_mtime_ns, db_size, wal_mtime_ns, wal_size)
+
+
+_KANBAN_TASKS_STAMP_COLS: tuple[tuple[str, str], ...] = (
+    ("id", "''"),
+    ("title", "''"),
+    ("status", "'todo'"),
+    ("assignee", "''"),
+    ("created_by", "''"),
+    ("workflow_template_id", "''"),
+    ("session_id", "''"),
+    ("workspace_path", "''"),
+    ("created_at", "0"),
+    ("started_at", "0"),
+    ("completed_at", "0"),
+    ("consecutive_failures", "0"),
+    ("block_recurrences", "0"),
+    ("project_id", "''"),
+)
+
+_KANBAN_RUNS_STAMP_COLS: tuple[tuple[str, str], ...] = (
+    ("id", "NULL"),
+    ("task_id", "''"),
+    ("profile", "''"),
+    ("step_key", "''"),
+    ("status", "''"),
+    ("outcome", "''"),
+    ("started_at", "0"),
+    ("ended_at", "0"),
+    ("summary", "''"),
+    ("metadata", "''"),
+    ("error", "''"),
+)
+
+
+def _hash_rows_list(h: "hashlib._Hash", rows: list[tuple[Any, ...]]) -> None:
+    h.update(repr(rows).encode("utf-8", errors="surrogateescape"))
+    h.update(b"\x1e")
+
+
+def hash_kanban_core_rows(
+    task_rows: Optional[list[tuple[Any, ...]]],
+    link_rows: Optional[list[tuple[Any, ...]]],
+    run_rows: Optional[list[tuple[Any, ...]]],
+    *,
+    has_run_id: bool = False,
+) -> str:
+    """Single source of truth for hashing Kanban core tables (tasks, task_links, task_runs)."""
+    h_core = hashlib.blake2b(digest_size=16)
+    if task_rows is not None:
+        h_core.update(b"T:")
+        _hash_rows_list(h_core, task_rows)
+    if link_rows is not None:
+        h_core.update(b"L:")
+        _hash_rows_list(h_core, link_rows)
+    if run_rows is not None:
+        h_core.update(b"R:")
+        h_core.update(b"HAS_ID=1;" if has_run_id else b"HAS_ID=0;")
+        _hash_rows_list(h_core, run_rows)
+    return h_core.hexdigest()
+
+
+def compute_kanban_events_sig_from_conn(
+    conn: sqlite3.Connection,
+    tables: set[str],
+    *,
+    relevant_event_kinds_sql: str = "",
+) -> tuple[Any, ...]:
+    """Compute the lightweight non-heartbeat event signature for a Kanban DB."""
+    if "task_events" not in tables:
+        return ("no_events",)
+    te_cols = {c["name"] for c in conn.execute("PRAGMA table_info(task_events)").fetchall()}
+    if "kind" not in te_cols or ("task_id" not in te_cols and "run_id" not in te_cols):
+        return ("no_events",)
+    where_parts = ["kind != 'heartbeat'"]
+    if relevant_event_kinds_sql:
+        where_parts.append(f"kind IN ({relevant_event_kinds_sql})")
+    where_sql = " AND ".join(where_parts)
+    schema_sig = ("run_id" in te_cols, "task_id" in te_cols, "payload" in te_cols, "created_at" in te_cols)
+    if "id" in te_cols and "payload" in te_cols:
+        agg = conn.execute(
+            f"""
+            SELECT COUNT(*),
+                   COALESCE(MIN(id), 0),
+                   COALESCE(MAX(id), 0),
+                   COALESCE(SUM(id), 0),
+                   COALESCE(SUM(LENGTH(CAST(payload AS TEXT))), 0)
+            FROM task_events
+            WHERE {where_sql}
+            """
+        ).fetchone()
+        return (
+            "ev_agg_v1",
+            schema_sig,
+            safe_int(agg[0], 0),
+            safe_int(agg[1], 0),
+            safe_int(agg[2], 0),
+            safe_int(agg[3], 0),
+            safe_int(agg[4], 0),
+        )
+    h_ev = hashlib.blake2b(digest_size=16)
+    ev_cols = [
+        name if name in te_cols else f"{default_expr} AS {name}"
+        for name, default_expr in (
+            ("id", "0"),
+            ("task_id", "''"),
+            ("run_id", "NULL"),
+            ("kind", "''"),
+            ("payload", "''"),
+            ("created_at", "0"),
+        )
+    ]
+    cur = conn.cursor()
+    cur.row_factory = None
+    _hash_rows_list(
+        h_ev,
+        cur.execute(f"SELECT {', '.join(ev_cols)} FROM task_events WHERE {where_sql} ORDER BY rowid").fetchall(),
+    )
+    return ("ev_hash_v1", schema_sig, h_ev.hexdigest())
+
+
+def compute_kanban_content_stamp_from_conn(
+    conn: sqlite3.Connection,
+    *,
+    include_events: bool = True,
+    relevant_event_kinds_sql: str = "",
+) -> tuple[Any, ...]:
+    """Compute a lossless content fingerprint over read Kanban columns, excluding heartbeat fields.
+
+    Excludes ``last_heartbeat_at``, ``claim_lock``, ``claim_expires``, ``worker_pid``,
+    and ``heartbeat`` events so high-frequency worker heartbeats never invalidate
+    snapshot, ledger, or workflow query caches, while ANY real change to tasks,
+    runs, links, or relevant events invalidates immediately.
+    """
+    tables = {
+        r["name"]
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    cur = conn.cursor()
+    cur.row_factory = None
+
+    task_rows: Optional[list[tuple[Any, ...]]] = None
+    if "tasks" in tables:
+        t_cols = {c["name"] for c in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "id" in t_cols:
+            sel = ", ".join(
+                name if name in t_cols else f"{default_expr} AS {name}"
+                for name, default_expr in _KANBAN_TASKS_STAMP_COLS
+            )
+            task_rows = cur.execute(f"SELECT {sel} FROM tasks ORDER BY id").fetchall()
+
+    link_rows: Optional[list[tuple[Any, ...]]] = None
+    if "task_links" in tables:
+        tl_cols = {c["name"] for c in conn.execute("PRAGMA table_info(task_links)").fetchall()}
+        if "parent_id" in tl_cols and "child_id" in tl_cols:
+            link_rows = cur.execute(
+                "SELECT parent_id, child_id FROM task_links ORDER BY parent_id, child_id"
+            ).fetchall()
+
+    run_rows: Optional[list[tuple[Any, ...]]] = None
+    has_run_id = False
+    if "task_runs" in tables:
+        tr_cols = {c["name"] for c in conn.execute("PRAGMA table_info(task_runs)").fetchall()}
+        if "task_id" in tr_cols:
+            has_run_id = "id" in tr_cols
+            sel_parts: list[str] = []
+            for name, default_expr in _KANBAN_RUNS_STAMP_COLS:
+                if name in ("summary", "error") and name in tr_cols:
+                    sel_parts.append(f"SUBSTR({name}, 1, 1024), LENGTH({name})")
+                elif name in tr_cols:
+                    sel_parts.append(name)
+                else:
+                    sel_parts.append(f"{default_expr} AS {name}")
+            run_rows = cur.execute(f"SELECT {', '.join(sel_parts)} FROM task_runs ORDER BY rowid").fetchall()
+
+    core_digest = hash_kanban_core_rows(task_rows, link_rows, run_rows, has_run_id=has_run_id)
+    if not include_events:
+        return ("kb_core_v1", core_digest)
+
+    events_sig = compute_kanban_events_sig_from_conn(
+        conn,
+        tables,
+        relevant_event_kinds_sql=relevant_event_kinds_sql,
+    )
+    return ("kb_full_v1", core_digest, events_sig)
+
+
+def compute_kanban_content_stamp(
+    db_path: Path,
+    *,
+    include_events: bool = True,
+    relevant_event_kinds_sql: str = "",
+) -> Optional[tuple[Any, ...]]:
+    """Open *db_path* read-only and compute a stable content fingerprint, returning None if unstable/unreadable."""
+    stamp_before = stat_sqlite_pair(db_path)
+    conn = open_readonly_sqlite(db_path)
+    if conn is None:
+        return None
+    try:
+        conn.execute("BEGIN DEFERRED")
+        cs = compute_kanban_content_stamp_from_conn(
+            conn,
+            include_events=include_events,
+            relevant_event_kinds_sql=relevant_event_kinds_sql,
+        )
+        conn.execute("COMMIT")
+    except sqlite3.Error:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        return None
+    finally:
+        conn.close()
+    stamp_after = stat_sqlite_pair(db_path)
+    if stamp_after != stamp_before:
+        return None
+    return cs
 
 
 def _is_within_dir(path: Path, allowed_root: Path) -> bool:

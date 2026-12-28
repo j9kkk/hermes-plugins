@@ -2,6 +2,24 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.9.0] - 2026-12-29
+
+### Workflow Diagnostics, Profile Swimlane Flow, Scoped Cross-Profile Semantics & Pagination Performance
+- **Workflow Diagnostics API & Cost Optimization Hints (`plugin_api.py`, `diagnostics_analytics.py`, `workflow_attribution.py`, `cost_analytics.py`, `06c2-waste.js`, `06c3-workflow.js`)**:
+  - Exposed `/costs/diagnostics`, `/workflows` (sortable by rework, cost, rejections, recent), and `/workflows/detail` alongside session-level `hint` (`long_session`, `low_cache`) and `excludeCron` filters on `/costs/sessions`.
+  - Added the Workflows ledger tab, Cost Optimization Hints diagnostic breakdown card, and direct jump-to-workflow/session workflows across the Cost Ledger.
+- **Workflow Profile Swimlane Flow Visualization (`06c4-workflow-swimlane.js`, `06c3-workflow.js`, `02-styles.js`, `01-i18n.js`)**:
+  - Added a dual-view Workflow Detail switcher (`[ Swimlane Flow | Task Breakdown Tree ]`, defaulting to Swimlane Flow for workflows with runs and automatically falling back to Tree view for 0-run workflows).
+  - Implemented a zero-DOM-measurement pure layout engine (`buildWorkflowSwimlaneLayout`) rendering horizontal Profile swimlanes across a compressed logical vertical timeline, with automatic stacking of consecutive same-task/same-lane/same-tone runs, `>1h` idle gap dividers, a collapsible 0-run task strip, multi-case SVG handoff/rejection/DAG edge routing, unselected overview mode with click-to-focus progressive DAG disclosure, and a fixed side inspection drawer showing subtask jumps, related DAG tasks, run timelines, and strict `profile_excluded` redaction.
+- **Scoped Cross-Profile Isolation vs Historical External Exclusion (`workflow_attribution.py`, `diagnostics_analytics.py`, `06c-cost-view.js`, `06c2-waste.js`, `06c3-workflow.js`)**:
+  - Split unauthorized DB exclusions into `isolation` (local sibling profiles under the same `hermes_root`, detected with zero sibling filesystem probing or unauthorized DB connections) vs `external` (migrated host paths or deleted profiles, sanitized without leaking host paths).
+  - Scoped `crossProfileIncomplete`, `externalIncomplete`, `externalExcludedLabels`, and `wf_evidence` strictly to workflows matching the active time window (including `profile_excluded` runs overlapped via authorized `kanban.db` timestamps) and to each individual workflow on `/workflows/detail`, eliminating false isolation banners after enabling `include_all_profiles: true`, on empty 24H windows, and on clean workflows.
+  - Stratified `CrossProfileBanner` into an actionable isolation warning vs a neutral informational banner (`am-info-banner`) for historical external runs, and added `wfFresh` / `diagFresh` query-string guards so stale responses never trigger misleading banners after switching time ranges.
+- **Dual-Reader Heartbeat Debounce, Indexed Scans & Instant Workflow Pagination (`sqlite_utils.py`, `raw_reader.py`, `kanban_evidence.py`, `store.py`, `diagnostics_analytics.py`, `cost_analytics.py`, `06g-page.js`, `06c1-cost-tabs.js`, `06c3-workflow.js`)**:
+  - Introduced a shared lossless Kanban `contentStamp` across `RawHermesReader` and `KanbanEvidenceReader` that excludes `last_heartbeat_at` and `heartbeat` events (while tracking `tasks.project_id` and all substantive mutations), preventing background heartbeats from invalidating snapshots, ledgers, or paginated workflow caches.
+  - Rewrote non-heartbeat `task_events` queries to hit SQLite partial index `idx_events_non_heartbeat`, optimized `sanitize_excerpt` fast-path (cutting 11-board cold reads from ~254 ms to <100 ms), added a dedicated `_ledger_cache` immune to `_analytics_cache` eviction, switched `cost_analytics.py` from `id(ledger)` to `ledgerCacheKey` + object identity checks, and added adaptive time-bucketed list caching for `/workflows`.
+  - Added in-flight loading feedback, disabled pagination buttons, `filters.offset`-anchored page labels, scroll-to-top on page change, empty-page Prev recovery, controlled epoch-gated frontend workflow page caching (`wfPageCacheRef` + `lastLiveEventTickRef` guard) with deduplicated next-page prefetch, and removed the obsolete `/costs/kanban` fetch.
+
 ## [1.8.4] - 2026-12-28
 
 ### Gate-Mode Exact-Command Fallback Hardening & Fail-Closed Invalid-Input Guard

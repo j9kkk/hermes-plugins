@@ -11,7 +11,7 @@ from .analytics_common import (
     resolve_filters,
 )
 from .projects import canonicalize_project_key
-from .sqlite_utils import discover_kanban_board_sources, stat_sqlite_pair
+from .sqlite_utils import discover_kanban_board_sources
 from .workflow_attribution import (
     build_attribution_ledger,
     summarize_run_cost,
@@ -53,6 +53,23 @@ def _share_pct(part_units: int, total_units: int) -> Optional[float]:
     return round((part_units / total_units) * 100.0, 1)
 
 
+MAX_LEDGER_CACHE = 8
+
+
+def _adaptive_time_bucket(filters: dict[str, Any]) -> tuple[Any, ...]:
+    """Bucket relative query time bounds so rapid pagination/sorting hits cache while staying fresh."""
+    rng = str(filters.get("range") or "")
+    if rng == "all":
+        return ("all", 0)
+    if rng == "custom":
+        return ("custom", int(filters.get("from") or 0), int(filters.get("to") or 0))
+    if rng in ("live", "15m"):
+        return filter_time_bucket(filters, step_sec=2)
+    if rng in ("1h", "6h"):
+        return filter_time_bucket(filters, step_sec=5)
+    return filter_time_bucket(filters, step_sec=20)
+
+
 def _get_or_build_ledger(
     store: Any,
     snap: dict[str, Any],
@@ -65,18 +82,33 @@ def _get_or_build_ledger(
         include_all_profiles=include_all_profiles,
     )
     board_stamps = tuple(
-        (str(s["sourceKey"]), str(s["realPath"]), stat_sqlite_pair(s["path"]))
+        (str(s["sourceKey"]), str(s["realPath"]), store.evidence_reader.get_board_content_stamp(s))
         for s in sources
     )
-    ck = ("workflow_ledger_v1", snap["snapshotKey"], include_all_profiles, board_stamps)
-    cached = store._lru_get(store._analytics_cache, ck)
-    if cached is not None:
-        return cached
+    # Store (snap, ledger) in a dedicated _ledger_cache so high-cardinality query caches
+    # never evict the full-history attribution ledger; verify identity with `is snap`.
+    ck = ("workflow_ledger_v2", snap["snapshotKey"], include_all_profiles, board_stamps)
+    ledger_cache = getattr(store, "_ledger_cache", store._analytics_cache)
+    cached = store._lru_get(ledger_cache, ck)
+    if cached is not None and cached[0] is snap:
+        return cached[1]
 
     boards = [store.evidence_reader.load_board(s) for s in sources]
     ledger = build_attribution_ledger(snap, boards)
+    # Re-anchor cache key on atomic post-read contentStamps so a subsequent heartbeat-only
+    # write hits the exact same cache key immediately without rebuilding the ledger!
+    final_board_stamps = tuple(
+        (
+            str(b["sourceKey"]),
+            str(b["realPath"]),
+            b["contentStamp"] if b.get("contentStamp") is not None else ("raw_stat", b.get("stamp")),
+        )
+        for b in boards
+    )
+    final_ck = ("workflow_ledger_v2", snap["snapshotKey"], include_all_profiles, final_board_stamps)
+    ledger["ledgerCacheKey"] = final_ck
     if not ledger.get("snapshotUnstable"):
-        store._lru_put(store._analytics_cache, ck, ledger, MAX_ANALYTICS_CACHE)
+        store._lru_put(ledger_cache, final_ck, (snap, ledger), MAX_LEDGER_CACHE)
     return ledger
 
 
@@ -111,10 +143,15 @@ def _aggregate_workflow_metrics(
     attributed_runs = 0
     shared_runs = 0
     excluded_profile_runs = 0
+    isolation_excluded_runs = 0
+    external_excluded_runs = 0
+    unwindowable_excluded_runs = 0
     unresolved_runs = 0
     unpriced_runs = 0
     local_free_runs = 0
     roles: set[str] = set()
+    isolation_excluded_profiles: set[str] = set()
+    external_excluded_labels: set[str] = set()
     any_in_window = False
     schema_all_ok = True
     first_ts = 0
@@ -163,10 +200,15 @@ def _aggregate_workflow_metrics(
         attributed_runs += cov["attributedRuns"]
         shared_runs += cov["sharedRuns"]
         excluded_profile_runs += cov["excludedProfileRuns"]
+        isolation_excluded_runs += cov.get("isolationExcludedRuns", 0)
+        external_excluded_runs += cov.get("externalExcludedRuns", 0)
+        unwindowable_excluded_runs += int(st.get("unwindowableExcludedRuns") or 0)
         unresolved_runs += cov["unresolvedRuns"]
         unpriced_runs += cov["unpricedRuns"]
         local_free_runs += cov["localFreeRuns"]
         roles.update(st["roles"])
+        isolation_excluded_profiles.update(st.get("isolationExcludedProfiles") or ())
+        external_excluded_labels.update(st.get("externalExcludedLabels") or ())
 
     total_units = sum(bd_units.values())
     if not schema_all_ok or total_runs == 0 or attributed_runs == 0:
@@ -207,10 +249,15 @@ def _aggregate_workflow_metrics(
             "attributedRuns": attributed_runs,
             "sharedRuns": shared_runs,
             "excludedProfileRuns": excluded_profile_runs,
+            "isolationExcludedRuns": isolation_excluded_runs,
+            "externalExcludedRuns": external_excluded_runs,
             "unresolvedRuns": unresolved_runs,
             "unpricedRuns": unpriced_runs,
             "localFreeRuns": local_free_runs,
         },
+        "unwindowableExcludedRuns": unwindowable_excluded_runs,
+        "isolationExcludedProfiles": sorted(isolation_excluded_profiles),
+        "externalExcludedLabels": sorted(external_excluded_labels),
         "firstTs": first_ts,
         "lastTs": last_ts,
         "wallDurationMs": wall_duration_ms,
@@ -285,17 +332,17 @@ def get_cost_diagnostics(
     filtered_rows = filter_usage(snap["usageRecords"], filters)
     allowed_ids = {str(r["id"]) for r in filtered_rows}
 
-    # Build per-record conserved integer units map for exact deduplication
+    # Build per-record conserved integer units map keyed by id(u) (collision-free even if u["id"] collides)
     total_cost_units = 0
-    usage_by_id: dict[str, dict[str, Any]] = {}
-    usage_units_by_id: dict[str, int] = {}
+    allowed_obj_ids: set[int] = set()
+    usage_units_by_oid: dict[int, int] = {}
     session_agg: dict[tuple[str, str], dict[str, Any]] = {}
 
     for u in filtered_rows:
-        uid = str(u["id"])
+        oid = id(u)
+        allowed_obj_ids.add(oid)
         u_units = round(float(u.get("costUsd") or 0.0) * 10_000)
-        usage_by_id[uid] = u
-        usage_units_by_id[uid] = u_units
+        usage_units_by_oid[oid] = u_units
         total_cost_units += u_units
 
         ps_key = (str(u.get("profile") or ""), str(u.get("sessionId") or ""))
@@ -315,7 +362,7 @@ def get_cost_diagnostics(
                 "cacheReadTokens": 0,
                 "cacheWriteTokens": 0,
                 "costUnits": 0,
-                "usageIds": [],
+                "usageOids": [],
             }
             session_agg[ps_key] = sa
         sa["apiCalls"] += int(u.get("apiCalls") or 0)
@@ -324,13 +371,13 @@ def get_cost_diagnostics(
         sa["cacheReadTokens"] += int(u.get("cacheReadTokens") or 0)
         sa["cacheWriteTokens"] += int(u.get("cacheWriteTokens") or 0)
         sa["costUnits"] += u_units
-        sa["usageIds"].append(uid)
+        sa["usageOids"].append(oid)
 
     # Track per-usageRecord units claimed by each of the 4 categories
-    rework_units_by_uid: dict[str, int] = {}
-    anomaly_units_by_uid: dict[str, int] = {}
-    long_units_by_uid: dict[str, int] = {}
-    low_cache_units_by_uid: dict[str, int] = {}
+    rework_units_by_oid: dict[int, int] = {}
+    anomaly_units_by_oid: dict[int, int] = {}
+    long_units_by_oid: dict[int, int] = {}
+    low_cache_units_by_oid: dict[int, int] = {}
 
     # Categories 1 & 2: Rework & Anomaly (from conserved Run allocations filtered to allowed_ids)
     rework_total_units = 0
@@ -345,6 +392,24 @@ def get_cost_diagnostics(
 
     task_facts = ledger["taskFacts"]
     run_facts = ledger["runFacts"]
+
+    # Map each (sourceKey, taskId) -> owning workflow(s) so worstTarget uses the exact same filtered allocations
+    wf_by_key: dict[str, dict[str, Any]] = {}
+    wfs_by_task: dict[tuple[str, str], list[str]] = {}
+    for wf in ledger["workflows"]:
+        wfk = wf["workflowKey"]
+        wf_by_key[wfk] = wf
+        skey = wf["sourceKey"]
+        for tid in wf["taskIds"]:
+            wfs_by_task.setdefault((skey, tid), []).append(wfk)
+
+    rework_units_by_wf: dict[str, int] = {}
+    anomaly_units_by_wf: dict[str, int] = {}
+    rej_count_by_wf: dict[str, int] = {}
+    fail_count_by_wf: dict[str, int] = {}
+    blk_count_by_wf: dict[str, int] = {}
+    cron_excl_sessions: set[tuple[str, str]] = set()
+    cron_excl_units_by_oid: dict[int, int] = {}
 
     for rk, rf in run_facts.items():
         if rf["attributionStatus"] == "profile_excluded":
@@ -362,97 +427,144 @@ def get_cost_diagnostics(
 
         res_ax = rf["resultAxis"]
         stage = rf["workStage"]
+        wf_keys_for_task = wfs_by_task.get(tkey) or ()
         run_in_window = False
         for alloc in rf.get("allocations") or ():
-            uid = str(alloc["usage"]["id"])
-            if uid not in allowed_ids:
+            u_obj = alloc["usage"]
+            oid = id(u_obj)
+            if oid not in allowed_obj_ids:
+                continue
+            cu = int(alloc["costUnits"])
+            if excl_cron and str(u_obj.get("channel") or "").lower() == "cron":
+                if (res_ax == "normal" and stage == "rework") or res_ax in ("failure", "blocked"):
+                    ps_k = (str(u_obj.get("profile") or ""), str(u_obj.get("sessionId") or ""))
+                    if ps_k[1]:
+                        cron_excl_sessions.add(ps_k)
+                    cron_excl_units_by_oid[oid] = min(
+                        usage_units_by_oid.get(oid, cu),
+                        cron_excl_units_by_oid.get(oid, 0) + cu,
+                    )
                 continue
             run_in_window = True
-            cu = int(alloc["costUnits"])
             if stage == "rework":
                 post_rejection_total_units += cu
             if res_ax == "normal" and stage == "rework":
-                rework_units_by_uid[uid] = rework_units_by_uid.get(uid, 0) + cu
+                rework_units_by_oid[oid] = rework_units_by_oid.get(oid, 0) + cu
                 rework_total_units += cu
                 rework_task_keys.add(tkey)
+                for wfk in wf_keys_for_task:
+                    rework_units_by_wf[wfk] = rework_units_by_wf.get(wfk, 0) + cu
             elif res_ax == "failure":
-                anomaly_units_by_uid[uid] = anomaly_units_by_uid.get(uid, 0) + cu
+                anomaly_units_by_oid[oid] = anomaly_units_by_oid.get(oid, 0) + cu
                 failure_total_units += cu
                 anomaly_task_keys.add(tkey)
+                for wfk in wf_keys_for_task:
+                    anomaly_units_by_wf[wfk] = anomaly_units_by_wf.get(wfk, 0) + cu
             elif res_ax == "blocked":
-                anomaly_units_by_uid[uid] = anomaly_units_by_uid.get(uid, 0) + cu
+                anomaly_units_by_oid[oid] = anomaly_units_by_oid.get(oid, 0) + cu
                 blocked_total_units += cu
                 anomaly_task_keys.add(tkey)
+                for wfk in wf_keys_for_task:
+                    anomaly_units_by_wf[wfk] = anomaly_units_by_wf.get(wfk, 0) + cu
 
         if run_in_window:
             if rf["isRejection"]:
                 total_rejections += 1
+                for wfk in wf_keys_for_task:
+                    rej_count_by_wf[wfk] = rej_count_by_wf.get(wfk, 0) + 1
             if res_ax == "failure":
                 total_failure_runs += 1
+                for wfk in wf_keys_for_task:
+                    fail_count_by_wf[wfk] = fail_count_by_wf.get(wfk, 0) + 1
             elif res_ax == "blocked":
                 total_blocked_runs += 1
+                for wfk in wf_keys_for_task:
+                    blk_count_by_wf[wfk] = blk_count_by_wf.get(wfk, 0) + 1
 
     anomaly_total_units = failure_total_units + blocked_total_units
 
-    # Find worst workflow targets & evidence summary across matching workflows
+    # Evidence summary across matching workflows (aligned with get_workflows() Hero summary口径)
     full_chains = 0
     partial_chains = 0
     none_chains = 0
-    worst_rework_wf: Optional[dict[str, Any]] = None
-    worst_anomaly_wf: Optional[dict[str, Any]] = None
+    wf_total_cost_units = 0
+    wf_total_tasks = 0
+    wf_total_rejections = 0
+    scoped_iso_profiles: set[str] = set()
+    scoped_ext_labels: set[str] = set()
 
+    wf_usage_rows = (
+        filter_usage(snap["usageRecords"], {**filters, "q": ""})
+        if filters["q"]
+        else filtered_rows
+    )
+    allowed_ids_all_wf = {str(u["id"]) for u in wf_usage_rows}
     for wf in ledger["workflows"]:
         if not _workflow_matches_workspace(wf, filters["workspace"], project_aliases):
             continue
         if filters["q"] and not _workflow_matches_query(wf, task_facts, filters["q"].lower()):
             continue
-        m = _aggregate_workflow_metrics(
+        m_all = _aggregate_workflow_metrics(
             wf,
             task_facts,
             window_from=filters["from"],
             window_to=filters["to"],
-            allowed_usage_ids=allowed_ids,
+            allowed_usage_ids=allowed_ids_all_wf,
         )
-        if not m["inFilterWindow"] and m["totalCostUnits"] == 0 and filters["range"] != "all":
+        if not m_all["inFilterWindow"] and m_all["totalCostUnits"] == 0 and filters["range"] != "all":
             continue
-        ev = m["evidence"]
+        ev = m_all["evidence"]
         if ev == "full":
             full_chains += 1
         elif ev == "partial":
             partial_chains += 1
         else:
             none_chains += 1
+        wf_total_cost_units += int(m_all["totalCostUnits"])
+        wf_total_tasks += int(m_all["taskCount"])
+        wf_total_rejections += int(m_all["rejectionCount"])
+        scoped_iso_profiles.update(m_all.get("isolationExcludedProfiles") or ())
+        scoped_ext_labels.update(m_all.get("externalExcludedLabels") or ())
 
-        rw_u = m["breakdownUnits"]["reworkNormalUsd"]
-        if rw_u > 0 and (worst_rework_wf is None or rw_u > worst_rework_wf["_units"]):
-            worst_rework_wf = {
-                "_units": rw_u,
-                "workflowKey": wf["workflowKey"],
-                "sourceKey": wf["sourceKey"],
-                "board": wf["board"],
-                "taskId": wf["rootTaskId"],
-                "title": m["title"],
-                "costUsd": _units_to_usd(rw_u),
-                "rejectionCount": m["rejectionCount"],
-            }
-        an_u = m["breakdownUnits"]["failureUsd"] + m["breakdownUnits"]["blockedUsd"]
-        if an_u > 0 and (worst_anomaly_wf is None or an_u > worst_anomaly_wf["_units"]):
-            worst_anomaly_wf = {
-                "_units": an_u,
-                "workflowKey": wf["workflowKey"],
-                "sourceKey": wf["sourceKey"],
-                "board": wf["board"],
-                "taskId": wf["rootTaskId"],
-                "title": m["title"],
-                "costUsd": _units_to_usd(an_u),
-                "failureRunCount": m["failureRunCount"],
-                "blockedRunCount": m["blockedRunCount"],
-            }
+    # Compute worst_rework_wf & worst_anomaly_wf strictly from the same filtered allocations
+    worst_rework_wf: Optional[dict[str, Any]] = None
+    for wfk, rw_u in sorted(rework_units_by_wf.items(), key=lambda kv: (-kv[1], kv[0])):
+        if rw_u <= 0:
+            continue
+        wf = wf_by_key.get(wfk)
+        if wf is None:
+            continue
+        root_tf = task_facts.get((wf["sourceKey"], wf["rootTaskId"])) or {}
+        worst_rework_wf = {
+            "workflowKey": wfk,
+            "sourceKey": wf["sourceKey"],
+            "board": wf["board"],
+            "taskId": wf["rootTaskId"],
+            "title": root_tf.get("title") or wf["rootTaskId"],
+            "costUsd": _units_to_usd(rw_u),
+            "rejectionCount": rej_count_by_wf.get(wfk, 0),
+        }
+        break
 
-    if worst_rework_wf is not None:
-        worst_rework_wf.pop("_units", None)
-    if worst_anomaly_wf is not None:
-        worst_anomaly_wf.pop("_units", None)
+    worst_anomaly_wf: Optional[dict[str, Any]] = None
+    for wfk, an_u in sorted(anomaly_units_by_wf.items(), key=lambda kv: (-kv[1], kv[0])):
+        if an_u <= 0:
+            continue
+        wf = wf_by_key.get(wfk)
+        if wf is None:
+            continue
+        root_tf = task_facts.get((wf["sourceKey"], wf["rootTaskId"])) or {}
+        worst_anomaly_wf = {
+            "workflowKey": wfk,
+            "sourceKey": wf["sourceKey"],
+            "board": wf["board"],
+            "taskId": wf["rootTaskId"],
+            "title": root_tf.get("title") or wf["rootTaskId"],
+            "costUsd": _units_to_usd(an_u),
+            "failureRunCount": fail_count_by_wf.get(wfk, 0),
+            "blockedRunCount": blk_count_by_wf.get(wfk, 0),
+        }
+        break
 
     # Categories 3 & 4: High-call Long Sessions & Low-Cache Exposure (by composite (profile, sid))
     long_total_units = 0
@@ -483,13 +595,16 @@ def get_cost_diagnostics(
             if excl_cron and ch == "cron":
                 long_cron_excluded_units += s_units
                 long_cron_excluded_sessions += 1
+                cron_excl_sessions.add((sa["profile"], sa["sessionId"]))
+                for oid in sa["usageOids"]:
+                    cron_excl_units_by_oid[oid] = usage_units_by_oid[oid]
             else:
                 long_session_count += 1
                 long_total_units += s_units
                 long_total_calls += calls
                 long_total_input += inp + cr + cw
-                for uid in sa["usageIds"]:
-                    long_units_by_uid[uid] = usage_units_by_id[uid]
+                for oid in sa["usageOids"]:
+                    long_units_by_oid[oid] = usage_units_by_oid[oid]
                 if worst_long_sess is None or s_units > worst_long_sess["_units"]:
                     worst_long_sess = {
                         "_units": s_units,
@@ -506,11 +621,14 @@ def get_cost_diagnostics(
             if excl_cron and ch == "cron":
                 cron_excluded_units += s_units
                 cron_excluded_sessions += 1
+                cron_excl_sessions.add((sa["profile"], sa["sessionId"]))
+                for oid in sa["usageOids"]:
+                    cron_excl_units_by_oid[oid] = usage_units_by_oid[oid]
             else:
                 low_cache_session_count += 1
                 low_cache_total_units += s_units
-                for uid in sa["usageIds"]:
-                    low_cache_units_by_uid[uid] = usage_units_by_id[uid]
+                for oid in sa["usageOids"]:
+                    low_cache_units_by_oid[oid] = usage_units_by_oid[oid]
                 ch_entry = low_cache_by_channel.setdefault(
                     ch,
                     {"channel": ch, "costUnits": 0, "sessions": 0, "inputTokens": 0, "cacheReadTokens": 0, "cacheWriteTokens": 0},
@@ -552,22 +670,29 @@ def get_cost_diagnostics(
     # For each usageRecord u, rework & anomaly are mutually exclusive subsets of u, while longSession/lowCache cover u.
     # Thus exact union measure per record u is min(u_units, max(rework_u + anomaly_u, long_u, low_cache_u)).
     dedup_hint_units = 0
-    for uid, u_units in usage_units_by_id.items():
-        wf_part = min(u_units, rework_units_by_uid.get(uid, 0) + anomaly_units_by_uid.get(uid, 0))
-        sess_part = max(long_units_by_uid.get(uid, 0), low_cache_units_by_uid.get(uid, 0))
+    for oid, u_units in usage_units_by_oid.items():
+        wf_part = min(u_units, rework_units_by_oid.get(oid, 0) + anomaly_units_by_oid.get(oid, 0))
+        sess_part = max(long_units_by_oid.get(oid, 0), low_cache_units_by_oid.get(oid, 0))
         dedup_hint_units += min(u_units, max(wf_part, sess_part))
 
+    scoped_cross_incomplete = (not inc_all) and (len(scoped_iso_profiles) > 0)
+    scoped_ext_incomplete = len(scoped_ext_labels) > 0
     total_chains = full_chains + partial_chains + none_chains
     wf_evidence = (
         "none"
         if total_chains == 0 or (full_chains == 0 and partial_chains == 0)
-        else ("full" if (partial_chains == 0 and none_chains == 0 and not ledger["crossProfileIncomplete"]) else "partial")
+        else (
+            "full"
+            if (partial_chains == 0 and none_chains == 0 and not scoped_cross_incomplete and not scoped_ext_incomplete)
+            else "partial"
+        )
     )
 
     return {
         "filters": filters,
         "usdToCny": store.pricing.get_fx_rate(),
         "excludeCron": excl_cron,
+        "includeAllProfiles": inc_all,
         "thresholds": {
             "longSessionCalls": LONG_SESSION_CALLS_THRESHOLD,
             "lowCacheMinPromptTokens": LOW_CACHE_MIN_PROMPT_TOKENS,
@@ -576,14 +701,23 @@ def get_cost_diagnostics(
         "totalCostUsd": _units_to_usd(total_cost_units),
         "dedupHintCostUsd": _units_to_usd(dedup_hint_units),
         "dedupHintSharePct": _share_pct(dedup_hint_units, total_cost_units),
-        "crossProfileIncomplete": ledger["crossProfileIncomplete"],
-        "excludedProfiles": ledger["excludedProfiles"],
+        "cronExcluded": {
+            "sessions": len(cron_excl_sessions),
+            "costUsd": _units_to_usd(sum(cron_excl_units_by_oid.values())),
+        },
+        "crossProfileIncomplete": scoped_cross_incomplete,
+        "excludedProfiles": sorted(scoped_iso_profiles),
+        "externalIncomplete": scoped_ext_incomplete,
+        "externalExcludedLabels": sorted(scoped_ext_labels),
         "snapshotUnstable": ledger["snapshotUnstable"],
         "evidenceSummary": {
             "totalChains": total_chains,
             "fullChains": full_chains,
             "partialChains": partial_chains,
             "noneChains": none_chains,
+            "totalCostUsd": _units_to_usd(wf_total_cost_units),
+            "totalTasks": wf_total_tasks,
+            "totalRejections": wf_total_rejections,
         },
         "categories": {
             "rework": {
@@ -649,6 +783,47 @@ def get_workflows(
     filters = resolve_filters(raw_filters, "7d", snap["bounds"])
     sort_key = sort if sort in VALID_WORKFLOW_SORTS else "rework"
     ledger = _get_or_build_ledger(store, snap, include_all_profiles=inc_all)
+    alias_key = tuple(sorted((project_aliases or {}).items()))
+    wf_ck = (
+        "workflows_list_v1",
+        snap["snapshotKey"],
+        ledger.get("ledgerCacheKey"),
+        inc_all,
+        _adaptive_time_bucket(filters),
+        filters["workspace"],
+        filters["agent"],
+        filters["provider"],
+        filters["model"],
+        filters["status"],
+        filters["q"],
+        sort_key,
+        alias_key,
+    )
+    cached_entry = store._lru_get(store._analytics_cache, wf_ck)
+    if cached_entry is not None and cached_entry[0] is snap and cached_entry[1] is ledger:
+        bundle = cached_entry[2]
+        items = bundle["items"]
+        total = bundle["total"]
+        offset = filters["offset"]
+        limit = filters["limit"]
+        page = items[offset : offset + limit]
+        return {
+            "filters": filters,
+            "usdToCny": store.pricing.get_fx_rate(),
+            "includeAllProfiles": inc_all,
+            "sort": sort_key,
+            "total": total,
+            "hasMore": (offset + len(page)) < total,
+            "crossProfileIncomplete": bundle["crossProfileIncomplete"],
+            "excludedProfiles": bundle["excludedProfiles"],
+            "externalIncomplete": bundle["externalIncomplete"],
+            "externalExcludedLabels": bundle["externalExcludedLabels"],
+            "snapshotUnstable": bundle["snapshotUnstable"],
+            "summary": bundle["summary"],
+            "evidenceSummary": bundle["evidenceSummary"],
+            "workflows": page,
+        }
+
     task_facts = ledger["taskFacts"]
 
     usage_filters_no_q = {**filters, "q": ""}
@@ -660,6 +835,8 @@ def get_workflows(
     full_chains = 0
     partial_chains = 0
     none_chains = 0
+    scoped_iso_profiles: set[str] = set()
+    scoped_ext_labels: set[str] = set()
 
     for wf in ledger["workflows"]:
         if not _workflow_matches_workspace(wf, filters["workspace"], project_aliases):
@@ -691,10 +868,16 @@ def get_workflows(
             partial_chains += 1
         else:
             none_chains += 1
+        scoped_iso_profiles.update(win_m.get("isolationExcludedProfiles") or ())
+        scoped_ext_labels.update(win_m.get("externalExcludedLabels") or ())
 
+        comparable_life_runs = max(0, life_m["runCount"] - int(life_m.get("unwindowableExcludedRuns") or 0))
         window_truncated = (
             life_m["totalCostUnits"] > win_m["totalCostUnits"]
-            or win_m["windowRunCount"] < life_m["runCount"]
+            or (
+                filters["range"] != "all"
+                and win_m["windowRunCount"] < comparable_life_runs
+            )
         )
 
         items.append(
@@ -754,6 +937,32 @@ def get_workflows(
         )
 
     total = len(items)
+    total_wf_cost_units = sum(round(float(x["totalCostUsd"]) * 10_000) for x in items)
+    total_wf_tasks = sum(int(x["taskCount"]) for x in items)
+    total_wf_rejections = sum(int(x["rejectionCount"]) for x in items)
+    bundle = {
+        "items": items,
+        "total": total,
+        "crossProfileIncomplete": (not inc_all) and (len(scoped_iso_profiles) > 0),
+        "excludedProfiles": sorted(scoped_iso_profiles),
+        "externalIncomplete": len(scoped_ext_labels) > 0,
+        "externalExcludedLabels": sorted(scoped_ext_labels),
+        "snapshotUnstable": ledger["snapshotUnstable"],
+        "summary": {
+            "totalCostUsd": _units_to_usd(total_wf_cost_units),
+            "totalTasks": total_wf_tasks,
+            "totalRejections": total_wf_rejections,
+        },
+        "evidenceSummary": {
+            "totalChains": full_chains + partial_chains + none_chains,
+            "fullChains": full_chains,
+            "partialChains": partial_chains,
+            "noneChains": none_chains,
+        },
+    }
+    if not ledger.get("snapshotUnstable"):
+        store._lru_put(store._analytics_cache, wf_ck, (snap, ledger, bundle), MAX_ANALYTICS_CACHE)
+
     offset = filters["offset"]
     limit = filters["limit"]
     page = items[offset : offset + limit]
@@ -761,18 +970,17 @@ def get_workflows(
     return {
         "filters": filters,
         "usdToCny": store.pricing.get_fx_rate(),
+        "includeAllProfiles": inc_all,
         "sort": sort_key,
         "total": total,
         "hasMore": (offset + len(page)) < total,
-        "crossProfileIncomplete": ledger["crossProfileIncomplete"],
-        "excludedProfiles": ledger["excludedProfiles"],
-        "snapshotUnstable": ledger["snapshotUnstable"],
-        "evidenceSummary": {
-            "totalChains": full_chains + partial_chains + none_chains,
-            "fullChains": full_chains,
-            "partialChains": partial_chains,
-            "noneChains": none_chains,
-        },
+        "crossProfileIncomplete": bundle["crossProfileIncomplete"],
+        "excludedProfiles": bundle["excludedProfiles"],
+        "externalIncomplete": bundle["externalIncomplete"],
+        "externalExcludedLabels": bundle["externalExcludedLabels"],
+        "snapshotUnstable": bundle["snapshotUnstable"],
+        "summary": bundle["summary"],
+        "evidenceSummary": bundle["evidenceSummary"],
         "workflows": page,
     }
 
@@ -881,7 +1089,9 @@ def get_workflow_detail(
                         "isRejection": rf["isRejection"],
                         "isReviewRun": rf["isReviewRun"],
                         "attributionStatus": rf["attributionStatus"],
+                        "exclusionKind": rf.get("exclusionKind", "none"),
                         "excludedProfiles": rf["excludedProfiles"],
+                        "externalExcludedLabels": rf.get("externalExcludedLabels") or [],
                         "reasonExcerpt": "" if is_excl else rf["reasonExcerpt"],
                         "costUsd": rc_life["costUsd"],
                         "windowCostUsd": rc_win["costUsd"],
@@ -925,9 +1135,13 @@ def get_workflow_detail(
             }
         )
 
+    detail_iso = list(life_m.get("isolationExcludedProfiles") or ())
+    detail_ext = list(life_m.get("externalExcludedLabels") or ())
+
     return {
         "filters": filters,
         "usdToCny": store.pricing.get_fx_rate(),
+        "includeAllProfiles": inc_all,
         "workflowKey": target_wf["workflowKey"],
         "sourceKey": target_wf["sourceKey"],
         "board": target_wf["board"],
@@ -958,8 +1172,10 @@ def get_workflow_detail(
         "activeDurationMs": life_m["activeDurationMs"],
         "evidence": life_m["evidence"],
         "coverage": life_m["coverage"],
-        "crossProfileIncomplete": ledger["crossProfileIncomplete"],
-        "excludedProfiles": ledger["excludedProfiles"],
+        "crossProfileIncomplete": (not inc_all) and (len(detail_iso) > 0),
+        "excludedProfiles": detail_iso,
+        "externalIncomplete": len(detail_ext) > 0,
+        "externalExcludedLabels": detail_ext,
         "snapshotUnstable": ledger["snapshotUnstable"],
         "originSession": origin_session,
         "tasks": task_nodes,

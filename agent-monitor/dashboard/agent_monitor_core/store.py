@@ -91,6 +91,7 @@ class TelemetryStore:
         self._lock = threading.RLock()
         self._query_cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
         self._analytics_cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+        self._ledger_cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
         self._hud_cache: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
         self._session_badge_cache: OrderedDict[int, tuple[Any, dict[str, Any]]] = OrderedDict()
         self.host_info = {"hostname": socket.gethostname()}
@@ -109,6 +110,7 @@ class TelemetryStore:
         with self._lock:
             self._query_cache.clear()
             self._analytics_cache.clear()
+            self._ledger_cache.clear()
             self._hud_cache.clear()
             self._session_badge_cache.clear()
             self.reader.invalidate()

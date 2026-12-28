@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-PLUGIN_VERSION = "1.8.4"
+PLUGIN_VERSION = "1.9.0"
 API_VERSION = 2
 
 NON_PROJECT_NAMES: frozenset[str] = frozenset(

@@ -1,6 +1,7 @@
 """Cost ledger, facets, session detail, and pricing usage analytics."""
 from __future__ import annotations
 
+from collections import deque
 import math
 from typing import Any, Optional
 
@@ -12,7 +13,11 @@ from .analytics_common import (
     parse_time_range,
     resolve_filters,
 )
-from .diagnostics_analytics import is_long_session, is_low_cache_session
+from .diagnostics_analytics import (
+    _get_or_build_ledger,
+    is_long_session,
+    is_low_cache_session,
+)
 from .kanban_analytics import build_session_cost_graph, compute_kanban_chains_full
 from .projects import canonicalize_project_key
 
@@ -778,17 +783,21 @@ def get_session_costs(
     ignored_workspaces: Optional[list[str]] = None,
     include_all_profiles: Optional[bool] = None,
 ) -> dict[str, Any]:
+    inc_all = store.include_all_profiles if include_all_profiles is None else bool(include_all_profiles)
     snap = store._get_snapshot(
         project_aliases=project_aliases,
         ignored_workspaces=ignored_workspaces,
-        include_all_profiles=include_all_profiles,
+        include_all_profiles=inc_all,
     )
     filters = resolve_filters(raw_filters, "all", snap["bounds"])
     hint_clean = str(hint or "").strip()
     excl_cron = bool(exclude_cron)
+    ledger = _get_or_build_ledger(store, snap, include_all_profiles=inc_all)
     ck = (
         "session_costs",
         snap["snapshotKey"],
+        ledger.get("ledgerCacheKey"),
+        inc_all,
         filter_time_bucket(filters, step_sec=2),
         filters["workspace"],
         filters["agent"],
@@ -799,26 +808,116 @@ def get_session_costs(
         hint_clean,
         excl_cron,
     )
-    cached_sessions = store._lru_get(store._analytics_cache, ck)
+    cached_entry = store._lru_get(store._analytics_cache, ck)
+    cached_sessions = (
+        cached_entry[2]
+        if (cached_entry is not None and cached_entry[0] is snap and cached_entry[1] is ledger)
+        else None
+    )
     if cached_sessions is None:
         rows = filter_usage(snap["usageRecords"], filters)
         graph = build_session_cost_graph(snap, rows)
 
-        sid_to_kanban: dict[str, dict[str, Any]] = {}
-        title_by_key = {(t["board"], t["task_id"]): t["title"] for t in snap["kanbanTasks"]}
-        for t in snap["kanbanTasks"]:
-            if t["session_id"]:
-                sid_to_kanban[t["session_id"]] = {"board": t["board"], "taskId": t["task_id"], "title": t["title"]}
-        for r in snap["kanbanRuns"]:
-            if r["session_id"] and r["session_id"] not in sid_to_kanban:
-                sid_to_kanban[r["session_id"]] = {
-                    "board": r["board"],
-                    "taskId": r["task_id"],
-                    "title": title_by_key.get((r["board"], r["task_id"])) or r["task_id"],
+        # Reuse cached attribution ledger for authoritative (profile, sessionId) -> (sourceKey, board, taskId, title)
+        # so multi-profile same-slug boards always carry exact sourceKey and respect isolation.
+        sid_to_kanban_by_prof: dict[tuple[str, str], dict[str, Any]] = {}
+        sid_to_kanban_global: dict[str, dict[str, Any]] = {}
+        ledger_task_facts = ledger.get("taskFacts") or {}
+        for (_skey, _tid), tf in ledger_task_facts.items():
+            o_sid = str(tf.get("originSessionId") or "")
+            o_prof = str(tf.get("originProfile") or "")
+            if o_sid and tf.get("originCanOpen"):
+                kb_info = {
+                    "sourceKey": _skey,
+                    "board": tf["board"],
+                    "taskId": tf["taskId"],
+                    "title": tf["title"],
                 }
+                if o_prof:
+                    sid_to_kanban_by_prof.setdefault((o_prof, o_sid), kb_info)
+                else:
+                    sid_to_kanban_global.setdefault(o_sid, kb_info)
+        for rf in (ledger.get("runFacts") or {}).values():
+            if rf.get("attributionStatus") == "profile_excluded":
+                continue
+            r_sid = str(rf.get("sessionId") or "")
+            r_prof = str(rf.get("resolvedProfile") or "")
+            if not r_sid or not r_prof:
+                continue
+            tf = ledger_task_facts.get((rf["sourceKey"], rf["taskId"]))
+            kb_info = {
+                "sourceKey": rf["sourceKey"],
+                "board": rf["board"],
+                "taskId": rf["taskId"],
+                "title": (tf["title"] if tf else rf["taskId"]),
+            }
+            sid_to_kanban_by_prof.setdefault((r_prof, r_sid), kb_info)
+            for alloc in rf.get("allocations") or ():
+                u_obj = alloc.get("usage") or {}
+                u_prof = str(u_obj.get("profile") or "")
+                u_sid = str(u_obj.get("sessionId") or "")
+                if u_prof and u_sid:
+                    sid_to_kanban_by_prof.setdefault((u_prof, u_sid), kb_info)
+
+        # Fallback only for synthetic snapshots where no real kanban DBs were loaded into the ledger
+        if not ledger_task_facts:
+            title_by_key = {(t["board"], t["task_id"]): t["title"] for t in snap["kanbanTasks"]}
+            for t in snap["kanbanTasks"]:
+                if t["session_id"]:
+                    kb_info = {"board": t["board"], "taskId": t["task_id"], "title": t["title"]}
+                    t_prof = str(t.get("assignee") or "").strip()
+                    if t_prof:
+                        sid_to_kanban_by_prof.setdefault((t_prof, t["session_id"]), kb_info)
+                    else:
+                        sid_to_kanban_global.setdefault(t["session_id"], kb_info)
+            for r in snap["kanbanRuns"]:
+                if r["session_id"]:
+                    kb_info = {
+                        "board": r["board"],
+                        "taskId": r["task_id"],
+                        "title": title_by_key.get((r["board"], r["task_id"])) or r["task_id"],
+                    }
+                    r_prof = str(r.get("profile") or "").strip()
+                    if r_prof:
+                        sid_to_kanban_by_prof.setdefault((r_prof, r["session_id"]), kb_info)
+                    else:
+                        sid_to_kanban_global.setdefault(r["session_id"], kb_info)
+
+        profiles_per_sid: dict[str, set[str]] = {}
+        for p_k, s_k in (snap.get("sessionsByProfSid") or ()):
+            profiles_per_sid.setdefault(s_k, set()).add(str(p_k))
+
+        # Build composite (profile, sessionId) parent->children map & exact per-record cost units
+        sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
+        children_by_prof_sid: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        for (p_name, s_id), srec in sessions_by_prof_sid.items():
+            psid = str(srec.get("parentSessionId") or "")
+            if psid and psid != s_id and (p_name, psid) in sessions_by_prof_sid:
+                children_by_prof_sid.setdefault((p_name, psid), []).append((p_name, s_id))
+
+        cost_units_by_prof_sid: dict[tuple[str, str], int] = {}
+        for r in rows:
+            pk = (str(r.get("profile") or ""), str(r.get("sessionId") or ""))
+            if pk[1]:
+                cost_units_by_prof_sid[pk] = cost_units_by_prof_sid.get(pk, 0) + round(float(r.get("costUsd") or 0.0) * 10_000)
+
+        def _collect_prof_subtree(prof_name: str, root_sid: str) -> list[tuple[str, str]]:
+            start = (prof_name, root_sid)
+            visited: set[tuple[str, str]] = {start}
+            order: list[tuple[str, str]] = [start]
+            q: deque[tuple[str, str]] = deque(children_by_prof_sid.get(start, ()))
+            while q:
+                cur = q.popleft()
+                if cur in visited:
+                    continue
+                visited.add(cur)
+                order.append(cur)
+                for nxt in children_by_prof_sid.get(cur, ()):
+                    if nxt not in visited:
+                        q.append(nxt)
+            return order
 
         by_session_id = graph["bySessionId"]
-        collect_subtree_sids = graph["collectSubtreeSids"]
         sessions: list[dict[str, Any]] = []
 
         # Aggregate strictly per composite (profile, sessionId) so identical SIDs in different profiles never merge
@@ -828,7 +927,7 @@ def get_session_costs(
                 by_prof_sid[(str(e["profile"]), sid)] = e
 
         for (prof, sid), e in by_prof_sid.items():
-            direct_cost_usd = e["costUsd"]
+            direct_cost_units = cost_units_by_prof_sid.get((prof, sid), round(float(e["costUsd"]) * 10_000))
             direct_savings_usd = e["cacheSavingsUsd"]
             direct_tokens = e["tokens"]
             direct_input = e["inputTokens"]
@@ -855,15 +954,18 @@ def get_session_costs(
             if hint_clean == "lowCache" and "lowCache" not in hints:
                 continue
 
-            subtree_sids = collect_subtree_sids([sid])
-            tree_cost_usd = 0.0
+            subtree_keys = _collect_prof_subtree(prof, sid)
+            tree_cost_units = 0
             active_subagents = 0
-            for sub_sid in subtree_sids:
-                se = by_prof_sid.get((prof, sub_sid))
-                if se is not None:
-                    if sub_sid != sid:
-                        active_subagents += 1
-                    tree_cost_usd += se["costUsd"]
+            for sub_key in subtree_keys:
+                se = by_prof_sid.get(sub_key)
+                if se is None:
+                    continue
+                if excl_cron and str(se["channel"] or "").lower() == "cron":
+                    continue
+                if sub_key != (prof, sid):
+                    active_subagents += 1
+                tree_cost_units += cost_units_by_prof_sid.get(sub_key, round(float(se["costUsd"]) * 10_000))
 
             sessions.append(
                 {
@@ -885,18 +987,22 @@ def get_session_costs(
                         else None
                     ),
                     "hints": hints,
-                    "directCostUsd": round(direct_cost_usd, 4),
-                    "treeCostUsd": round(tree_cost_usd, 4),
+                    "directCostUsd": round(direct_cost_units / 10_000.0, 4),
+                    "treeCostUsd": round(tree_cost_units / 10_000.0, 4),
                     "cacheSavingsUsd": round(direct_savings_usd, 4),
                     "subagentCount": active_subagents,
                     "models": model_set,
-                    "kanbanTask": sid_to_kanban.get(sid),
+                    "kanbanTask": (
+                        sid_to_kanban_by_prof.get((prof, sid))
+                        or (sid_to_kanban_global.get(sid) if len(profiles_per_sid.get(sid, ())) <= 1 else None)
+                    ),
                 }
             )
 
         sessions.sort(key=lambda s: (s["treeCostUsd"], s["directCostUsd"]), reverse=True)
         cached_sessions = sessions
-        store._lru_put(store._analytics_cache, ck, cached_sessions, MAX_ANALYTICS_CACHE)
+        if not ledger.get("snapshotUnstable"):
+            store._lru_put(store._analytics_cache, ck, (snap, ledger, cached_sessions), MAX_ANALYTICS_CACHE)
 
     total = len(cached_sessions)
     offset = filters["offset"]

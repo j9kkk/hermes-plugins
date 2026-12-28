@@ -150,7 +150,7 @@ const I18N = {
     showingTopOf: 'Showing {shown} of {total}',
     tabProjects: 'Projects',
     tabProfiles: 'Profiles',
-    tabKanban: 'Kanban Chains',
+    tabWorkflows: 'Workflows',
     tabSessions: 'Sessions',
     settingsTabGuard: 'Guard & Approvals',
     settingsTabPricing: 'Model Pricing & FX',
@@ -284,10 +284,45 @@ const I18N = {
     pricedSuffix: '{pct}% PRICED',
     costCacheSavingsTitle: 'CACHE SAVINGS',
     cacheReadPrefix: 'Cache read {tokens}',
-    costKanbanTitle: 'KANBAN CHAINS',
-    chainsSuffix: '{n} CHAINS',
-    linkedSessionsNote: '{n} linked sessions · deduped',
-    costBurnRateTitle: 'BURN RATE',
+    costWorkflowsTitle: 'WORKFLOWS',
+    workflowsSuffix: '{n} FLOWS',
+    workflowTasksNote: '{tasks} tasks · {rej} rej',
+    costHintsTitle: 'OPTIMIZATION HINTS',
+    hintsShareSuffix: '{pct}% OF SPEND',
+    hintsExpandAction: 'Inspect 4 categories ▾',
+    hintsCollapseAction: 'Hide breakdown ▴',
+    hintsDedupNote: 'Deduplicated across categories (individual buckets may overlap — do not sum)',
+    hintsNoSpend: 'No spend recorded in window',
+    wasteReworkTitle: 'Rework',
+    wasteReworkTip: 'Normal runs executed after a rejection (changes_requested)',
+    wasteReworkMeta: '{tasks} tasks · {rej} rej',
+    wasteAnomalyTitle: 'Failures & Blocked',
+    wasteAnomalyTip: 'Runs ended in failed, cancelled, timed_out, crashed, or blocked',
+    wasteAnomalyMeta: '{fail} fail · {blk} blk',
+    wasteLongTitle: 'Long Sessions (≥60c)',
+    wasteLongTip: 'Sessions with ≥60 API calls where growing context inflates prompt cost',
+    wasteLongMeta: '{sess} sess · avg {tok}/c',
+    wasteLowCacheTitle: 'Low Cache (<80%)',
+    wasteLowCacheTip: 'Sessions with ≥50K prompt tokens and prompt cache hit ratio <80%',
+    wasteLowCacheMeta: '{sess} sess · {ch}',
+    wasteWorstPrefix: 'Top: {name}',
+    wasteFilterSessionsBtn: 'View Sessions →',
+    wasteInspectWorkflowBtn: 'Open Workflow →',
+    excludeCronLabel: 'Exclude cron',
+    cronExcludedTip: 'Excluded {n} cron sess ({cost})',
+    evFull: 'Full',
+    evPartial: 'Partial',
+    evNone: 'None',
+    evTip: 'Runs: {attr}/{total} attributed · {excl} excluded · {unres} unresolved',
+    crossProfileWarn: 'Some workflow runs belong to other profiles ({profiles}) excluded by active-profile isolation. Displayed workflow costs may be partial.',
+    externalHistoryNotice: 'Some historical workflow runs reference another host path or removed profile ({profiles}) and cannot be read on this host.',
+    openSurfacesBtn: 'Enable in Settings →',
+    pageLoadingTag: 'Loading page…',
+    segInitial: 'Initial',
+    segRework: 'Rework',
+    segFailure: 'Failure',
+    segBlocked: 'Blocked',
+    segOther: 'Other',
     avgPerSession: 'AVG / SESSION',
     dailyBurnPrefix: 'Daily {cost} · {n} sess',
     costTrendTitle: 'COST TREND',
@@ -311,12 +346,75 @@ const I18N = {
     thProjectCost: 'Project Cost',
     thGeneralCost: 'Non-Project',
     thTopProjects: 'Top Projects',
-    thProjectReqId: 'Project / Task ID',
-    thKanbanTitle: 'Kanban Card Title',
+    wfSortRework: 'Rework',
+    wfSortCost: 'Total Cost',
+    wfSortRejections: 'Rejections',
+    wfSortRecent: 'Recent',
+    wfSummaryNote: '{total} workflows · {full} full / {partial} partial evidence',
+    thWorkflow: 'Workflow',
     thStatus: 'Status',
-    thChainCost: 'Chain Cost',
-    thChildSessions: 'Sub / Sess',
-    thRoleBreakdown: 'Role Breakdown',
+    thCostSplit: 'Cost & Split',
+    thReworkAnom: 'Rework / Anomalies',
+    thTasksRuns: 'Tasks / Runs',
+    thRoles: 'Roles',
+    thEvidence: 'Evidence',
+    noWorkflowsData: 'No attributed Kanban workflows in selected range',
+    wfBackBtn: '← Workflows',
+    wfOriginSessionBtn: 'Origin Chat ↗',
+    wfOutOfWindowNotice: 'No runs in active range ({range}). Showing full-lifecycle attribution.',
+    wfWindowTruncTag: 'window partial · life {cost}',
+    wfKpiLifecycle: 'LIFECYCLE COST',
+    wfKpiWindowSub: 'In window: {cost}',
+    wfKpiPostRej: 'POST-REJECTION',
+    wfKpiPostRejSub: '{rej} rej · {failRew} fail in rework',
+    wfKpiDuration: 'WALL / ACTIVE',
+    wfKpiCacheTok: 'CACHE & TOKENS',
+    wfTaskTreeTitle: 'TASK TREE ({n})',
+    wfExpandAllBtn: 'Expand All',
+    wfCollapseDeepBtn: 'Collapse Deep',
+    wfShowAllRunsBtn: 'All Tasks',
+    wfRunTimelineTitle: 'RUN TIMELINE ({n})',
+    wfSharedRefBadge: 'Shared ref',
+    wfSharedRefTip: 'Shared dependency reference — cost is counted once under its primary node (not double-counted)',
+    wfNoRuns: 'No recorded runs for this selection',
+    wfOutsideWindowTag: 'Outside window',
+    wfReworkStageTag: 'Rework',
+    wfRejectedTag: 'Rejected',
+    wfAttrDirect: 'Direct',
+    wfAttrShared: 'Shared',
+    wfAttrInherited: 'Inherited',
+    wfAttrWeak: 'Weak match',
+    wfAttrLocalFree: 'Local free',
+    wfAttrUnpriced: 'Unpriced',
+    wfAttrExcluded: 'Profile excluded',
+    wfAttrUnattributed: 'Unresolved',
+    wfShowReasonBtn: 'Show reason',
+    wfHideReasonBtn: 'Hide reason',
+    wfViewSwimlane: 'Swimlane Flow',
+    wfViewTree: 'Task Tree',
+    wfFilterAllRuns: 'All Runs',
+    wfFilterIssuesOnly: 'Rework & Anomalies',
+    wfSwimlaneGap: 'Idle {dur}',
+    wfSwimlaneStackBadge: '×{n} runs',
+    wfSwimlaneExpandStack: 'Expand {n} stacked runs',
+    wfSwimlaneCollapseStack: 'Collapse stack',
+    wfSwimlaneZeroRunsToggle: '{n} unexecuted (0-run) related tasks',
+    wfSwimlaneNoVisibleRuns: 'No matching runs under current filter',
+    wfSwimlaneHint: 'Click any node to inspect runs, DAG links & subtasks',
+    wfSwimlaneClearSel: 'Clear focus',
+    wfDrawerRelatedTitle: 'Related & Subtasks ({n})',
+    wfRelUpstream: 'Upstream',
+    wfRelSubtask: 'Subtask',
+    wfRelDownstream: 'Downstream',
+    wfLegendHandoff: 'Handoff',
+    wfLegendRejection: 'Rejection Loop',
+    wfLegendDag: 'Selected DAG',
+    wfLaneOther: 'other',
+    wfDetailNotFound: 'Workflow not found or unavailable under current profile scope.',
+    sessHintAll: 'All Sessions',
+    sessHintLong: 'High Calls ≥60c',
+    sessHintLowCache: 'Low Cache <80%',
+    sessCacheColTip: 'Prompt cache hit ratio',
     thSessionTitle: 'Session Title',
     thProjectRole: 'Project / Agent',
     thKanbanCard: 'Kanban Card',
@@ -324,10 +422,8 @@ const I18N = {
     thDirectSessionCost: 'Session Cost',
     thTokensCalls: 'Tokens / Calls',
     thActions: 'Actions',
-    sharedSplit: ' (shared 1/{n})',
     noProjectsData: 'No project costs in selected range',
     noProfilesData: 'No profile usage in selected range',
-    noKanbanData: 'No linked Kanban task chains in selected range',
     noSessionsData: 'No sessions found in selected range',
     // Settings (06-page.js)
     guardPolicyTitle: 'HIGH-RISK COMMAND GUARD POLICY',
@@ -629,7 +725,7 @@ const I18N = {
     showingTopOf: '显示前 {shown} / 共 {total}',
     tabProjects: '按项目',
     tabProfiles: '按 Profile',
-    tabKanban: '看板任务链',
+    tabWorkflows: '工作流',
     tabSessions: '会话明细',
     settingsTabGuard: '审批与安全守护',
     settingsTabPricing: '模型价目与汇率',
@@ -763,10 +859,45 @@ const I18N = {
     pricedSuffix: '{pct}% 已定价',
     costCacheSavingsTitle: 'CACHE SAVINGS · 缓存节省',
     cacheReadPrefix: '缓存读 {tokens}',
-    costKanbanTitle: 'KANBAN CHAINS · 任务链',
-    chainsSuffix: '{n} 条链路',
-    linkedSessionsNote: '{n} 关联会话 · 均摊去重',
-    costBurnRateTitle: 'BURN RATE · 均价/日耗',
+    costWorkflowsTitle: 'WORKFLOWS · 工作流',
+    workflowsSuffix: '{n} 条工作流',
+    workflowTasksNote: '{tasks} 任务 · {rej} 次打回',
+    costHintsTitle: '成本优化线索',
+    hintsShareSuffix: '占总耗 {pct}%',
+    hintsExpandAction: '展开 4 类诊断 ▾',
+    hintsCollapseAction: '收起诊断条 ▴',
+    hintsDedupNote: '顶栏总计已按消费明细去重（下方四类存在重叠，勿直接相加）',
+    hintsNoSpend: '当前窗口暂无花费记录',
+    wasteReworkTitle: '返工修复',
+    wasteReworkTip: '任务被打回（changes_requested）之后执行的正常返工消耗',
+    wasteReworkMeta: '{tasks} 任务 · {rej} 次打回',
+    wasteAnomalyTitle: '失败与阻塞',
+    wasteAnomalyTip: '以 failed / cancelled / timed_out / crashed / blocked 结束的 Run 消耗',
+    wasteAnomalyMeta: '{fail} 失败 · {blk} 阻塞',
+    wasteLongTitle: '超长会话（≥60轮）',
+    wasteLongTip: '单会话 API 调用 ≥60 次，长上下文持续推高输入成本',
+    wasteLongMeta: '{sess} 会话 · 均 {tok}/次',
+    wasteLowCacheTitle: '低缓存命中（<80%）',
+    wasteLowCacheTip: '单会话提示词 ≥50K Token 且提示词缓存命中率 <80%',
+    wasteLowCacheMeta: '{sess} 会话 · {ch}',
+    wasteWorstPrefix: '最高: {name}',
+    wasteFilterSessionsBtn: '筛选会话 →',
+    wasteInspectWorkflowBtn: '查看工作流 →',
+    excludeCronLabel: '排除定时任务 (cron)',
+    cronExcludedTip: '已排除 {n} 个定时会话（{cost}）',
+    evFull: '完整',
+    evPartial: '部分',
+    evNone: '无证据',
+    evTip: 'Run 覆盖：{attr}/{total} 已归因 · {excl} 跨 Profile 排除 · {unres} 未归因',
+    crossProfileWarn: '部分工作流 Run 属于其他 Profile（{profiles}），当前单 Profile 隔离模式下已排除，展示成本可能不完整。',
+    externalHistoryNotice: '部分历史工作流 Run 关联旧主机路径或已移除 Profile（{profiles}），当前主机无法读取其原始成本。',
+    openSurfacesBtn: '前往设置开启 →',
+    pageLoadingTag: '翻页加载中…',
+    segInitial: '首次执行',
+    segRework: '返工修复',
+    segFailure: '失败异常',
+    segBlocked: '阻塞',
+    segOther: '其他',
     avgPerSession: '单会话均耗',
     dailyBurnPrefix: '日均 {cost} · {n} 会话',
     costTrendTitle: 'COST TREND · 成本时间分布',
@@ -790,12 +921,75 @@ const I18N = {
     thProjectCost: '项目内成本',
     thGeneralCost: '非项目对话',
     thTopProjects: '主要投入项目',
-    thProjectReqId: '项目 / 需求ID',
-    thKanbanTitle: '需求看板标题',
+    wfSortRework: '按返工',
+    wfSortCost: '按总成本',
+    wfSortRejections: '按打回数',
+    wfSortRecent: '按最近',
+    wfSummaryNote: '共 {total} 条工作流 · {full} 完整 / {partial} 部分证据',
+    thWorkflow: '工作流',
     thStatus: '状态',
-    thChainCost: '任务链成本',
-    thChildSessions: '子卡 / 会话',
-    thRoleBreakdown: '角色成本拆解',
+    thCostSplit: '成本与构成',
+    thReworkAnom: '返工 / 异常',
+    thTasksRuns: '任务 / 轮次',
+    thRoles: '参与角色',
+    thEvidence: '证据',
+    noWorkflowsData: '当前筛选范围内暂无可归因的看板工作流',
+    wfBackBtn: '← 返回工作流列表',
+    wfOriginSessionBtn: '入口对话 ↗',
+    wfOutOfWindowNotice: '该工作流在当前时间窗口（{range}）内无运行记录，当前展示完整生命周期归因。',
+    wfWindowTruncTag: '窗口截断 · 全周期 {cost}',
+    wfKpiLifecycle: '全周期成本',
+    wfKpiWindowSub: '当前窗口: {cost}',
+    wfKpiPostRej: '打回后消耗',
+    wfKpiPostRejSub: '{rej} 次打回 · 返工失败 {failRew}',
+    wfKpiDuration: '总耗时 / 活跃耗时',
+    wfKpiCacheTok: '缓存与 TOKEN',
+    wfTaskTreeTitle: '任务拆解树 ({n})',
+    wfExpandAllBtn: '展开全部',
+    wfCollapseDeepBtn: '折叠深层',
+    wfShowAllRunsBtn: '全部任务',
+    wfRunTimelineTitle: '执行轮次时间线 ({n})',
+    wfSharedRefBadge: '共享引用',
+    wfSharedRefTip: '共享依赖引用 —— 成本仅在主节点计入一次，不重复计费',
+    wfNoRuns: '当前选中任务暂无 Run 记录',
+    wfOutsideWindowTag: '窗口外',
+    wfReworkStageTag: '返工',
+    wfRejectedTag: '被打回',
+    wfAttrDirect: '直接归因',
+    wfAttrShared: '共享分摊',
+    wfAttrInherited: '委派继承',
+    wfAttrWeak: '工作区弱归因',
+    wfAttrLocalFree: '本地零费',
+    wfAttrUnpriced: '未定价',
+    wfAttrExcluded: '其他 Profile 已隔离',
+    wfAttrUnattributed: '未归因',
+    wfShowReasonBtn: '展开原因',
+    wfHideReasonBtn: '收起原因',
+    wfViewSwimlane: '泳道流程图',
+    wfViewTree: '任务拆解树',
+    wfFilterAllRuns: '全部轮次',
+    wfFilterIssuesOnly: '仅看返工与异常',
+    wfSwimlaneGap: '间隔 {dur}',
+    wfSwimlaneStackBadge: '×{n} 轮',
+    wfSwimlaneExpandStack: '展开 {n} 轮折叠',
+    wfSwimlaneCollapseStack: '收起叠卡',
+    wfSwimlaneZeroRunsToggle: '另有 {n} 个未执行（0-run）关联任务',
+    wfSwimlaneNoVisibleRuns: '当前筛选下无匹配执行轮次',
+    wfSwimlaneHint: '点击节点展开明细、上下游依赖与子任务',
+    wfSwimlaneClearSel: '清除选中',
+    wfDrawerRelatedTitle: '上下游与子任务 ({n})',
+    wfRelUpstream: '前置',
+    wfRelSubtask: '子任务',
+    wfRelDownstream: '下游',
+    wfLegendHandoff: '角色交接',
+    wfLegendRejection: '打回返工',
+    wfLegendDag: '选中任务依赖',
+    wfLaneOther: '其他',
+    wfDetailNotFound: '未找到该工作流，或在当前 Profile 隔离范围下不可见。',
+    sessHintAll: '全部会话',
+    sessHintLong: '高频调用 ≥60c',
+    sessHintLowCache: '低缓存 <80%',
+    sessCacheColTip: '提示词缓存命中率',
     thSessionTitle: '会话标题',
     thProjectRole: '项目 / 角色',
     thKanbanCard: '需求卡',
@@ -803,10 +997,8 @@ const I18N = {
     thDirectSessionCost: '本会话成本',
     thTokensCalls: 'Token / 调用',
     thActions: '操作',
-    sharedSplit: ' (共享均摊 1/{n})',
     noProjectsData: '当前范围内暂无项目花费记录',
     noProfilesData: '当前范围内暂无 Profile 用量记录',
-    noKanbanData: '当前范围内暂无关联看板任务链',
     noSessionsData: '当前范围内暂无会话记录',
     // Settings (06-page.js)
     guardPolicyTitle: '高危命令守护模式（APPROVAL MODE）',
@@ -1665,6 +1857,7 @@ const SCOPED_CSS = `
 .am-offline { border-color: var(--am-red-border) !important; background: var(--am-red-soft) !important; }
 .am-warn-banner { border-color: var(--am-amber-border) !important; background: var(--am-amber-soft) !important; }
 .am-info-banner { border-color: var(--am-accent-border) !important; background: var(--am-accent-soft) !important; }
+.am-table-fetching { opacity: 0.58; pointer-events: none; transition: opacity 120ms ease; }
 .am-toast-chip {
   font-family: var(--am-mono); font-size: 9.5px; padding: 1px 6px; border-radius: var(--am-radius-chip);
   border: 1px solid var(--am-green-border); background: var(--am-green-soft); color: var(--am-green);
@@ -1687,9 +1880,266 @@ const SCOPED_CSS = `
 }
 .am-gbtn-ok { background: var(--am-green-soft); border-color: var(--am-green-border); color: var(--am-green); }
 .am-gbtn-no { background: var(--am-red-soft); border-color: var(--am-red-border); color: var(--am-red); }
-.am-cost-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.am-cost-wrap {
+  display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0;
+  container-type: inline-size;
+}
+.am-cost-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .am-cost-hero { font-family: var(--am-mono); font-size: 23px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 4px 0; color: var(--am-text); }
 .am-cost-charts { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; height: 215px; }
+.am-hint-card {
+  cursor: pointer; text-align: left; width: 100%; font: inherit; color: inherit;
+  transition: border-color .14s ease, background-color .14s ease;
+}
+.am-hint-card:hover { border-color: var(--am-accent-border); background: var(--am-surface-hover); }
+.am-hint-card.is-open { border-color: var(--am-accent); box-shadow: inset 0 0 0 1px var(--am-accent-border); }
+.am-waste-strip {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; border-radius: var(--am-radius-panel);
+  background: var(--am-surface); border: 1px solid var(--am-border-hi);
+}
+.am-waste-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.am-waste-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+}
+.am-waste-seg {
+  display: flex; flex-direction: column; gap: 5px; padding: 8px 10px;
+  border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-border);
+  background: var(--am-surface-2); min-width: 0;
+  transition: border-color .14s ease, background-color .14s ease;
+}
+.am-waste-seg.is-clickable { cursor: pointer; }
+.am-waste-seg.is-clickable:hover { border-color: var(--am-accent-border); background: var(--am-surface-hover); }
+.am-waste-seg-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.am-waste-val {
+  font-family: var(--am-mono); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.am-waste-meta {
+  font-family: var(--am-mono); font-size: 10px; color: var(--am-text-dim); line-height: 1.35;
+}
+.am-waste-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 3px;
+  border-top: 1px solid var(--am-row-divider); font-family: var(--am-mono); font-size: 10px;
+}
+.am-share-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 72px; }
+.am-share-wrap.compact { gap: 2px; }
+.am-share-track {
+  display: flex; height: 6px; width: 100%; border-radius: 3px; overflow: hidden;
+  background: var(--am-bar-track); gap: 1px;
+}
+.am-share-seg { height: 100%; min-width: 2px; border-radius: 1px; }
+.am-share-legend { display: flex; flex-wrap: wrap; gap: 8px; font-family: var(--am-mono); font-size: 10px; color: var(--am-text-2); }
+.am-share-leg-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.am-share-dot { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
+.am-ev-badge {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: var(--am-radius-chip);
+  font-family: var(--am-mono); font-size: 9.5px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--am-border); background: var(--am-surface-2); color: var(--am-text-dim);
+}
+.am-ev-badge.ev-full { border-color: var(--am-green-border); background: var(--am-green-soft); color: var(--am-green); }
+.am-ev-badge.ev-partial { border-color: var(--am-amber-border); background: var(--am-amber-soft); color: var(--am-amber); }
+.am-ev-badge.ev-none { border-color: var(--am-border-hi); background: var(--am-surface-2); color: var(--am-text-muted); }
+.am-wf-row-partial td { opacity: 0.78; }
+.am-wf-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.am-wf-detail {
+  display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0;
+  container-type: inline-size;
+}
+.am-wf-det-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding-bottom: 8px; border-bottom: 1px solid var(--am-border);
+}
+.am-wf-det-kpis {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+}
+.am-wf-det-card {
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0;
+}
+.am-wf-det-val { font-family: var(--am-mono); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.am-wf-det-body {
+  display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 10px; align-items: start;
+}
+.am-wf-pane {
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+}
+.am-wf-tree-row { cursor: pointer; }
+.am-wf-tree-row.is-selected td { background: var(--am-surface-active); }
+.am-wf-tree-row.is-shared td { opacity: 0.72; }
+.am-wf-chevron {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px;
+  padding: 0; margin-right: 3px; border: none; background: transparent; color: var(--am-text-dim);
+  cursor: pointer; font-size: 11px; flex-shrink: 0;
+}
+.am-wf-chevron:hover { color: var(--am-text); }
+.am-run-list { display: flex; flex-direction: column; gap: 6px; max-height: 460px; overflow-y: auto; }
+.am-run-card {
+  padding: 8px 10px; border-radius: var(--am-radius-ctrl);
+  border: 1px solid var(--am-border); background: var(--am-surface);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.am-run-card.is-rejected { border-left: 3px solid var(--am-amber); }
+.am-run-card.is-failed { border-left: 3px solid var(--am-red); }
+.am-run-card.is-blocked { border-left: 3px solid var(--am-chart-3); }
+.am-run-card.is-excluded { opacity: 0.72; border-style: dashed; }
+.am-run-card.is-outside { opacity: 0.78; }
+.am-run-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+}
+.am-run-reason {
+  font-family: var(--am-mono); font-size: 10px; color: var(--am-text-2); line-height: 1.45;
+  padding: 5px 7px; border-radius: var(--am-radius-chip); background: var(--am-surface-2);
+  border: 1px solid var(--am-border); white-space: pre-wrap; word-break: break-word;
+}
+.am-wf-view-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.am-sl-root { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.am-sl-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.am-sl-legend {
+  display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-family: var(--am-mono); font-size: 9.5px; color: var(--am-text-dim);
+}
+.am-sl-leg-item { display: inline-flex; align-items: center; gap: 5px; }
+.am-sl-leg-line { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--am-accent); }
+.am-sl-leg-line.is-rejection { border-top-style: dashed; border-top-color: var(--am-amber); }
+.am-sl-leg-line.is-dag { border-top-style: dotted; border-top-color: var(--am-chart-3); }
+.am-sl-main {
+  display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 10px; align-items: start;
+}
+.am-sl-canvas-pane {
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+}
+.am-sl-scroll { overflow: auto; max-height: 540px; position: relative; }
+.am-sl-head {
+  position: sticky; top: 0; z-index: 4; height: 38px;
+  background: var(--am-surface); border-bottom: 1px solid var(--am-border-hi);
+  box-shadow: 0 1px 0 var(--am-border);
+}
+.am-sl-time-col-head {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  display: flex; align-items: center; justify-content: flex-end; padding-right: 10px;
+  font-size: 9.5px; color: var(--am-text-muted); letter-spacing: 0.04em;
+}
+.am-sl-lane-head {
+  position: absolute; top: 4px; bottom: 4px; padding: 0 8px;
+  border-radius: var(--am-radius-chip); background: var(--am-surface-2); border: 1px solid var(--am-border);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 11px; color: var(--am-text);
+}
+.am-sl-canvas { position: relative; flex-shrink: 0; }
+.am-sl-lane-track {
+  position: absolute; top: 0; border-left: 1px dashed var(--am-border); border-right: 1px dashed var(--am-border);
+  background: linear-gradient(180deg, rgba(128,128,128,0.03), transparent 40%, rgba(128,128,128,0.02));
+  pointer-events: none;
+}
+.am-sl-row-time {
+  position: absolute; left: 4px; text-align: right; font-size: 9.5px; color: var(--am-text-dim);
+  line-height: 1.2; pointer-events: none;
+}
+.am-sl-gap {
+  position: absolute; left: 0; height: 26px; display: flex; align-items: center; gap: 8px;
+  padding: 0 10px; z-index: 2; pointer-events: none;
+}
+.am-sl-gap-line { flex: 1; height: 0; border-top: 1px dashed var(--am-border-hi); }
+.am-sl-gap-label {
+  font-size: 9.5px; color: var(--am-text-dim); background: var(--am-surface);
+  border: 1px solid var(--am-border); border-radius: var(--am-radius-chip); padding: 1px 7px; white-space: nowrap;
+}
+.am-sl-svg { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
+.am-sl-edge { fill: none; stroke-width: 1.6; transition: opacity 120ms ease; }
+.am-sl-edge.is-handoff { stroke: var(--am-accent); opacity: 0.72; }
+.am-sl-edge.is-rejection { stroke: var(--am-amber); stroke-width: 2; stroke-dasharray: 5 3; opacity: 0.92; }
+.am-sl-edge.is-dag { stroke: var(--am-chart-3); stroke-width: 1.8; stroke-dasharray: 2 3; opacity: 0.9; }
+.am-sl-edge.is-dimmed { opacity: 0.16; }
+.am-sl-node {
+  position: absolute; z-index: 2; box-sizing: border-box;
+  padding: 6px 8px; border-radius: var(--am-radius-ctrl);
+  border: 1px solid var(--am-border-hi); border-left-width: 3px; border-left-color: var(--am-accent);
+  background: var(--am-surface); cursor: pointer;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 3px;
+  transition: border-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease, transform 100ms ease;
+}
+.am-sl-node:hover { border-color: var(--am-accent); transform: translateY(-1px); }
+.am-sl-node.tone-rework { border-left-color: var(--am-amber); }
+.am-sl-node.tone-rejected { border-left-color: var(--am-amber); background: var(--am-surface); background: color-mix(in srgb, var(--am-amber) 13%, var(--am-surface)); }
+.am-sl-node.tone-failure { border-left-color: var(--am-red); background: var(--am-surface); background: color-mix(in srgb, var(--am-red) 13%, var(--am-surface)); }
+.am-sl-node.tone-blocked { border-left-color: var(--am-chart-3); }
+.am-sl-node.tone-excluded { border-style: dashed; opacity: 0.72; }
+.am-sl-node.is-stack { box-shadow: 0 3px 0 -1px var(--am-surface), 0 4px 0 -1px var(--am-border-hi); }
+.am-sl-node.is-selected { border-color: var(--am-accent-bright); box-shadow: 0 0 0 2px var(--am-accent-soft); z-index: 3; }
+.am-sl-node.is-related { border-color: var(--am-chart-3); }
+.am-sl-node.is-dimmed { opacity: 0.34; }
+.am-sl-node-top, .am-sl-node-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+}
+.am-sl-node-title { font-size: 11px; font-weight: 600; color: var(--am-text); line-height: 1.25; }
+.am-sl-stack-btn {
+  border: 1px solid var(--am-border-hi); background: var(--am-surface-2); color: var(--am-text);
+  border-radius: var(--am-radius-chip); padding: 0 5px; height: 16px; line-height: 14px;
+  font-family: var(--am-mono); font-size: 9px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+}
+.am-sl-stack-btn:hover { border-color: var(--am-accent); color: var(--am-accent-bright); }
+.am-sl-zero-strip {
+  border-top: 1px solid var(--am-border); background: var(--am-surface); padding: 6px 10px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.am-sl-zero-toggle {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  background: transparent; border: none; padding: 2px 0; cursor: pointer;
+  font-family: var(--am-mono); font-size: 10px; color: var(--am-text-dim);
+}
+.am-sl-zero-toggle:hover { color: var(--am-text); }
+.am-sl-zero-list { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.am-sl-drawer {
+  background: var(--am-surface-2); border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  max-height: 590px; overflow-y: auto;
+}
+.am-sl-drawer-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+}
+.am-sl-rel-box {
+  display: flex; flex-direction: column; gap: 4px; padding: 7px 8px;
+  border-radius: var(--am-radius-ctrl); background: var(--am-surface); border: 1px solid var(--am-border);
+}
+.am-sl-rel-list { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; }
+.am-sl-rel-item {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px;
+  border-radius: var(--am-radius-chip); border: 1px solid var(--am-border); background: var(--am-surface-2);
+  color: var(--am-text); font-size: 10.5px; cursor: pointer; min-width: 0;
+}
+.am-sl-rel-item:hover { border-color: var(--am-accent); background: var(--am-surface-hover); }
+.am-sess-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.am-chip-err { border-color: var(--am-red-border); background: var(--am-red-soft); color: var(--am-red); }
+.am-chip-warn { border-color: var(--am-amber-border); background: var(--am-amber-soft); color: var(--am-amber); }
+.am-chip-ok { border-color: var(--am-green-border); background: var(--am-green-soft); color: var(--am-green); }
+@container (max-width: 1060px) {
+  .am-cost-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .am-waste-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .am-cost-charts { grid-template-columns: 1fr; height: auto; }
+  .am-wf-det-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .am-wf-det-body { grid-template-columns: 1fr; }
+  .am-sl-main { grid-template-columns: 1fr; }
+}
+@container (max-width: 640px) {
+  .am-waste-grid { grid-template-columns: 1fr; }
+  .am-wf-det-kpis { grid-template-columns: 1fr; }
+}
 .am-table { width: 100%; border-collapse: collapse; font-family: var(--am-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
 .am-table th { text-align: left; font-family: var(--am-sans); font-size: 11px; font-weight: 600; color: var(--am-text-dim); padding: 7px 8px; border-bottom: 1px solid var(--am-border-hi); white-space: nowrap; }
 .am-root[data-theme="hud"] .am-table th { font-family: var(--am-mono); font-size: 10px; }
@@ -1999,8 +2449,8 @@ const SCOPED_CSS = `
 
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
-const PLUGIN_VERSION = "1.8.4"
-const UI_BUILD = "5f48a88329cb"
+const PLUGIN_VERSION = "1.9.0"
+const UI_BUILD = "bf5de1103993"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000
@@ -2033,6 +2483,7 @@ const $currency = atom(readSavedCurrency())
 const $requestedView = atom(null)
 const $liveEventTick = atom(0)
 const $facetsEventTick = atom(0)
+const $settingsChangedTick = atom(0)
 const $livePushConnected = atom(false)
 const $backendMeta = atom(null)
 const $backendHotReloaded = atom(null)
@@ -2046,6 +2497,10 @@ function bumpFacetsEventTick(force = false) {
   if (!force && (now - _lastFacetsTickAt) < 15000) return
   _lastFacetsTickAt = now
   $facetsEventTick.set($facetsEventTick.get() + 1)
+}
+
+function bumpSettingsChangedTick() {
+  $settingsChangedTick.set($settingsChangedTick.get() + 1)
 }
 
 function setSharedChartTip(next) {
@@ -2148,6 +2603,133 @@ function formatLatency(ms) {
   return `${Math.round(v)}ms`
 }
 
+function formatDurationMs(ms) {
+  const v = Number(ms || 0)
+  if (!Number.isFinite(v) || v <= 0) return '—'
+  if (v < 1000) return `${Math.round(v)}ms`
+  const totalSec = v / 1000
+  if (totalSec < 60) return `${totalSec.toFixed(1)}s`
+  const mins = Math.floor(totalSec / 60)
+  const remSec = Math.round(totalSec % 60)
+  if (mins < 60) return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`
+  const hrs = Math.floor(mins / 60)
+  const remMin = mins % 60
+  if (hrs < 24) return remMin > 0 ? `${hrs}h ${remMin}m` : `${hrs}h`
+  const days = Math.floor(hrs / 24)
+  const remHr = hrs % 24
+  return remHr > 0 ? `${days}d ${remHr}h` : `${days}d`
+}
+
+function extractProfileParam(agentOrProfile) {
+  const raw = String(agentOrProfile || '').trim()
+  if (!raw) return ''
+  if (raw.toLowerCase().startsWith('hermes:')) {
+    return raw.slice(7).trim()
+  }
+  return raw
+}
+
+function computeWorkflowFocusKey(wfOrFocus) {
+  if (!wfOrFocus || typeof wfOrFocus !== 'object') return ''
+  const sk = String(wfOrFocus.sourceKey || '').trim()
+  const bd = String(wfOrFocus.board || '').trim()
+  const tid = String(wfOrFocus.taskId || wfOrFocus.rootTaskId || '').trim()
+  if (!tid) return ''
+  return `${sk}::${bd}::${tid}`
+}
+
+const BREAKDOWN_SEGMENT_DEFS = [
+  { key: 'initialNormalUsd', labelKey: 'segInitial', color: 'var(--am-chart-1)' },
+  { key: 'reworkNormalUsd', labelKey: 'segRework', color: 'var(--am-amber)' },
+  { key: 'failureUsd', labelKey: 'segFailure', color: 'var(--am-red)' },
+  { key: 'blockedUsd', labelKey: 'segBlocked', color: 'var(--am-chart-3)' },
+  { key: 'otherUsd', labelKey: 'segOther', color: 'var(--am-text-dim)' },
+]
+
+function buildBreakdownSegments(breakdown, lang) {
+  const bd = breakdown && typeof breakdown === 'object' ? breakdown : {}
+  let totalUsd = 0
+  const raw = BREAKDOWN_SEGMENT_DEFS.map(def => {
+    const amount = Math.max(0, Number(bd[def.key] || 0))
+    const safe = Number.isFinite(amount) ? amount : 0
+    totalUsd += safe
+    return {
+      key: def.key,
+      label: tr(def.labelKey, lang),
+      color: def.color,
+      amountUsd: safe,
+      pct: 0,
+    }
+  })
+  if (totalUsd > 0) {
+    // Exact integer tenths (0..1000) Hamilton largest-remainder allocation -> guarantees 100.0% sum
+    const parts = raw.map((seg, idx) => {
+      if (seg.amountUsd <= 0) return { idx, tenths: 0, rem: -1 }
+      const exact = (seg.amountUsd / totalUsd) * 1000
+      const fl = Math.floor(exact)
+      return { idx, tenths: fl, rem: exact - fl }
+    })
+    let remaining = 1000 - parts.reduce((acc, p) => acc + p.tenths, 0)
+    const ranked = parts
+      .filter(p => p.rem >= 0)
+      .sort((a, b) => (b.rem - a.rem) || (a.idx - b.idx))
+    for (let i = 0; i < ranked.length && remaining > 0; i++) {
+      ranked[i].tenths += 1
+      remaining -= 1
+    }
+    for (const p of parts) {
+      raw[p.idx].pct = p.tenths / 10
+    }
+  }
+  return { totalUsd, segments: raw }
+}
+
+function getDefaultCollapsedTaskIds(tasks, threshold = 25) {
+  const list = Array.isArray(tasks) ? tasks : []
+  if (list.length <= threshold) return new Set()
+  const collapsed = new Set()
+  for (let i = 0; i < list.length - 1; i++) {
+    const cur = list[i]
+    const next = list[i + 1]
+    if (!cur || cur.sharedRef) continue
+    if (Number(cur.depth || 0) >= 1 && Number(next?.depth || 0) > Number(cur.depth || 0)) {
+      collapsed.add(cur.taskId)
+    }
+  }
+  return collapsed
+}
+
+function buildWorkflowTreeDisplayRows(tasks, collapsedSet) {
+  const list = Array.isArray(tasks) ? tasks : []
+  const cSet = collapsedSet instanceof Set ? collapsedSet : new Set()
+  const rows = []
+  let hiddenUntilDepth = null
+  for (let i = 0; i < list.length; i++) {
+    const node = list[i]
+    if (!node) continue
+    const depth = Number(node.depth || 0)
+    if (hiddenUntilDepth !== null) {
+      if (depth > hiddenUntilDepth) {
+        continue
+      }
+      hiddenUntilDepth = null
+    }
+    const nextDepth = i + 1 < list.length ? Number(list[i + 1]?.depth || 0) : -1
+    const hasChildren = !node.sharedRef && nextDepth > depth
+    const isCollapsed = hasChildren && cSet.has(node.taskId)
+    rows.push({
+      ...node,
+      depth,
+      hasChildren,
+      isCollapsed,
+    })
+    if (isCollapsed) {
+      hiddenUntilDepth = depth
+    }
+  }
+  return rows
+}
+
 function fmtTime(ts, withDate) {
   if (!ts) return '-'
   const d = new Date(ts)
@@ -2194,7 +2776,8 @@ function classifyApiError(err, endpoint) {
   const ep = String(endpoint || '').split('?')[0] || '/api'
   const status = Number(err?.status || err?.statusCode || 0)
   let code = 'error'
-  if (status === 404 || /\b404\b|Not Found/i.test(raw)) code = '404'
+  if (status === 403 || /\b403\b|Forbidden/i.test(raw)) code = '403'
+  else if (status === 404 || /\b404\b|Not Found/i.test(raw)) code = '404'
   else if (status === 409 || /\b409\b|Conflict/i.test(raw)) code = 'conflict'
   else if (status === 413 || /\b413\b|Payload Too Large|Request Entity Too Large/i.test(raw)) code = 'payload_too_large'
   else if (status === 415 || /\b415\b|Unsupported Media Type/i.test(raw)) code = 'unsupported_media_type'
@@ -4907,8 +5490,52 @@ function DialogShell({ open, onClose, titleId, widthStyle, children }) {
 }
 
 const SESSIONS_PAGE_SIZE = 50
+const WORKFLOWS_PAGE_SIZE = 30
 const SYNC_DIFF_PAGE_SIZE = 100
 const WEB_FALLBACK_POLL_MS = 15000
+
+// ---------------------------------------------------------------------------
+// Mutually-Exclusive Cost Share Bar (Workflow List & Detail)
+// ---------------------------------------------------------------------------
+function StackedShareBar({ breakdown, currency, fx, lang, showLegend = false, compact = false }) {
+  const { totalUsd, segments } = buildBreakdownSegments(breakdown, lang)
+  const nonZero = segments.filter(s => s.amountUsd > 0)
+  const tip = nonZero.length > 0
+    ? nonZero.map(s => `${s.label}: ${formatMoney(s.amountUsd, currency, fx)} (${s.pct}%)`).join(' · ')
+    : formatMoney(0, currency, fx)
+
+  return jsxs('div', {
+    className: `am-share-wrap${compact ? ' compact' : ''}`,
+    title: tip,
+    children: [
+      jsx('div', {
+        className: 'am-share-track',
+        role: 'img',
+        'aria-label': tip,
+        children: nonZero.length > 0
+          ? nonZero.map(s =>
+              jsx('div', {
+                className: 'am-share-seg',
+                style: { width: `${Math.max(2, s.pct)}%`, background: s.color },
+              }, s.key)
+            )
+          : null
+      }),
+      showLegend && nonZero.length > 0 ? jsx('div', {
+        className: 'am-share-legend',
+        children: nonZero.map(s =>
+          jsxs('span', {
+            className: 'am-share-leg-item',
+            children: [
+              jsx('span', { className: 'am-share-dot', style: { background: s.color } }),
+              jsx('span', { children: `${s.label} ${formatMoney(s.amountUsd, currency, fx)} (${s.pct}%)` })
+            ]
+          }, s.key)
+        )
+      }) : null
+    ]
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Main Native Hermes Desktop & Web Dashboard Page
@@ -5545,7 +6172,9 @@ function HudView({
 
 // === module: ui-src/06c-cost-view.js ===
 // ---------------------------------------------------------------------------
-// Cost Ledger View (Hero KPIs, Cost Trend, Model Mix, 4 Dimension Tabs)
+// Cost Ledger View Orchestrator
+// Hero 4 Cards (with Deduplicated Optimization Hints) + Expandable Waste Strip
+// + Cost Trend & Model Mix + 4 Tabs (Workflows | Projects | Profiles | Sessions)
 // ---------------------------------------------------------------------------
 function CostLedgerView({
   costTab,
@@ -5558,524 +6187,2896 @@ function CostLedgerView({
   setFilters,
   costSummaryState,
   costKanbanState,
+  costDiagnosticsState,
+  workflowsState,
+  workflowDetailState,
   costTabStates,
   sessionsOffset,
   setSessionsOffset,
-  expandedChains,
-  setExpandedChains,
+  workflowsOffset = 0,
+  setWorkflowsOffset,
+  workflowSort = 'rework',
+  setWorkflowSort,
+  sessionHint = '',
+  setSessionHint,
+  excludeCron = false,
+  setExcludeCron,
+  wasteExpanded = false,
+  setWasteExpanded,
+  costFocus = null,
+  setCostFocus,
   loadCostBase,
   loadCostTab,
+  loadWorkflowDetail,
   openSessionSafe,
   openSessionModal,
+  openSurfacesSettings,
+  jumpToWorkflow,
+  jumpToSessionHint,
   costSummary,
   costKanban,
+  costDiagnostics,
+  workflowsData,
   costProjects,
   costProfiles,
   costSessions,
+  currentQs = '',
 }) {
-  return (
-  costSummaryState.status === 'loading' && !costSummary
-    ? jsx(PanelState, { status: 'loading', lang })
-    : jsxs('div', {
-        style: { display: 'flex', flexDirection: 'column', gap: 8, flex: 1 },
+  const activeTab = costTab === 'kanban' ? 'workflows' : (costTab || 'workflows')
+
+  if (costSummaryState?.status === 'loading' && !costSummary) {
+    return jsx(PanelState, { status: 'loading', lang })
+  }
+
+  const wfFresh = Boolean(workflowsData && (!currentQs || !workflowsState?.qs || workflowsState.qs === currentQs))
+  const diagFresh = Boolean(costDiagnostics && (!currentQs || !costDiagnosticsState?.qs || costDiagnosticsState.qs === currentQs))
+  const wfGen = Number(workflowsState?.gen || 0)
+  const diagGen = Number(costDiagnosticsState?.gen || 0)
+  const wfSummary = wfFresh ? (workflowsData?.summary || null) : null
+  const diagEv = diagFresh ? (costDiagnostics?.evidenceSummary || null) : null
+  // Prefer whichever fresh aggregate arrived more recently (prevents stale Workflows tab cache overriding live Diagnostics)
+  const preferDiag = diagFresh && (!wfFresh || diagGen > wfGen)
+
+  const wfCount = preferDiag
+    ? (diagEv?.totalChains ?? 0)
+    : ((wfFresh ? workflowsData?.total : undefined) ?? diagEv?.totalChains ?? 0)
+  const wfTotalCost = preferDiag
+    ? (diagEv?.totalCostUsd ?? 0)
+    : (wfSummary?.totalCostUsd ?? diagEv?.totalCostUsd ?? 0)
+  const wfTotalTasks = preferDiag
+    ? (diagEv?.totalTasks ?? 0)
+    : (wfSummary?.totalTasks ?? diagEv?.totalTasks ?? 0)
+  const wfTotalRej = preferDiag
+    ? (diagEv?.totalRejections ?? 0)
+    : (wfSummary?.totalRejections ?? diagEv?.totalRejections ?? 0)
+
+  const detailData = workflowDetailState?.data || null
+  const detailShowingBanner = Boolean(
+    activeTab === 'workflows' &&
+    costFocus &&
+    detailData &&
+    (
+      detailData.crossProfileIncomplete ||
+      detailData.externalIncomplete ||
+      (detailData.coverage?.isolationExcludedRuns || 0) > 0 ||
+      (detailData.coverage?.externalExcludedRuns || 0) > 0 ||
+      (detailData.coverage?.excludedProfileRuns || 0) > 0
+    )
+  )
+  const freshDiag = diagFresh ? costDiagnostics : null
+  const freshWf = wfFresh ? workflowsData : null
+  const showTopIsolationBanner = Boolean(
+    !detailShowingBanner && (freshDiag?.crossProfileIncomplete || freshWf?.crossProfileIncomplete)
+  )
+  const showTopExternalBanner = Boolean(
+    !detailShowingBanner && !showTopIsolationBanner && (freshDiag?.externalIncomplete || freshWf?.externalIncomplete)
+  )
+  const topExcludedProfiles = (
+    (freshDiag?.excludedProfiles && freshDiag.excludedProfiles.length > 0)
+      ? freshDiag.excludedProfiles
+      : (freshWf?.excludedProfiles || [])
+  )
+  const topExternalLabels = (
+    (freshDiag?.externalExcludedLabels && freshDiag.externalExcludedLabels.length > 0)
+      ? freshDiag.externalExcludedLabels
+      : (freshWf?.externalExcludedLabels || [])
+  )
+
+  return jsxs('div', {
+    className: 'am-cost-wrap',
+    children: [
+      // 4 HERO COST CARDS
+      jsxs('div', {
+        className: 'am-cost-kpis',
         children: [
-          // 4 HERO COST CARDS
-          jsxs('div', {
-            className: 'am-cost-kpis',
-            children: [
-              jsxs('div', {
-                className: 'am-panel',
-                children: [
-                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costTotalTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('pricedSuffix', lang, { pct: costSummary?.totals?.pricedCoveragePct ?? 100 }) })] }),
-                  jsx('div', { className: 'am-cost-hero am-orange', children: formatMoney(costSummary?.totals?.totalCostUsd, currency, fx) }),
-                  jsx('div', { className: 'am-mono', children: `${formatCount(costSummary?.totals?.apiCalls, { unit: 'calls' })} · ${formatCount(costSummary?.totals?.totalTokens, { unit: 'tok' })}` })
-                ]
-              }),
-              jsxs('div', {
-                className: 'am-panel',
-                title: tr('cacheHitFormulaTip', lang),
-                children: [
-                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costCacheSavingsTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('promptCacheBadge', lang) })] }),
-                  jsx('div', { className: 'am-cost-hero am-green', children: formatMoney(costSummary?.totals?.totalCacheSavingsUsd, currency, fx) }),
-                  jsx('div', { className: 'am-mono', children: tr('cacheReadPrefix', lang, { tokens: formatCount(costSummary?.totals?.cacheReadTokens, { unit: 'tok' }) }) })
-                ]
-              }),
-              jsxs('div', {
-                className: 'am-panel',
-                children: [
-                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costKanbanTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('chainsSuffix', lang, { n: costKanban?.matchedChains || 0 }) })] }),
-                  jsx('div', { className: 'am-cost-hero', children: formatMoney(costKanban?.totalChainCostUsd, currency, fx) }),
-                  jsx('div', { className: 'am-mono', children: tr('linkedSessionsNote', lang, { n: costKanban?.totalChainSessions || 0 }) })
-                ]
-              }),
-              jsxs('div', {
-                className: 'am-panel',
-                children: [
-                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costBurnRateTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('avgPerSession', lang) })] }),
-                  jsx('div', { className: 'am-cost-hero am-amber', children: formatMoney(costSummary?.totals?.avgCostPerSessionUsd, currency, fx) }),
-                  jsx('div', { className: 'am-mono', children: tr('dailyBurnPrefix', lang, { cost: formatMoney(costSummary?.totals?.dailyBurnUsd, currency, fx), n: costSummary?.totals?.sessions || 0 }) })
-                ]
-              })
-            ]
-          }),
-
-          // COST TREND + MODEL BREAKDOWN
-          jsxs('div', {
-            className: 'am-cost-charts',
-            children: [
-              jsxs('div', {
-                className: 'am-panel',
-                children: [
-                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('costTrendTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('costTrendLegend', lang) })] }),
-                  jsx(CostTrendChart, {
-                    series: costSummary?.series,
-                    bucketMs: costSummary?.filters?.bucketMs,
-                    range: filters.range,
-                    currency,
-                    fx,
-                    totalCostUsd: costSummary?.totals?.totalCostUsd,
-                  })
-                ]
-              }),
-              jsxs('div', {
-                className: 'am-panel',
-                children: [
-                  jsxs('div', { className: 'am-phead', children: [jsx('div', { className: 'am-ptitle', children: tr('modelCostTitle', lang) }), jsx('span', { className: 'am-mono', children: tr('officialList', lang) })] }),
-                  jsxs('div', {
-                    className: 'am-scroll',
-                    style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                    children: (() => {
-                      const models = costSummary?.byModel || []
-                      if (models.length === 0) {
-                        return [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCostData', lang), lang }, 'models-empty')]
-                      }
-                      const maxC = Math.max(0.01, ...models.map(m => m.costUsd || 0))
-                      const totC = costSummary?.totals?.totalCostUsd || 0
-                      return [
-                        ...models.slice(0, 12).map(m =>
-                          jsxs('div', {
-                            style: { display: 'grid', gridTemplateColumns: '136px 1fr 72px 48px', alignItems: 'center', gap: 7 },
-                            title: `${m.model} (${m.provider}) · ${formatCount(m.apiCalls, { unit: 'calls' })} · ${formatCount(m.tokens, { unit: 'tok' })} · ${formatMoney(m.costUsd, currency, fx)}`,
-                            children: [
-                              jsx('span', { className: 'am-ellipsis', children: m.model }),
-                              jsx('div', { className: 'am-bar-track', children: jsx('div', { className: 'am-bar-fill', style: { width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%`, background: getProviderColor(m.provider, themeMode) } }) }),
-                              jsx('span', { className: 'am-num am-orange', children: formatMoney(m.costUsd, currency, fx) }),
-                              jsx('span', { className: 'am-num am-mono', children: totC > 0 ? ((m.costUsd / totC) * 100).toFixed(1) + '%' : '0%' })
-                            ]
-                          }, m.model + m.provider)
-                        ),
-                        models.length > 12
-                          ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 12, total: models.length }) }, 'models-trunc')
-                          : null
-                      ]
-                    })()
-                  })
-                ]
-              })
-            ]
-          }),
-
-          // 4 DIMENSION TABS
           jsxs('div', {
             className: 'am-panel',
-            style: { flex: 1, minHeight: 340 },
             children: [
               jsxs('div', {
-                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 8, marginBottom: 8, borderBottom: '1px solid var(--am-border)', flexWrap: 'wrap' },
+                className: 'am-phead',
                 children: [
-                  jsx('div', {
-                    style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
-                    role: 'tablist',
-                    children: [
-                      ['projects', tr('tabProjects', lang)],
-                      ['profiles', tr('tabProfiles', lang)],
-                      ['kanban', tr('tabKanban', lang)],
-                      ['sessions', tr('tabSessions', lang)],
-                    ].map(([id, label]) =>
-                      jsx('button', {
-                        type: 'button',
-                        role: 'tab',
-                        'aria-selected': costTab === id,
-                        className: `am-btn am-btn-tab ${costTab === id ? 'active' : ''}`,
-                        onClick: () => setCostTab(id),
-                        children: label
-                      }, id)
-                    )
-                  }),
-                  jsx('span', {
-                    className: 'am-mono',
-                    children: costTab === 'projects'
-                      ? tr('crossProfileNote', lang, {
-                          n: costProjects?.projects?.length || 0,
-                          extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
-                        })
-                      : costTab === 'profiles'
-                        ? tr('profileDimNote', lang, { n: (costProfiles?.profiles || costSummary?.byAgent || []).length })
-                        : tr('clickChatHint', lang)
-                  })
+                  jsx('div', { className: 'am-ptitle', children: tr('costTotalTitle', lang) }),
+                  jsx('span', { className: 'am-mono', children: tr('pricedSuffix', lang, { pct: costSummary?.totals?.pricedCoveragePct ?? 100 }) })
                 ]
               }),
+              jsx('div', { className: 'am-cost-hero am-orange', children: formatMoney(costSummary?.totals?.totalCostUsd, currency, fx) }),
+              jsx('div', {
+                className: 'am-mono',
+                children: `${formatCount(costSummary?.totals?.apiCalls, { unit: 'calls' })} · ${tr('dailyBurnPrefix', lang, { cost: formatMoney(costSummary?.totals?.dailyBurnUsd, currency, fx), n: costSummary?.totals?.sessions || 0 })}`
+              })
+            ]
+          }),
+          jsxs('div', {
+            className: 'am-panel',
+            title: tr('cacheHitFormulaTip', lang),
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsx('div', { className: 'am-ptitle', children: tr('costCacheSavingsTitle', lang) }),
+                  jsx('span', { className: 'am-mono', children: tr('promptCacheBadge', lang) })
+                ]
+              }),
+              jsx('div', { className: 'am-cost-hero am-green', children: formatMoney(costSummary?.totals?.totalCacheSavingsUsd, currency, fx) }),
+              jsx('div', { className: 'am-mono', children: tr('cacheReadPrefix', lang, { tokens: formatCount(costSummary?.totals?.cacheReadTokens, { unit: 'tok' }) }) })
+            ]
+          }),
+          jsxs('div', {
+            className: 'am-panel',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsx('div', { className: 'am-ptitle', children: tr('costWorkflowsTitle', lang) }),
+                  jsx('span', { className: 'am-mono', children: tr('workflowsSuffix', lang, { n: wfCount }) })
+                ]
+              }),
+              jsx('div', { className: 'am-cost-hero', children: formatMoney(wfTotalCost, currency, fx) }),
+              jsx('div', { className: 'am-mono', children: tr('workflowTasksNote', lang, { tasks: wfTotalTasks, rej: wfTotalRej }) })
+            ]
+          }),
+          jsx(OptimizationHintsCard, {
+            diagnostics: costDiagnostics,
+            diagnosticsState: costDiagnosticsState,
+            currency,
+            fx,
+            lang,
+            wasteExpanded,
+            onToggleExpand: () => {
+              if (typeof setWasteExpanded === 'function') setWasteExpanded(v => !v)
+            },
+          })
+        ]
+      }),
 
-              // TAB: PROJECTS
-              costTab === 'projects' ? (
-                costTabStates.projects.status === 'loading' && !costProjects
-                  ? jsx(PanelState, { status: 'loading', lang })
-                  : costTabStates.projects.status === 'error' && !costProjects
-                    ? jsx(PanelState, { status: 'error', error: costTabStates.projects.error, onRetry: loadCostTab, lang })
-                    : (costProjects?.projects || []).length === 0
-                      ? jsx(PanelState, { status: 'empty', emptyText: tr('noProjectsData', lang), lang })
-                      : jsx('div', {
-                          style: { overflow: 'auto', flex: 1 },
-                          children: jsxs('table', {
-                            className: 'am-table',
-                            children: [
-                              jsx('thead', {
-                                children: jsxs('tr', {
-                                  children: [
-                                    jsx('th', { children: tr('thProject', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thKanbanChains', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thDirectChat', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
-                                    jsx('th', { children: tr('thTopModel', lang) })
-                                  ]
-                                })
-                              }),
-                              jsx('tbody', {
-                                children: (costProjects?.projects || []).map(p => {
-                                  const pKey = p.project || p.workspace
-                                  const pLabel = p.displayName || formatWorkspaceLabel(pKey, lang)
-                                  const pTitle = [
-                                    pLabel !== pKey ? `${pLabel} (${pKey})` : pKey,
-                                    p.primaryPath || '',
-                                    p.profiles?.length ? `Profiles (${p.profiles.length}): ${p.profiles.join(', ')}` : '',
-                                  ].filter(Boolean).join(' · ')
-                                  return jsxs('tr', {
-                                    className: 'am-click',
-                                    role: 'button',
-                                    tabIndex: 0,
-                                    title: pTitle,
-                                    onClick: () => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey })),
-                                    onKeyDown: onKeyActivate(() => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey }))),
-                                    children: [
-                                      jsxs('td', { children: [jsx('strong', { children: pLabel }), jsx('span', { className: 'am-mono', children: ` (${p.sessions} ${tr('sessUnitShort', lang)})` })] }),
-                                      jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(p.costUsd, currency, fx) }) }),
-                                      jsx('td', { className: 'am-num', children: `${p.sharePct}%` }),
-                                      jsx('td', { className: 'am-num am-green', children: formatMoney(p.cacheSavingsUsd, currency, fx) }),
-                                      jsx('td', { className: 'am-num', children: `${formatMoney(p.kanbanCostUsd, currency, fx)} (${p.kanbanChains})` }),
-                                      jsx('td', { className: 'am-num', children: formatMoney(p.directCostUsd, currency, fx) }),
-                                      jsx('td', { className: 'am-num', children: `${formatCount(p.apiCalls)} / ${formatCount(p.tokens, { unit: 'tok' })}` }),
-                                      jsx('td', { children: jsx('span', { className: 'am-chip', children: p.topModel }) })
-                                    ]
-                                  }, pKey)
-                                })
-                              })
-                            ]
-                          })
-                        })
-              ) : null,
+      // EXPANDABLE 4-CATEGORY DIAGNOSTIC WASTE STRIP
+      wasteExpanded ? jsx(WasteStrip, {
+        diagnostics: costDiagnostics,
+        diagnosticsState: costDiagnosticsState,
+        currency,
+        fx,
+        lang,
+        excludeCron,
+        setExcludeCron,
+        onRetry: loadCostBase,
+        jumpToWorkflow,
+        jumpToSessionHint,
+        openSessionModal,
+      }) : null,
 
-              // TAB: PROFILES
-              costTab === 'profiles' ? (
-                costTabStates.profiles.status === 'loading' && !costProfiles
-                  ? jsx(PanelState, { status: 'loading', lang })
-                  : (() => {
-                      const rows = costProfiles?.profiles || costSummary?.byAgent || []
-                      if (costTabStates.profiles.status === 'error' && rows.length === 0) {
-                        return jsx(PanelState, { status: 'error', error: costTabStates.profiles.error, onRetry: loadCostTab, lang })
-                      }
-                      if (rows.length === 0) {
-                        return jsx(PanelState, { status: 'empty', emptyText: tr('noProfilesData', lang), lang })
-                      }
-                      return jsx('div', {
-                        style: { overflow: 'auto', flex: 1 },
-                        children: jsxs('table', {
-                          className: 'am-table',
+      // CROSS-PROFILE ISOLATION OR HISTORICAL EXTERNAL NOTICE
+      showTopIsolationBanner ? jsx(CrossProfileBanner, {
+        mode: 'isolation',
+        excludedProfiles: topExcludedProfiles,
+        lang,
+        onOpenSettings: openSurfacesSettings,
+      }) : (showTopExternalBanner ? jsx(CrossProfileBanner, {
+        mode: 'external',
+        externalLabels: topExternalLabels,
+        lang,
+      }) : null),
+
+      // COST TREND + MODEL BREAKDOWN
+      jsxs('div', {
+        className: 'am-cost-charts',
+        children: [
+          jsxs('div', {
+            className: 'am-panel',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsx('div', { className: 'am-ptitle', children: tr('costTrendTitle', lang) }),
+                  jsx('span', { className: 'am-mono', children: tr('costTrendLegend', lang) })
+                ]
+              }),
+              jsx(CostTrendChart, {
+                series: costSummary?.series,
+                bucketMs: costSummary?.filters?.bucketMs,
+                range: filters.range,
+                currency,
+                fx,
+                totalCostUsd: costSummary?.totals?.totalCostUsd,
+              })
+            ]
+          }),
+          jsxs('div', {
+            className: 'am-panel',
+            children: [
+              jsxs('div', {
+                className: 'am-phead',
+                children: [
+                  jsx('div', { className: 'am-ptitle', children: tr('modelCostTitle', lang) }),
+                  jsx('span', { className: 'am-mono', children: tr('officialList', lang) })
+                ]
+              }),
+              jsxs('div', {
+                className: 'am-scroll',
+                style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
+                children: (() => {
+                  const models = costSummary?.byModel || []
+                  if (models.length === 0) {
+                    return [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCostData', lang), lang }, 'models-empty')]
+                  }
+                  const maxC = Math.max(0.01, ...models.map(m => m.costUsd || 0))
+                  const totC = costSummary?.totals?.totalCostUsd || 0
+                  return [
+                    ...models.slice(0, 12).map(m =>
+                      jsxs('div', {
+                        style: { display: 'grid', gridTemplateColumns: '136px 1fr 72px 48px', alignItems: 'center', gap: 7 },
+                        title: `${m.model} (${m.provider}) · ${formatCount(m.apiCalls, { unit: 'calls' })} · ${formatCount(m.tokens, { unit: 'tok' })} · ${formatMoney(m.costUsd, currency, fx)}`,
+                        children: [
+                          jsx('span', { className: 'am-ellipsis', children: m.model }),
+                          jsx('div', { className: 'am-bar-track', children: jsx('div', { className: 'am-bar-fill', style: { width: `${Math.max(2, Math.round((m.costUsd / maxC) * 100))}%`, background: getProviderColor(m.provider, themeMode) } }) }),
+                          jsx('span', { className: 'am-num am-orange', children: formatMoney(m.costUsd, currency, fx) }),
+                          jsx('span', { className: 'am-num am-mono', children: totC > 0 ? ((m.costUsd / totC) * 100).toFixed(1) + '%' : '0%' })
+                        ]
+                      }, m.model + m.provider)
+                    ),
+                    models.length > 12
+                      ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '3px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 12, total: models.length }) }, 'models-trunc')
+                      : null
+                  ]
+                })()
+              })
+            ]
+          })
+        ]
+      }),
+
+      // 4 DIMENSION TABS (Workflows | Projects | Profiles | Sessions)
+      jsxs('div', {
+        className: 'am-panel',
+        style: { flex: 1, minHeight: 360 },
+        children: [
+          jsxs('div', {
+            style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 8, marginBottom: 8, borderBottom: '1px solid var(--am-border)', flexWrap: 'wrap' },
+            children: [
+              jsx('div', {
+                style: { display: 'flex', gap: 5, flexWrap: 'wrap' },
+                role: 'tablist',
+                children: [
+                  ['workflows', tr('tabWorkflows', lang)],
+                  ['projects', tr('tabProjects', lang)],
+                  ['profiles', tr('tabProfiles', lang)],
+                  ['sessions', tr('tabSessions', lang)],
+                ].map(([id, label]) =>
+                  jsx('button', {
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': activeTab === id,
+                    className: `am-btn am-btn-tab ${activeTab === id ? 'active' : ''}`,
+                    onClick: () => setCostTab(id),
+                    children: label
+                  }, id)
+                )
+              }),
+              jsx('span', {
+                className: 'am-mono',
+                children: activeTab === 'projects'
+                  ? tr('crossProfileNote', lang, {
+                      n: costProjects?.projects?.length || 0,
+                      extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
+                    })
+                  : activeTab === 'profiles'
+                    ? tr('profileDimNote', lang, { n: (costProfiles?.profiles || costSummary?.byAgent || []).length })
+                    : tr('clickChatHint', lang)
+              })
+            ]
+          }),
+
+          // TAB 1: WORKFLOWS (Two-level in-place full-width master-detail)
+          activeTab === 'workflows' ? (
+            costFocus
+              ? jsx(WorkflowDetail, {
+                  currency,
+                  lang,
+                  fx,
+                  filters,
+                  costFocus,
+                  setCostFocus,
+                  detailState: workflowDetailState,
+                  onBack: () => { if (typeof setCostFocus === 'function') setCostFocus(null) },
+                  onRetry: loadWorkflowDetail,
+                  openSessionSafe,
+                  openSessionModal,
+                  openSurfacesSettings,
+                })
+              : jsx(WorkflowTable, {
+                  currency,
+                  lang,
+                  fx,
+                  workflowsState,
+                  workflowsData,
+                  workflowSort,
+                  setWorkflowSort,
+                  workflowsOffset,
+                  setWorkflowsOffset,
+                  onRetry: loadCostTab,
+                  onSelectWorkflow: focus => {
+                    if (typeof setCostFocus === 'function') setCostFocus(focus)
+                  },
+                })
+          ) : null,
+
+          // TAB 2: PROJECTS
+          activeTab === 'projects' ? jsx(ProjectsTable, {
+            currency,
+            lang,
+            fx,
+            setFilters,
+            state: costTabStates?.projects,
+            costProjects,
+            onRetry: loadCostTab,
+          }) : null,
+
+          // TAB 3: PROFILES
+          activeTab === 'profiles' ? jsx(ProfilesTable, {
+            currency,
+            lang,
+            fx,
+            setFilters,
+            state: costTabStates?.profiles,
+            costProfiles,
+            costSummary,
+            onRetry: loadCostTab,
+          }) : null,
+
+          // TAB 4: SESSIONS
+          activeTab === 'sessions' ? jsx(SessionsTable, {
+            currency,
+            lang,
+            fx,
+            state: costTabStates?.sessions,
+            costSessions,
+            sessionsOffset,
+            setSessionsOffset,
+            sessionHint,
+            setSessionHint,
+            excludeCron,
+            setExcludeCron,
+            onRetry: loadCostTab,
+            openSessionSafe,
+            openSessionModal,
+            jumpToWorkflow,
+          }) : null
+        ]
+      })
+    ]
+  })
+}
+
+// === module: ui-src/06c1-cost-tabs.js ===
+// ---------------------------------------------------------------------------
+// Cost Ledger Dimension Tabs: Projects, Profiles, Sessions (with Diagnostic Hints)
+// ---------------------------------------------------------------------------
+function ProjectsTable({
+  currency,
+  lang,
+  fx,
+  setFilters,
+  state,
+  costProjects,
+  onRetry,
+}) {
+  if (state?.status === 'loading' && !costProjects) {
+    return jsx(PanelState, { status: 'loading', lang })
+  }
+  if (state?.status === 'error' && !costProjects) {
+    return jsx(PanelState, { status: 'error', error: state.error, onRetry, lang })
+  }
+  const rows = costProjects?.projects || []
+  if (rows.length === 0) {
+    return jsx(PanelState, { status: 'empty', emptyText: tr('noProjectsData', lang), lang })
+  }
+  return jsx('div', {
+    style: { overflow: 'auto', flex: 1 },
+    children: jsxs('table', {
+      className: 'am-table',
+      children: [
+        jsx('thead', {
+          children: jsxs('tr', {
+            children: [
+              jsx('th', { children: tr('thProject', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thKanbanChains', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thDirectChat', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
+              jsx('th', { children: tr('thTopModel', lang) })
+            ]
+          })
+        }),
+        jsx('tbody', {
+          children: rows.map(p => {
+            const pKey = p.project || p.workspace
+            const pLabel = p.displayName || formatWorkspaceLabel(pKey, lang)
+            const pTitle = [
+              pLabel !== pKey ? `${pLabel} (${pKey})` : pKey,
+              p.primaryPath || '',
+              p.profiles?.length ? `Profiles (${p.profiles.length}): ${p.profiles.join(', ')}` : '',
+            ].filter(Boolean).join(' · ')
+            return jsxs('tr', {
+              className: 'am-click',
+              role: 'button',
+              tabIndex: 0,
+              title: pTitle,
+              onClick: () => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey })),
+              onKeyDown: onKeyActivate(() => setFilters(prev => ({ ...prev, workspace: prev.workspace === pKey ? '' : pKey }))),
+              children: [
+                jsxs('td', { children: [jsx('strong', { children: pLabel }), jsx('span', { className: 'am-mono', children: ` (${p.sessions} ${tr('sessUnitShort', lang)})` })] }),
+                jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(p.costUsd, currency, fx) }) }),
+                jsx('td', { className: 'am-num', children: `${p.sharePct}%` }),
+                jsx('td', { className: 'am-num am-green', children: formatMoney(p.cacheSavingsUsd, currency, fx) }),
+                jsx('td', { className: 'am-num', children: `${formatMoney(p.kanbanCostUsd, currency, fx)} (${p.kanbanChains})` }),
+                jsx('td', { className: 'am-num', children: formatMoney(p.directCostUsd, currency, fx) }),
+                jsx('td', { className: 'am-num', children: `${formatCount(p.apiCalls)} / ${formatCount(p.tokens, { unit: 'tok' })}` }),
+                jsx('td', { children: jsx('span', { className: 'am-chip', children: p.topModel }) })
+              ]
+            }, pKey)
+          })
+        })
+      ]
+    })
+  })
+}
+
+function ProfilesTable({
+  currency,
+  lang,
+  fx,
+  setFilters,
+  state,
+  costProfiles,
+  costSummary,
+  onRetry,
+}) {
+  if (state?.status === 'loading' && !costProfiles) {
+    return jsx(PanelState, { status: 'loading', lang })
+  }
+  const rows = costProfiles?.profiles || costSummary?.byAgent || []
+  if (state?.status === 'error' && rows.length === 0) {
+    return jsx(PanelState, { status: 'error', error: state.error, onRetry, lang })
+  }
+  if (rows.length === 0) {
+    return jsx(PanelState, { status: 'empty', emptyText: tr('noProfilesData', lang), lang })
+  }
+  return jsx('div', {
+    style: { overflow: 'auto', flex: 1 },
+    children: jsxs('table', {
+      className: 'am-table',
+      children: [
+        jsx('thead', {
+          children: jsxs('tr', {
+            children: [
+              jsx('th', { children: tr('thProfile', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thProjectCost', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thGeneralCost', lang) }),
+              jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
+              jsx('th', { children: tr('thTopModel', lang) }),
+              jsx('th', { children: tr('thTopProjects', lang) })
+            ]
+          })
+        }),
+        jsx('tbody', {
+          children: rows.map(pr => {
+            const agentKey = pr.agent
+            const profName = pr.profile || (String(agentKey || '').startsWith('hermes:') ? String(agentKey).slice(7) : agentKey)
+            const topProjs = pr.topProjects || []
+            return jsxs('tr', {
+              className: 'am-click',
+              role: 'button',
+              tabIndex: 0,
+              title: `${agentKey} · ${tr('avgPerSession', lang)} ${formatMoney(pr.avgCostPerSessionUsd || 0, currency, fx)}`,
+              onClick: () => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey })),
+              onKeyDown: onKeyActivate(() => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey }))),
+              children: [
+                jsxs('td', { children: [jsx('strong', { children: profName }), jsx('span', { className: 'am-mono', children: ` (${pr.sessions || 0} ${tr('sessUnitShort', lang)})` })] }),
+                jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(pr.costUsd, currency, fx) }) }),
+                jsx('td', { className: 'am-num', children: `${pr.sharePct ?? 0}%` }),
+                jsx('td', { className: 'am-num am-green', children: formatMoney(pr.cacheSavingsUsd, currency, fx) }),
+                jsx('td', { className: 'am-num', children: `${formatMoney(pr.projectCostUsd || 0, currency, fx)} (${pr.projectCount || 0})` }),
+                jsx('td', { className: 'am-num', children: formatMoney(pr.generalCostUsd || 0, currency, fx) }),
+                jsx('td', { className: 'am-num', children: `${formatCount(pr.apiCalls)} / ${formatCount(pr.tokens, { unit: 'tok' })}` }),
+                jsx('td', { children: jsx('span', { className: 'am-chip', children: pr.topModel || '-' }) }),
+                jsx('td', {
+                  children: topProjs.length > 0
+                    ? jsx('div', {
+                        style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+                        children: topProjs.map(tp =>
+                          jsx('span', {
+                            className: 'am-chip',
+                            role: 'button',
+                            tabIndex: 0,
+                            style: { cursor: 'pointer' },
+                            title: `${tp.displayName} · ${tr('clickToFilter', lang)}`,
+                            onClick: e => {
+                              e.stopPropagation()
+                              setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
+                            },
+                            onKeyDown: onKeyActivate(e => {
+                              e.stopPropagation()
+                              setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
+                            }),
+                            children: `${tp.displayName} ${formatMoney(tp.costUsd, currency, fx)}`
+                          }, tp.project)
+                        )
+                      })
+                    : jsx('span', { className: 'am-mono', children: '-' })
+                })
+              ]
+            }, agentKey)
+          })
+        })
+      ]
+    })
+  })
+}
+
+function SessionsTable({
+  currency,
+  lang,
+  fx,
+  state,
+  costSessions,
+  sessionsOffset,
+  setSessionsOffset,
+  sessionHint = '',
+  setSessionHint,
+  excludeCron = false,
+  setExcludeCron,
+  onRetry,
+  openSessionSafe,
+  openSessionModal,
+  jumpToWorkflow,
+}) {
+  const tableWrapRef = useRef(null)
+  const isFetching = Boolean(state?.fetching || state?.status === 'loading')
+  const sessList = costSessions?.sessions || []
+  const rawDisplayedOffset = costSessions?.filters?.offset
+  const displayedOffset = (rawDisplayedOffset !== undefined && rawDisplayedOffset !== null && Number.isFinite(Number(rawDisplayedOffset)))
+    ? Math.max(0, Number(rawDisplayedOffset))
+    : sessionsOffset
+
+  useEffect(() => {
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0
+  }, [displayedOffset, sessionHint, excludeCron])
+
+  const hintChips = [
+    ['', tr('sessHintAll', lang)],
+    ['longSession', tr('sessHintLong', lang)],
+    ['lowCache', tr('sessHintLowCache', lang)],
+  ]
+
+  const toolbar = jsxs('div', {
+    className: 'am-sess-toolbar',
+    children: [
+      jsx('div', {
+        style: { display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' },
+        children: hintChips.map(([id, label]) =>
+          jsx('button', {
+            type: 'button',
+            className: `am-btn ${sessionHint === id ? 'active' : ''}`,
+            onClick: () => {
+              if (typeof setSessionHint === 'function') setSessionHint(id)
+              if (typeof setSessionsOffset === 'function') setSessionsOffset(0)
+            },
+            children: label
+          }, id || 'all')
+        )
+      }),
+      jsxs('label', {
+        style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--am-text-2)', cursor: 'pointer' },
+        children: [
+          jsx('input', {
+            type: 'checkbox',
+            checked: Boolean(excludeCron),
+            onChange: e => {
+              if (typeof setExcludeCron === 'function') setExcludeCron(Boolean(e.target.checked))
+              if (typeof setSessionsOffset === 'function') setSessionsOffset(0)
+            }
+          }),
+          jsx('span', { children: tr('excludeCronLabel', lang) })
+        ]
+      })
+    ]
+  })
+
+  if (state?.status === 'loading' && !costSessions) {
+    return jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
+      children: [toolbar, jsx(PanelState, { status: 'loading', lang })]
+    })
+  }
+  if (state?.status === 'error' && !costSessions) {
+    return jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
+      children: [toolbar, jsx(PanelState, { status: 'error', error: state.error, onRetry, lang })]
+    })
+  }
+  const totalSess = Number(costSessions?.total ?? sessList.length)
+  const hasMoreSess = Boolean(costSessions?.hasMore ?? (displayedOffset + sessList.length < totalSess))
+  const pageFrom = sessList.length > 0 ? displayedOffset + 1 : 0
+  const pageTo = Math.min(totalSess, displayedOffset + sessList.length)
+  const pagerEl = totalSess > SESSIONS_PAGE_SIZE || sessionsOffset > 0 || displayedOffset > 0 ? jsxs('div', {
+    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 6, borderTop: '1px solid var(--am-border)', flexShrink: 0 },
+    children: [
+      jsxs('span', {
+        className: 'am-mono',
+        style: { display: 'inline-flex', alignItems: 'center', gap: 8 },
+        children: [
+          tr('sessionsPageRange', lang, { from: pageFrom, to: pageTo, total: totalSess }),
+          isFetching ? jsx('span', { className: 'am-chip', children: tr('pageLoadingTag', lang) }) : null
+        ]
+      }),
+      jsxs('div', {
+        style: { display: 'flex', gap: 6 },
+        children: [
+          jsx('button', {
+            type: 'button',
+            className: 'am-btn',
+            disabled: (sessionsOffset <= 0 && displayedOffset <= 0) || isFetching,
+            onClick: () => setSessionsOffset(prev => Math.max(0, prev - SESSIONS_PAGE_SIZE)),
+            children: tr('prevPageBtn', lang)
+          }),
+          jsx('button', {
+            type: 'button',
+            className: 'am-btn',
+            disabled: !hasMoreSess || isFetching,
+            onClick: () => setSessionsOffset(prev => prev + SESSIONS_PAGE_SIZE),
+            children: tr('nextPageBtn', lang)
+          })
+        ]
+      })
+    ]
+  }) : null
+
+  if (sessList.length === 0) {
+    return jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 6 },
+      children: [toolbar, jsx(PanelState, { status: 'empty', emptyText: tr('noSessionsData', lang), lang }), pagerEl]
+    })
+  }
+
+  return jsxs('div', {
+    style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 6 },
+    children: [
+      toolbar,
+      jsx('div', {
+        ref: tableWrapRef,
+        className: isFetching ? 'am-table-fetching' : undefined,
+        style: { overflow: 'auto', flex: 1 },
+        children: jsxs('table', {
+          className: 'am-table',
+          children: [
+            jsx('thead', {
+              children: jsxs('tr', {
+                children: [
+                  jsx('th', { children: tr('thSessionTitle', lang) }),
+                  jsx('th', { children: tr('thProjectRole', lang) }),
+                  jsx('th', { children: tr('thKanbanCard', lang) }),
+                  jsx('th', { className: 'am-num', children: tr('thTreeCost', lang) }),
+                  jsx('th', { className: 'am-num', children: tr('thDirectSessionCost', lang) }),
+                  jsx('th', { className: 'am-num', title: tr('sessCacheColTip', lang), children: tr('thTokensCalls', lang) }),
+                  jsx('th', { className: 'am-num', children: tr('thActions', lang) })
+                ]
+              })
+            }),
+            jsx('tbody', {
+              children: sessList.map(s => {
+                const cleanTitle = sanitizeDisplayTitle(s.title || s.sessionId)
+                const hints = Array.isArray(s.hints) ? s.hints : []
+                const profileTarget = s.profile || s.agent
+                const hasCachePct = s.cachePct !== null && s.cachePct !== undefined
+                return jsxs('tr', {
+                  children: [
+                    jsxs('td', {
+                      className: 'am-cell-title',
+                      title: cleanTitle,
+                      children: [
+                        jsxs('div', {
+                          style: { display: 'flex', alignItems: 'center', gap: 5 },
                           children: [
-                            jsx('thead', {
-                              children: jsxs('tr', {
+                            jsx('strong', { className: 'am-ellipsis', children: cleanTitle }),
+                            hints.includes('longSession') ? jsx('span', { className: 'am-chip am-chip-warn', children: '≥60c' }) : null,
+                            hints.includes('lowCache') ? jsx('span', { className: 'am-chip am-chip-err', children: hasCachePct ? `${s.cachePct}%` : '<80%' }) : null,
+                            s.channel === 'cron' ? jsx('span', { className: 'am-chip', children: 'cron' }) : null,
+                          ]
+                        }),
+                        jsx('div', {
+                          className: 'am-mono',
+                          children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} ${tr('subUnitShort', lang)}` : ''}${hasCachePct ? ` · ${tr('sessCacheShort', lang, { pct: s.cachePct })}` : ''}`
+                        })
+                      ]
+                    }),
+                    jsxs('td', { children: [jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(s.workspace, lang) }), ' ', jsx('span', { className: 'am-mono', children: s.agent })] }),
+                    jsx('td', {
+                      children: s.kanbanTask
+                        ? jsx('button', {
+                            type: 'button',
+                            className: 'am-chip',
+                            style: { cursor: typeof jumpToWorkflow === 'function' ? 'pointer' : 'default' },
+                            title: s.kanbanTask.title || s.kanbanTask.taskId,
+                            onClick: () => {
+                              if (typeof jumpToWorkflow === 'function') {
+                                jumpToWorkflow({
+                                  sourceKey: s.kanbanTask.sourceKey || '',
+                                  board: s.kanbanTask.board || '',
+                                  taskId: s.kanbanTask.taskId,
+                                })
+                              }
+                            },
+                            children: s.kanbanTask.taskId
+                          })
+                        : jsx('span', { className: 'am-mono', children: '—' })
+                    }),
+                    jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(s.treeCostUsd, currency, fx) }) }),
+                    jsx('td', { className: 'am-num', children: formatMoney(s.directCostUsd, currency, fx) }),
+                    jsx('td', { className: 'am-num', children: `${formatCount(s.tokens, { unit: 'tok' })} (${formatCount(s.apiCalls)}c)` }),
+                    jsx('td', {
+                      className: 'am-num',
+                      children: jsxs('div', {
+                        style: { display: 'inline-flex', gap: 4 },
+                        children: [
+                          jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(s.sessionId, profileTarget), children: tr('openChat', lang) }),
+                          jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(s.sessionId, profileTarget), children: tr('detailBtn', lang) })
+                        ]
+                      })
+                    })
+                  ]
+                }, `${s.profile || ''}:${s.sessionId}:${s.agent || ''}`)
+              })
+            })
+          ]
+        })
+      }),
+      pagerEl
+    ]
+  })
+}
+
+// === module: ui-src/06c2-waste.js ===
+// ---------------------------------------------------------------------------
+// Cost Efficiency Diagnostics: Hero Card 4, Expandable Waste Strip, Evidence Badge
+// ---------------------------------------------------------------------------
+const EVIDENCE_LABEL_KEYS = {
+  full: 'evFull',
+  partial: 'evPartial',
+  none: 'evNone',
+}
+
+function EvidenceBadge({ evidence, coverage, lang }) {
+  const ev = evidence === 'full' || evidence === 'partial' ? evidence : 'none'
+  const label = tr(EVIDENCE_LABEL_KEYS[ev], lang)
+  const tip = coverage
+    ? tr('evTip', lang, {
+        attr: coverage.attributedRuns ?? 0,
+        total: coverage.totalRuns ?? 0,
+        excl: coverage.excludedProfileRuns ?? 0,
+        unres: coverage.unresolvedRuns ?? 0,
+      })
+    : label
+  return jsx('span', {
+    className: `am-ev-badge ev-${ev}`,
+    title: tip,
+    children: label,
+  })
+}
+
+function CrossProfileBanner({ mode = 'isolation', excludedProfiles, externalLabels, lang, onOpenSettings }) {
+  if (mode === 'external') {
+    const extList = Array.isArray(externalLabels) && externalLabels.length > 0
+      ? externalLabels.join(', ')
+      : (Array.isArray(excludedProfiles) && excludedProfiles.length > 0 ? excludedProfiles.join(', ') : 'external')
+    return jsx('div', {
+      className: 'am-bar am-info-banner',
+      children: jsx('span', {
+        className: 'am-mono',
+        style: { flex: 1, color: 'var(--am-text-2)' },
+        children: tr('externalHistoryNotice', lang, { profiles: extList }),
+      }),
+    })
+  }
+  const list = Array.isArray(excludedProfiles) && excludedProfiles.length > 0
+    ? excludedProfiles.join(', ')
+    : 'other'
+  return jsxs('div', {
+    className: 'am-bar am-warn-banner',
+    children: [
+      jsx('span', {
+        className: 'am-mono am-amber',
+        style: { flex: 1 },
+        children: tr('crossProfileWarn', lang, { profiles: list }),
+      }),
+      typeof onOpenSettings === 'function' ? jsx('button', {
+        type: 'button',
+        className: 'am-btn',
+        onClick: onOpenSettings,
+        children: tr('openSurfacesBtn', lang),
+      }) : null
+    ]
+  })
+}
+
+function OptimizationHintsCard({
+  diagnostics,
+  diagnosticsState,
+  currency,
+  fx,
+  lang,
+  wasteExpanded,
+  onToggleExpand,
+}) {
+  const hasData = Boolean(diagnostics)
+  const dedupCost = Number(diagnostics?.dedupHintCostUsd || 0)
+  const sharePct = diagnostics?.dedupHintSharePct
+  const totalCost = Number(diagnostics?.totalCostUsd || 0)
+  const hasShare = sharePct !== null && sharePct !== undefined && totalCost > 0
+  const isPartial = Boolean(diagnostics?.crossProfileIncomplete || diagnostics?.externalIncomplete)
+
+  return jsxs('button', {
+    type: 'button',
+    className: `am-panel am-hint-card${wasteExpanded ? ' is-open' : ''}`,
+    'aria-expanded': Boolean(wasteExpanded),
+    onClick: onToggleExpand,
+    children: [
+      jsxs('div', {
+        className: 'am-phead',
+        children: [
+          jsx('div', { className: 'am-ptitle', children: tr('costHintsTitle', lang) }),
+          jsxs('div', {
+            style: { display: 'inline-flex', alignItems: 'center', gap: 4 },
+            children: [
+              isPartial ? jsx(EvidenceBadge, { evidence: 'partial', lang }) : null,
+              jsx('span', {
+                className: 'am-mono',
+                children: hasShare
+                  ? tr('hintsShareSuffix', lang, { pct: sharePct })
+                  : (diagnosticsState?.status === 'loading' && !hasData ? tr('loading', lang) : '0%')
+              })
+            ]
+          })
+        ]
+      }),
+      jsx('div', {
+        className: `am-cost-hero ${dedupCost > 0 ? 'am-amber' : ''}`,
+        children: hasData ? formatMoney(dedupCost, currency, fx) : '—',
+      }),
+      jsxs('div', {
+        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
+        children: [
+          jsx('span', {
+            className: 'am-mono',
+            children: totalCost > 0
+              ? tr(wasteExpanded ? 'hintsCollapseAction' : 'hintsExpandAction', lang)
+              : tr('hintsNoSpend', lang)
+          })
+        ]
+      })
+    ]
+  })
+}
+
+// Explicit literal i18n keys for the 4 diagnostic categories (satisfies static dead-key gate)
+const WASTE_CATEGORY_META = [
+  {
+    id: 'rework',
+    titleKey: 'wasteReworkTitle',
+    tipKey: 'wasteReworkTip',
+    accentCls: 'am-amber',
+  },
+  {
+    id: 'anomaly',
+    titleKey: 'wasteAnomalyTitle',
+    tipKey: 'wasteAnomalyTip',
+    accentCls: 'am-red',
+  },
+  {
+    id: 'longSession',
+    titleKey: 'wasteLongTitle',
+    tipKey: 'wasteLongTip',
+    accentCls: 'am-orange',
+  },
+  {
+    id: 'lowCache',
+    titleKey: 'wasteLowCacheTitle',
+    tipKey: 'wasteLowCacheTip',
+    accentCls: 'am-orange',
+  },
+]
+
+function WasteStrip({
+  diagnostics,
+  diagnosticsState,
+  currency,
+  fx,
+  lang,
+  excludeCron,
+  setExcludeCron,
+  onRetry,
+  jumpToWorkflow,
+  jumpToSessionHint,
+  openSessionModal,
+}) {
+  if (diagnosticsState?.status === 'loading' && !diagnostics) {
+    return jsx('div', { className: 'am-waste-strip', children: jsx(PanelState, { status: 'loading', compact: true, lang }) })
+  }
+  if (diagnosticsState?.status === 'error' && !diagnostics) {
+    return jsx('div', { className: 'am-waste-strip', children: jsx(PanelState, { status: 'error', compact: true, error: diagnosticsState.error, onRetry, lang }) })
+  }
+  if (!diagnostics) return null
+
+  const cats = diagnostics.categories || {}
+  const cronExcludedCount = diagnostics.cronExcluded?.sessions
+    ?? Math.max(Number(cats.lowCache?.cronExcludedSessions || 0), Number(cats.longSession?.cronExcludedSessions || 0))
+  const cronExcludedUsd = diagnostics.cronExcluded?.costUsd
+    ?? Math.max(Number(cats.lowCache?.cronExcludedCostUsd || 0), Number(cats.longSession?.cronExcludedCostUsd || 0))
+
+  return jsxs('div', {
+    className: 'am-waste-strip',
+    children: [
+      jsxs('div', {
+        className: 'am-waste-head',
+        children: [
+          jsx('span', { className: 'am-mono', children: tr('hintsDedupNote', lang) }),
+          jsxs('div', {
+            style: { display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+            children: [
+              excludeCron && cronExcludedCount > 0 ? jsx('span', {
+                className: 'am-mono',
+                children: tr('cronExcludedTip', lang, { n: cronExcludedCount, cost: formatMoney(cronExcludedUsd, currency, fx) })
+              }) : null,
+              jsxs('label', {
+                style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--am-text-2)', cursor: 'pointer' },
+                children: [
+                  jsx('input', {
+                    type: 'checkbox',
+                    checked: Boolean(excludeCron),
+                    onChange: e => {
+                      if (typeof setExcludeCron === 'function') setExcludeCron(Boolean(e.target.checked))
+                    }
+                  }),
+                  jsx('span', { children: tr('excludeCronLabel', lang) })
+                ]
+              })
+            ]
+          })
+        ]
+      }),
+      jsx('div', {
+        className: 'am-waste-grid',
+        children: WASTE_CATEGORY_META.map(meta => {
+          const item = cats[meta.id] || {}
+          const costUsd = Number(item.costUsd || 0)
+          const share = item.sharePct !== null && item.sharePct !== undefined ? `${item.sharePct}%` : '—'
+          const worst = item.worstTarget || null
+
+          let metaLine = ''
+          if (meta.id === 'rework') {
+            metaLine = tr('wasteReworkMeta', lang, { tasks: item.affectedTasks || 0, rej: item.totalRejections || 0 })
+          } else if (meta.id === 'anomaly') {
+            metaLine = tr('wasteAnomalyMeta', lang, { fail: item.failureRuns || 0, blk: item.blockedRuns || 0 })
+          } else if (meta.id === 'longSession') {
+            metaLine = tr('wasteLongMeta', lang, {
+              sess: item.affectedSessions || 0,
+              tok: item.avgInputPerCall != null ? formatCount(item.avgInputPerCall) : '—',
+            })
+          } else {
+            const topCh = (item.byChannel || [])[0]
+            metaLine = tr('wasteLowCacheMeta', lang, {
+              sess: item.affectedSessions || 0,
+              ch: topCh ? `${topCh.channel} ${formatMoney(topCh.costUsd, currency, fx)}` : '—',
+            })
+          }
+
+          const isWorkflowCat = meta.id === 'rework' || meta.id === 'anomaly'
+          const handleCardClick = () => {
+            if (isWorkflowCat) {
+              if (worst && typeof jumpToWorkflow === 'function') {
+                jumpToWorkflow({ sourceKey: worst.sourceKey || '', board: worst.board || '', taskId: worst.taskId })
+              }
+            } else if (typeof jumpToSessionHint === 'function') {
+              jumpToSessionHint(meta.id)
+            }
+          }
+
+          const canClick = isWorkflowCat ? Boolean(worst) : true
+          const worstLabel = worst ? sanitizeDisplayTitle(worst.title || worst.taskId || worst.sessionId) : ''
+
+          return jsxs('div', {
+            className: `am-waste-seg${canClick ? ' is-clickable' : ''}`,
+            role: canClick ? 'button' : undefined,
+            tabIndex: canClick ? 0 : undefined,
+            title: tr(meta.tipKey, lang),
+            onClick: canClick ? handleCardClick : undefined,
+            onKeyDown: canClick ? onKeyActivate(handleCardClick) : undefined,
+            children: [
+              jsxs('div', {
+                className: 'am-waste-seg-top',
+                children: [
+                  jsx('strong', { style: { fontSize: 11 }, children: tr(meta.titleKey, lang) }),
+                  jsx(EvidenceBadge, { evidence: item.evidence, lang })
+                ]
+              }),
+              jsxs('div', {
+                style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 },
+                children: [
+                  jsx('span', { className: `am-waste-val ${costUsd > 0 ? meta.accentCls : ''}`, children: formatMoney(costUsd, currency, fx) }),
+                  jsx('span', { className: 'am-mono', children: share })
+                ]
+              }),
+              jsx('div', { className: 'am-waste-meta', children: metaLine }),
+              jsxs('div', {
+                className: 'am-waste-foot',
+                children: [
+                  worst
+                    ? jsx('span', {
+                        className: 'am-ellipsis',
+                        style: { minWidth: 0, flex: 1 },
+                        title: worstLabel,
+                        children: tr('wasteWorstPrefix', lang, { name: worstLabel })
+                      })
+                    : jsx('span', { className: 'am-mono', children: '—' }),
+                  isWorkflowCat
+                    ? (worst ? jsx('span', { style: { color: 'var(--am-accent)', flexShrink: 0 }, children: tr('wasteInspectWorkflowBtn', lang) }) : null)
+                    : jsxs('div', {
+                        style: { display: 'inline-flex', gap: 4, flexShrink: 0 },
+                        children: [
+                          worst && typeof openSessionModal === 'function' ? jsx('button', {
+                            type: 'button',
+                            className: 'am-btn',
+                            style: { height: 20, padding: '0 5px', fontSize: 9.5 },
+                            onClick: e => {
+                              e.stopPropagation()
+                              openSessionModal(worst.sessionId, worst.profile)
+                            },
+                            children: tr('detailBtn', lang)
+                          }) : null,
+                          jsx('span', { style: { color: 'var(--am-accent)' }, children: tr('wasteFilterSessionsBtn', lang) })
+                        ]
+                      })
+                ]
+              })
+            ]
+          }, meta.id)
+        })
+      })
+    ]
+  })
+}
+
+// === module: ui-src/06c3-workflow.js ===
+// ---------------------------------------------------------------------------
+// Multi-Bot Workflow Attribution: Master List & In-Place Full-Width Detail
+// ---------------------------------------------------------------------------
+const WORKFLOW_SORT_OPTIONS = [
+  { id: 'rework', labelKey: 'wfSortRework' },
+  { id: 'cost', labelKey: 'wfSortCost' },
+  { id: 'rejections', labelKey: 'wfSortRejections' },
+  { id: 'recent', labelKey: 'wfSortRecent' },
+]
+
+// Explicit literal i18n map covering all backend attributionStatus enum values
+const RUN_ATTR_STATUS_META = {
+  direct: { labelKey: 'wfAttrDirect', cls: 'am-chip am-chip-ok' },
+  shared: { labelKey: 'wfAttrShared', cls: 'am-chip' },
+  inherited: { labelKey: 'wfAttrInherited', cls: 'am-chip' },
+  weak_workspace: { labelKey: 'wfAttrWeak', cls: 'am-chip' },
+  local_free: { labelKey: 'wfAttrLocalFree', cls: 'am-chip' },
+  unpriced: { labelKey: 'wfAttrUnpriced', cls: 'am-chip am-chip-warn' },
+  profile_excluded: { labelKey: 'wfAttrExcluded', cls: 'am-chip am-chip-warn' },
+  unresolved: { labelKey: 'wfAttrUnattributed', cls: 'am-chip' },
+  unattributed: { labelKey: 'wfAttrUnattributed', cls: 'am-chip' },
+}
+
+function WorkflowTable({
+  currency,
+  lang,
+  fx,
+  workflowsState,
+  workflowsData,
+  workflowSort = 'rework',
+  setWorkflowSort,
+  workflowsOffset = 0,
+  setWorkflowsOffset,
+  onRetry,
+  onSelectWorkflow,
+}) {
+  const tableWrapRef = useRef(null)
+  const isFetching = Boolean(workflowsState?.fetching || workflowsState?.status === 'loading')
+  const rows = workflowsData?.workflows || []
+  const rawDisplayedOffset = workflowsData?.filters?.offset
+  const displayedOffset = (rawDisplayedOffset !== undefined && rawDisplayedOffset !== null && Number.isFinite(Number(rawDisplayedOffset)))
+    ? Math.max(0, Number(rawDisplayedOffset))
+    : workflowsOffset
+
+  useEffect(() => {
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0
+  }, [displayedOffset, workflowSort])
+
+  const toolbar = jsxs('div', {
+    className: 'am-wf-toolbar',
+    children: [
+      jsx('div', {
+        style: { display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' },
+        children: WORKFLOW_SORT_OPTIONS.map(opt =>
+          jsx('button', {
+            type: 'button',
+            className: `am-btn ${workflowSort === opt.id ? 'active' : ''}`,
+            onClick: () => {
+              if (typeof setWorkflowSort === 'function') setWorkflowSort(opt.id)
+              if (typeof setWorkflowsOffset === 'function') setWorkflowsOffset(0)
+            },
+            children: tr(opt.labelKey, lang)
+          }, opt.id)
+        )
+      }),
+      workflowsData?.evidenceSummary ? jsx('span', {
+        className: 'am-mono',
+        children: tr('wfSummaryNote', lang, {
+          total: workflowsData.total ?? 0,
+          full: workflowsData.evidenceSummary.fullChains ?? 0,
+          partial: workflowsData.evidenceSummary.partialChains ?? 0,
+        })
+      }) : null
+    ]
+  })
+
+  if (workflowsState?.status === 'loading' && !workflowsData) {
+    return jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
+      children: [toolbar, jsx(PanelState, { status: 'loading', lang })]
+    })
+  }
+  if (workflowsState?.status === 'error' && !workflowsData) {
+    return jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
+      children: [toolbar, jsx(PanelState, { status: 'error', error: workflowsState.error, onRetry, lang })]
+    })
+  }
+
+  const total = Number(workflowsData?.total ?? rows.length)
+  const hasMore = Boolean(workflowsData?.hasMore ?? (displayedOffset + rows.length < total))
+  const pageFrom = rows.length > 0 ? displayedOffset + 1 : 0
+  const pageTo = Math.min(total, displayedOffset + rows.length)
+  const pagerEl = total > WORKFLOWS_PAGE_SIZE || workflowsOffset > 0 || displayedOffset > 0 ? jsxs('div', {
+    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 6, borderTop: '1px solid var(--am-border)', flexShrink: 0 },
+    children: [
+      jsxs('span', {
+        className: 'am-mono',
+        style: { display: 'inline-flex', alignItems: 'center', gap: 8 },
+        children: [
+          tr('sessionsPageRange', lang, { from: pageFrom, to: pageTo, total }),
+          isFetching ? jsx('span', { className: 'am-chip', children: tr('pageLoadingTag', lang) }) : null
+        ]
+      }),
+      jsxs('div', {
+        style: { display: 'flex', gap: 6 },
+        children: [
+          jsx('button', {
+            type: 'button',
+            className: 'am-btn',
+            disabled: (workflowsOffset <= 0 && displayedOffset <= 0) || isFetching,
+            onClick: () => setWorkflowsOffset(prev => Math.max(0, prev - WORKFLOWS_PAGE_SIZE)),
+            children: tr('prevPageBtn', lang)
+          }),
+          jsx('button', {
+            type: 'button',
+            className: 'am-btn',
+            disabled: !hasMore || isFetching,
+            onClick: () => setWorkflowsOffset(prev => prev + WORKFLOWS_PAGE_SIZE),
+            children: tr('nextPageBtn', lang)
+          })
+        ]
+      })
+    ]
+  }) : null
+
+  if (rows.length === 0) {
+    return jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 6 },
+      children: [toolbar, jsx(PanelState, { status: 'empty', emptyText: tr('noWorkflowsData', lang), lang }), pagerEl]
+    })
+  }
+
+  return jsxs('div', {
+    style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 6 },
+    children: [
+      toolbar,
+      jsx('div', {
+        ref: tableWrapRef,
+        className: isFetching ? 'am-table-fetching' : undefined,
+        style: { overflow: 'auto', flex: 1 },
+        children: jsxs('table', {
+          className: 'am-table',
+          children: [
+            jsx('thead', {
+              children: jsxs('tr', {
+                children: [
+                  jsx('th', { children: tr('thWorkflow', lang) }),
+                  jsx('th', { children: tr('thStatus', lang) }),
+                  jsx('th', { children: tr('thCostSplit', lang) }),
+                  jsx('th', { className: 'am-num', children: tr('thReworkAnom', lang) }),
+                  jsx('th', { className: 'am-num', children: tr('thTasksRuns', lang) }),
+                  jsx('th', { children: tr('thRoles', lang) }),
+                  jsx('th', { className: 'am-num', children: tr('thEvidence', lang) })
+                ]
+              })
+            }),
+            jsx('tbody', {
+              children: rows.map(wf => {
+                const cleanTitle = sanitizeDisplayTitle(wf.title || wf.rootTaskId)
+                const isPartialRow = wf.evidence === 'partial' || (wf.coverage?.excludedProfileRuns || 0) > 0
+                const handleOpen = () => {
+                  if (typeof onSelectWorkflow === 'function') {
+                    onSelectWorkflow({
+                      sourceKey: wf.sourceKey || '',
+                      board: wf.board || '',
+                      taskId: wf.rootTaskId,
+                      selectedTaskId: '',
+                    })
+                  }
+                }
+                return jsxs('tr', {
+                  className: `am-click${isPartialRow ? ' am-wf-row-partial' : ''}`,
+                  role: 'button',
+                  tabIndex: 0,
+                  onClick: handleOpen,
+                  onKeyDown: onKeyActivate(handleOpen),
+                  children: [
+                    jsxs('td', {
+                      className: 'am-cell-title',
+                      title: `${wf.rootTaskId} · ${cleanTitle}`,
+                      children: [
+                        jsxs('div', {
+                          style: { display: 'flex', alignItems: 'center', gap: 5 },
+                          children: [
+                            jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(wf.workspace || wf.board, lang) }),
+                            jsx('span', { className: 'am-mono', style: { fontSize: 10 }, children: wf.rootTaskId }),
+                            jsx('strong', { className: 'am-ellipsis', children: cleanTitle })
+                          ]
+                        }),
+                        wf.windowTruncated ? jsx('div', {
+                          className: 'am-mono',
+                          style: { fontSize: 9.5, color: 'var(--am-text-dim)', marginTop: 2 },
+                          children: tr('wfWindowTruncTag', lang, { cost: formatMoney(wf.lifecycleCostUsd, currency, fx) })
+                        }) : null
+                      ]
+                    }),
+                    jsx('td', { children: jsx('span', { className: 'am-chip', children: wf.status || '—' }) }),
+                    jsx('td', {
+                      style: { minWidth: 150 },
+                      children: jsxs('div', {
+                        style: { display: 'flex', flexDirection: 'column', gap: 3 },
+                        children: [
+                          jsxs('div', {
+                            style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
+                            children: [
+                              jsx('strong', { className: 'am-orange', children: formatMoney(wf.totalCostUsd, currency, fx) }),
+                              jsx('span', { className: 'am-mono', style: { fontSize: 9.5 }, children: formatCount(wf.tokens, { unit: 'tok' }) })
+                            ]
+                          }),
+                          jsx(StackedShareBar, { breakdown: wf.breakdown, currency, fx, lang, compact: true })
+                        ]
+                      })
+                    }),
+                    jsx('td', {
+                      className: 'am-num',
+                      children: jsxs('div', {
+                        style: { display: 'inline-flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' },
+                        children: [
+                          wf.rejectionCount > 0
+                            ? jsx('span', { className: 'am-chip am-chip-warn', children: `${wf.rejectionCount} ${tr('wfRejectedTag', lang)}` })
+                            : null,
+                          wf.failureRunCount > 0
+                            ? jsx('span', { className: 'am-chip am-chip-err', children: `${wf.failureRunCount} ${tr('segFailure', lang)}` })
+                            : null,
+                          wf.blockedRunCount > 0
+                            ? jsx('span', { className: 'am-chip', children: `${wf.blockedRunCount} ${tr('segBlocked', lang)}` })
+                            : null,
+                          (wf.rejectionCount === 0 && wf.failureRunCount === 0 && wf.blockedRunCount === 0)
+                            ? jsx('span', { className: 'am-mono', children: '—' })
+                            : null
+                        ]
+                      })
+                    }),
+                    jsxs('td', {
+                      className: 'am-num',
+                      children: [
+                        jsx('div', { children: `${wf.taskCount} / ${wf.runCount}` }),
+                        jsx('div', { className: 'am-mono', style: { fontSize: 9.5, color: 'var(--am-text-dim)' }, children: formatDurationMs(wf.activeDurationMs || wf.wallDurationMs) })
+                      ]
+                    }),
+                    jsx('td', {
+                      children: jsx('div', {
+                        style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
+                        children: (wf.roles || []).slice(0, 4).map(r =>
+                          jsx('span', { className: 'am-chip', children: r }, r)
+                        )
+                      })
+                    }),
+                    jsx('td', {
+                      className: 'am-num',
+                      children: jsx(EvidenceBadge, { evidence: wf.evidence, coverage: wf.coverage, lang })
+                    })
+                  ]
+                }, wf.workflowKey || `${wf.sourceKey}:${wf.rootTaskId}`)
+              })
+            })
+          ]
+        })
+      }),
+      pagerEl
+    ]
+  })
+}
+
+function WorkflowDetail({
+  currency,
+  lang,
+  fx,
+  filters,
+  costFocus,
+  setCostFocus,
+  detailState,
+  onBack,
+  onRetry,
+  openSessionSafe,
+  openSessionModal,
+  openSurfacesSettings,
+  defaultViewMode,
+}) {
+  const isAccessError = detailState?.status === 'error' && (detailState.error?.code === '404' || detailState.error?.code === '403')
+  const detail = isAccessError ? null : (detailState?.data || null)
+  const hydratedKey = detail?.workflowKey || ''
+
+  const [collapsedTasks, setCollapsedTasks] = useState(() => getDefaultCollapsedTaskIds(detail?.tasks))
+  const [expandedReasons, setExpandedReasons] = useState(() => new Set())
+  const [showAllTaskRuns, setShowAllTaskRuns] = useState(false)
+  const [detailViewMode, setDetailViewMode] = useState(() => {
+    if (defaultViewMode === 'tree' || defaultViewMode === 'swimlane') return defaultViewMode
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('am_wf_detail_view') : ''
+      if (saved === 'tree' || saved === 'swimlane') return saved
+    } catch {}
+    return 'swimlane'
+  })
+  const prevHydratedKeyRef = useRef(hydratedKey)
+
+  useEffect(() => {
+    if (hydratedKey && hydratedKey !== prevHydratedKeyRef.current) {
+      prevHydratedKeyRef.current = hydratedKey
+      setCollapsedTasks(getDefaultCollapsedTaskIds(detail?.tasks))
+      setExpandedReasons(new Set())
+      setShowAllTaskRuns(false)
+    }
+  }, [hydratedKey, detail?.tasks])
+
+  const changeDetailViewMode = useCallback((nextMode) => {
+    const val = nextMode === 'tree' ? 'tree' : 'swimlane'
+    setDetailViewMode(val)
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('am_wf_detail_view', val)
+    } catch {}
+  }, [])
+
+  const backBar = jsxs('div', {
+    className: 'am-wf-det-head',
+    children: [
+      jsxs('div', {
+        style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 },
+        children: [
+          jsx('button', { type: 'button', className: 'am-btn', onClick: onBack, children: tr('wfBackBtn', lang) }),
+          detail ? jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(detail.workspace || detail.board, lang) }) : null,
+          detail ? jsx('span', { className: 'am-mono', children: detail.rootTaskId }) : null,
+          detail ? jsx('strong', { style: { fontSize: 13 }, children: sanitizeDisplayTitle(detail.title || detail.rootTaskId) }) : null,
+          detail ? jsx('span', { className: 'am-chip', children: detail.status || '—' }) : null,
+          detail ? jsx(EvidenceBadge, { evidence: detail.evidence, coverage: detail.coverage, lang }) : null
+        ]
+      }),
+      detail?.originSession && detail.originSession.canOpenSession && detail.originSession.sessionId ? jsxs('div', {
+        style: { display: 'inline-flex', gap: 5, flexShrink: 0 },
+        children: [
+          jsx('button', {
+            type: 'button',
+            className: 'am-btn active',
+            onClick: () => openSessionSafe(detail.originSession.sessionId, detail.originSession.profile),
+            children: tr('wfOriginSessionBtn', lang)
+          }),
+          jsx('button', {
+            type: 'button',
+            className: 'am-btn',
+            onClick: () => openSessionModal(detail.originSession.sessionId, detail.originSession.profile),
+            children: tr('detailBtn', lang)
+          })
+        ]
+      }) : null
+    ]
+  })
+
+  if (isAccessError) {
+    return jsxs('div', {
+      className: 'am-wf-detail',
+      children: [
+        backBar,
+        jsx(PanelState, { status: 'empty', emptyText: tr('wfDetailNotFound', lang), lang })
+      ]
+    })
+  }
+  if (detailState?.status === 'loading' && !detail) {
+    return jsxs('div', { className: 'am-wf-detail', children: [backBar, jsx(PanelState, { status: 'loading', lang })] })
+  }
+  if (detailState?.status === 'error' && !detail) {
+    return jsxs('div', {
+      className: 'am-wf-detail',
+      children: [
+        backBar,
+        jsx(PanelState, { status: 'error', error: detailState.error, onRetry, lang })
+      ]
+    })
+  }
+  if (!detail) return null
+
+  const allTasks = Array.isArray(detail.tasks) ? detail.tasks : []
+  const displayRows = buildWorkflowTreeDisplayRows(allTasks, collapsedTasks)
+  const explicitSelectedTaskId = String(costFocus?.selectedTaskId || '')
+  const selectedTaskId = explicitSelectedTaskId || detail.requestedTaskId || detail.rootTaskId
+  const selectedTask = allTasks.find(t => !t.sharedRef && t.taskId === selectedTaskId) || allTasks.find(t => !t.sharedRef) || null
+  const swimlaneSelectedTaskId = explicitSelectedTaskId && allTasks.some(t => !t.sharedRef && t.taskId === explicitSelectedTaskId)
+    ? explicitSelectedTaskId
+    : ''
+
+  const visibleRuns = showAllTaskRuns
+    ? allTasks.filter(t => !t.sharedRef).flatMap(t => (t.runs || []).map(r => ({ ...r, _taskId: t.taskId, _taskTitle: t.title })))
+        .sort((a, b) => Number(a.startedAt || 0) - Number(b.startedAt || 0) || Number(a.runId || 0) - Number(b.runId || 0))
+    : (selectedTask?.runs || []).map(r => ({ ...r, _taskId: selectedTask.taskId, _taskTitle: selectedTask.title }))
+
+  const toggleCollapseTask = (tid) => {
+    setCollapsedTasks(prev => {
+      const next = new Set(prev)
+      if (next.has(tid)) next.delete(tid)
+      else next.add(tid)
+      return next
+    })
+  }
+
+  const toggleReason = (rk) => {
+    setExpandedReasons(prev => {
+      const next = new Set(prev)
+      if (next.has(rk)) next.delete(rk)
+      else next.add(rk)
+      return next
+    })
+  }
+
+  const hasIsoExcluded = Boolean(
+    detail.crossProfileIncomplete ||
+    (detail.coverage?.isolationExcludedRuns || 0) > 0 ||
+    (
+      detail.crossProfileIncomplete !== false &&
+      detail.includeAllProfiles !== true &&
+      !detail.externalIncomplete &&
+      (detail.coverage?.externalExcludedRuns || 0) === 0 &&
+      (detail.coverage?.excludedProfileRuns || 0) > 0
+    )
+  )
+  const hasExtExcluded = Boolean(
+    !hasIsoExcluded && (
+      detail.externalIncomplete ||
+      (detail.coverage?.externalExcludedRuns || 0) > 0 ||
+      (detail.includeAllProfiles === true && (detail.coverage?.excludedProfileRuns || 0) > 0) ||
+      (detail.crossProfileIncomplete === false && (detail.coverage?.excludedProfileRuns || 0) > 0)
+    )
+  )
+
+  const totalRunCount = allTasks.reduce((acc, t) => acc + (!t.sharedRef && Array.isArray(t.runs) ? t.runs.length : 0), 0)
+  const effectiveViewMode = (detailViewMode === 'swimlane' && totalRunCount > 0) ? 'swimlane' : 'tree'
+  const selectTaskId = (tid) => {
+    setShowAllTaskRuns(false)
+    if (typeof setCostFocus === 'function') {
+      setCostFocus(prev => (prev ? { ...prev, selectedTaskId: tid } : prev))
+    }
+  }
+
+  return jsxs('div', {
+    className: 'am-wf-detail',
+    children: [
+      backBar,
+      !detail.inFilterWindow ? jsx('div', {
+        className: 'am-bar am-info-banner',
+        children: jsx('span', {
+          className: 'am-mono',
+          style: { color: 'var(--am-text)' },
+          children: tr('wfOutOfWindowNotice', lang, { range: String(filters?.range || '7d').toUpperCase() })
+        })
+      }) : null,
+      hasIsoExcluded ? jsx(CrossProfileBanner, {
+        mode: 'isolation',
+        excludedProfiles: detail.excludedProfiles,
+        lang,
+        onOpenSettings: openSurfacesSettings,
+      }) : (hasExtExcluded ? jsx(CrossProfileBanner, {
+        mode: 'external',
+        externalLabels: detail.externalExcludedLabels?.length ? detail.externalExcludedLabels : detail.excludedProfiles,
+        lang,
+      }) : null),
+
+      // KPI Strip
+      jsxs('div', {
+        className: 'am-wf-det-kpis',
+        children: [
+          jsxs('div', {
+            className: 'am-wf-det-card',
+            children: [
+              jsx('div', { className: 'am-ptitle', children: tr('wfKpiLifecycle', lang) }),
+              jsx('div', { className: 'am-wf-det-val am-orange', children: formatMoney(detail.totalCostUsd, currency, fx) }),
+              jsx('div', { className: 'am-mono', children: tr('wfKpiWindowSub', lang, { cost: formatMoney(detail.windowCostUsd, currency, fx) }) })
+            ]
+          }),
+          jsxs('div', {
+            className: 'am-wf-det-card',
+            children: [
+              jsx('div', { className: 'am-ptitle', children: tr('wfKpiPostRej', lang) }),
+              jsx('div', { className: `am-wf-det-val ${(detail.diagnostics?.postRejectionUsd || 0) > 0 ? 'am-amber' : ''}`, children: formatMoney(detail.diagnostics?.postRejectionUsd || 0, currency, fx) }),
+              jsx('div', { className: 'am-mono', children: tr('wfKpiPostRejSub', lang, { rej: detail.rejectionCount || 0, failRew: formatMoney(detail.diagnostics?.failureDuringReworkUsd || 0, currency, fx) }) })
+            ]
+          }),
+          jsxs('div', {
+            className: 'am-wf-det-card',
+            children: [
+              jsx('div', { className: 'am-ptitle', children: tr('wfKpiDuration', lang) }),
+              jsx('div', { className: 'am-wf-det-val', children: `${formatDurationMs(detail.wallDurationMs)} / ${formatDurationMs(detail.activeDurationMs)}` }),
+              jsx('div', { className: 'am-mono', children: `${detail.taskCount || 0} tasks · ${detail.runCount || 0} runs` })
+            ]
+          }),
+          jsxs('div', {
+            className: 'am-wf-det-card',
+            children: [
+              jsx('div', { className: 'am-ptitle', children: tr('wfKpiCacheTok', lang) }),
+              jsx('div', { className: 'am-wf-det-val am-green', children: formatMoney(detail.cacheSavingsUsd, currency, fx) }),
+              jsx('div', { className: 'am-mono', children: `${formatCount(detail.tokens, { unit: 'tok' })} · ${formatCount(detail.apiCalls)}c` })
+            ]
+          })
+        ]
+      }),
+
+      // Breakdown Stacked Bar + Legend
+      jsx(StackedShareBar, { breakdown: detail.breakdown, currency, fx, lang, showLegend: true }),
+
+      // View Mode Switcher: [ Swimlane Flow | Task Tree ]
+      jsxs('div', {
+        className: 'am-wf-view-bar',
+        children: [
+          jsxs('div', {
+            style: { display: 'inline-flex', gap: 5, flexWrap: 'wrap' },
+            role: 'tablist',
+            children: [
+              jsx('button', {
+                type: 'button',
+                role: 'tab',
+                'aria-selected': effectiveViewMode === 'swimlane',
+                disabled: totalRunCount === 0,
+                className: `am-btn am-btn-tab ${effectiveViewMode === 'swimlane' ? 'active' : ''}`,
+                onClick: () => changeDetailViewMode('swimlane'),
+                children: tr('wfViewSwimlane', lang),
+              }),
+              jsx('button', {
+                type: 'button',
+                role: 'tab',
+                'aria-selected': effectiveViewMode === 'tree',
+                className: `am-btn am-btn-tab ${effectiveViewMode === 'tree' ? 'active' : ''}`,
+                onClick: () => changeDetailViewMode('tree'),
+                children: tr('wfViewTree', lang),
+              }),
+            ],
+          }),
+          effectiveViewMode === 'swimlane' ? jsx('span', {
+            className: 'am-mono',
+            style: { fontSize: 10, color: 'var(--am-text-dim)' },
+            children: tr('wfSwimlaneHint', lang),
+          }) : null,
+        ],
+      }),
+
+      effectiveViewMode === 'swimlane'
+        ? jsx(WorkflowSwimlaneView, {
+            detail,
+            currency,
+            lang,
+            fx,
+            selectedTaskId: swimlaneSelectedTaskId,
+            onSelectTask: selectTaskId,
+            onSwitchToTree: () => changeDetailViewMode('tree'),
+            expandedReasons,
+            toggleReason,
+            openSessionSafe,
+            openSessionModal,
+          })
+        : jsxs('div', {
+            className: 'am-wf-det-body',
+            children: [
+          // Left pane: Indented TaskTreeTable
+          jsxs('div', {
+            className: 'am-wf-pane',
+            children: [
+              jsxs('div', {
+                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                children: [
+                  jsx('div', { className: 'am-ptitle', children: tr('wfTaskTreeTitle', lang, { n: allTasks.length }) }),
+                  allTasks.length > 5 ? jsxs('div', {
+                    style: { display: 'inline-flex', gap: 4 },
+                    children: [
+                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => setCollapsedTasks(new Set()), children: tr('wfExpandAllBtn', lang) }),
+                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => setCollapsedTasks(getDefaultCollapsedTaskIds(allTasks, 0)), children: tr('wfCollapseDeepBtn', lang) })
+                    ]
+                  }) : null
+                ]
+              }),
+              jsx('div', {
+                style: { overflow: 'auto', maxHeight: 460 },
+                children: jsxs('table', {
+                  className: 'am-table',
+                  children: [
+                    jsx('thead', {
+                      children: jsxs('tr', {
+                        children: [
+                          jsx('th', { children: tr('thWorkflow', lang) }),
+                          jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
+                          jsx('th', { className: 'am-num', children: tr('thEvidence', lang) })
+                        ]
+                      })
+                    }),
+                    jsx('tbody', {
+                      children: displayRows.map((node, idx) => {
+                        const isSelected = !showAllTaskRuns && !node.sharedRef && selectedTask && selectedTask.taskId === node.taskId
+                        const rowTitle = sanitizeDisplayTitle(node.title || node.taskId)
+                        const selectNode = () => {
+                          setShowAllTaskRuns(false)
+                          if (typeof setCostFocus === 'function') {
+                            setCostFocus(prev => (prev ? { ...prev, selectedTaskId: node.taskId } : prev))
+                          }
+                        }
+                        return jsxs('tr', {
+                          className: `am-wf-tree-row${isSelected ? ' is-selected' : ''}${node.sharedRef ? ' is-shared' : ''}`,
+                          role: 'button',
+                          tabIndex: 0,
+                          onClick: selectNode,
+                          onKeyDown: onKeyActivate(selectNode),
+                          children: [
+                            jsx('td', {
+                              style: { paddingLeft: 8 + Math.min(node.depth, 6) * 14 },
+                              children: jsxs('div', {
+                                style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' },
                                 children: [
-                                  jsx('th', { children: tr('thProfile', lang) }),
-                                  jsx('th', { className: 'am-num', children: tr('thTotalCost', lang) }),
-                                  jsx('th', { className: 'am-num', children: tr('thShare', lang) }),
-                                  jsx('th', { className: 'am-num', children: tr('thCacheSaved', lang) }),
-                                  jsx('th', { className: 'am-num', children: tr('thProjectCost', lang) }),
-                                  jsx('th', { className: 'am-num', children: tr('thGeneralCost', lang) }),
-                                  jsx('th', { className: 'am-num', children: tr('thCallsTokens', lang) }),
-                                  jsx('th', { children: tr('thTopModel', lang) }),
-                                  jsx('th', { children: tr('thTopProjects', lang) })
+                                  node.hasChildren ? jsx('button', {
+                                    type: 'button',
+                                    className: 'am-wf-chevron',
+                                    'aria-expanded': !node.isCollapsed,
+                                    onClick: e => {
+                                      e.stopPropagation()
+                                      toggleCollapseTask(node.taskId)
+                                    },
+                                    children: node.isCollapsed ? '▸' : '▾'
+                                  }) : jsx('span', { style: { display: 'inline-block', width: 16 } }),
+                                  jsx('span', { className: 'am-mono', style: { fontSize: 10 }, children: node.taskId }),
+                                  jsx('strong', { style: { fontSize: 11 }, children: rowTitle }),
+                                  node.sharedRef ? jsx('span', {
+                                    className: 'am-chip',
+                                    title: tr('wfSharedRefTip', lang),
+                                    children: tr('wfSharedRefBadge', lang)
+                                  }) : null,
+                                  !node.sharedRef && node.rejectionCount > 0 ? jsx('span', {
+                                    className: 'am-chip am-chip-warn',
+                                    children: `${node.rejectionCount} ${tr('wfRejectedTag', lang)}`
+                                  }) : null,
+                                  !node.sharedRef && node.failureRunCount > 0 ? jsx('span', {
+                                    className: 'am-chip am-chip-err',
+                                    children: `${node.failureRunCount} ${tr('segFailure', lang)}`
+                                  }) : null
                                 ]
                               })
                             }),
-                            jsx('tbody', {
-                              children: rows.map(pr => {
-                                const agentKey = pr.agent
-                                const profName = pr.profile || (String(agentKey || '').startsWith('hermes:') ? String(agentKey).slice(7) : agentKey)
-                                const topProjs = pr.topProjects || []
-                                return jsxs('tr', {
-                                  className: 'am-click',
-                                  role: 'button',
-                                  tabIndex: 0,
-                                  title: `${agentKey} · ${tr('avgPerSession', lang)} ${formatMoney(pr.avgCostPerSessionUsd || 0, currency, fx)}`,
-                                  onClick: () => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey })),
-                                  onKeyDown: onKeyActivate(() => setFilters(prev => ({ ...prev, agent: prev.agent === agentKey ? '' : agentKey }))),
-                                  children: [
-                                    jsxs('td', { children: [jsx('strong', { children: profName }), jsx('span', { className: 'am-mono', children: ` (${pr.sessions || 0} ${tr('sessUnitShort', lang)})` })] }),
-                                    jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(pr.costUsd, currency, fx) }) }),
-                                    jsx('td', { className: 'am-num', children: `${pr.sharePct ?? 0}%` }),
-                                    jsx('td', { className: 'am-num am-green', children: formatMoney(pr.cacheSavingsUsd, currency, fx) }),
-                                    jsx('td', { className: 'am-num', children: `${formatMoney(pr.projectCostUsd || 0, currency, fx)} (${pr.projectCount || 0})` }),
-                                    jsx('td', { className: 'am-num', children: formatMoney(pr.generalCostUsd || 0, currency, fx) }),
-                                    jsx('td', { className: 'am-num', children: `${formatCount(pr.apiCalls)} / ${formatCount(pr.tokens, { unit: 'tok' })}` }),
-                                    jsx('td', { children: jsx('span', { className: 'am-chip', children: pr.topModel || '-' }) }),
-                                    jsx('td', {
-                                      children: topProjs.length > 0
-                                        ? jsx('div', {
-                                            style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-                                            children: topProjs.map(tp =>
-                                              jsx('span', {
-                                                className: 'am-chip',
-                                                role: 'button',
-                                                tabIndex: 0,
-                                                style: { cursor: 'pointer' },
-                                                title: `${tp.displayName} · ${tr('clickToFilter', lang)}`,
-                                                onClick: e => {
-                                                  e.stopPropagation()
-                                                  setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
-                                                },
-                                                onKeyDown: onKeyActivate(e => {
-                                                  e.stopPropagation()
-                                                  setFilters(prev => ({ ...prev, workspace: prev.workspace === tp.project ? '' : tp.project }))
-                                                }),
-                                                children: `${tp.displayName} ${formatMoney(tp.costUsd, currency, fx)}`
-                                              }, tp.project)
-                                            )
-                                          })
-                                        : jsx('span', { className: 'am-mono', children: '-' })
-                                    })
-                                  ]
-                                }, agentKey)
-                              })
+                            jsx('td', {
+                              className: 'am-num am-orange',
+                              title: node.sharedRef ? tr('wfSharedRefTip', lang) : undefined,
+                              children: node.sharedRef ? '—' : formatMoney(node.costUsd, currency, fx)
+                            }),
+                            jsx('td', {
+                              className: 'am-num',
+                              children: node.sharedRef ? '—' : jsx(EvidenceBadge, { evidence: node.evidence, coverage: node.coverage, lang })
                             })
                           ]
-                        })
+                        }, `${node.taskId}-${idx}`)
                       })
-                    })()
-              ) : null,
+                    })
+                  ]
+                })
+              })
+            ]
+          }),
 
-              // TAB: KANBAN CHAINS
-              costTab === 'kanban' ? (
-                costKanbanState.status === 'loading' && !costKanban
-                  ? jsx(PanelState, { status: 'loading', lang })
-                  : costKanbanState.status === 'error' && !costKanban
-                    ? jsx(PanelState, { status: 'error', error: costKanbanState.error, onRetry: loadCostBase, lang })
-                    : (costKanban?.chains || []).length === 0
-                      ? jsx(PanelState, { status: 'empty', emptyText: tr('noKanbanData', lang), lang })
-                      : jsx('div', {
-                          style: { overflow: 'auto', flex: 1 },
-                          children: jsxs('table', {
-                            className: 'am-table',
+          // Right pane: Ordered RunList
+          jsxs('div', {
+            className: 'am-wf-pane',
+            children: [
+              jsxs('div', {
+                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                children: [
+                  jsx('div', {
+                    className: 'am-ptitle',
+                    children: tr('wfRunTimelineTitle', lang, { n: visibleRuns.length })
+                  }),
+                  allTasks.length > 1 ? jsx('button', {
+                    type: 'button',
+                    className: `am-btn ${showAllTaskRuns ? 'active' : ''}`,
+                    onClick: () => setShowAllTaskRuns(v => !v),
+                    children: tr('wfShowAllRunsBtn', lang)
+                  }) : null
+                ]
+              }),
+              visibleRuns.length === 0
+                ? jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('wfNoRuns', lang), lang })
+                : jsx('div', {
+                    className: 'am-run-list',
+                    children: visibleRuns.map((run, idx) => {
+                      const isExcl = run.attributionStatus === 'profile_excluded'
+                      const attrMeta = RUN_ATTR_STATUS_META[run.attributionStatus] || RUN_ATTR_STATUS_META.unattributed
+                      const cardCls = [
+                        'am-run-card',
+                        run.isRejection ? 'is-rejected' : '',
+                        run.resultAxis === 'failure' ? 'is-failed' : '',
+                        run.resultAxis === 'blocked' ? 'is-blocked' : '',
+                        isExcl ? 'is-excluded' : '',
+                        !run.inFilterWindow ? 'is-outside' : '',
+                      ].filter(Boolean).join(' ')
+
+                      const reasonKey = `${run._taskId}:${run.runId}:${idx}`
+                      const reasonText = isExcl ? '' : String(run.reasonExcerpt || '').trim()
+                      const longReason = reasonText.length > 140
+                      const reasonOpen = expandedReasons.has(reasonKey)
+                      const canOpen = !isExcl && Boolean(run.canOpenSession && run.sessionId)
+                      const targetProf = run.resolvedProfile || run.profile
+                      const hasCache = run.cacheHitPct !== null && run.cacheHitPct !== undefined
+
+                      return jsxs('div', {
+                        className: cardCls,
+                        children: [
+                          jsxs('div', {
+                            className: 'am-run-top',
                             children: [
-                              jsx('thead', {
-                                children: jsxs('tr', {
-                                  children: [
-                                    jsx('th', { children: tr('thProjectReqId', lang) }),
-                                    jsx('th', { children: tr('thKanbanTitle', lang) }),
-                                    jsx('th', { children: tr('thStatus', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thChainCost', lang) }),
-                                    jsx('th', { className: 'am-num', children: tr('thChildSessions', lang) }),
-                                    jsx('th', { children: tr('thRoleBreakdown', lang) })
-                                  ]
-                                })
-                              }),
-                              jsx('tbody', {
-                                children: (costKanban?.chains || []).flatMap(c => {
-                                  const key = `${c.board}::${c.taskId}`
-                                  const open = expandedChains.has(key)
-                                  const cleanTitle = sanitizeDisplayTitle(c.title)
-                                  const toggleChain = () => {
-                                    const next = new Set(expandedChains)
-                                    if (next.has(key)) next.delete(key)
-                                    else next.add(key)
-                                    setExpandedChains(next)
-                                  }
-                                  const mainRow = jsxs('tr', {
-                                    className: 'am-click',
-                                    role: 'button',
-                                    tabIndex: 0,
-                                    'aria-expanded': open,
-                                    onClick: toggleChain,
-                                    onKeyDown: onKeyActivate(toggleChain),
-                                    children: [
-                                      jsxs('td', { children: [jsx('span', { className: 'am-mono', children: open ? '▾ ' : '▸ ' }), jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(c.workspace, lang) }), ' ', jsx('span', { className: 'am-mono', children: c.taskId })] }),
-                                      jsx('td', { className: 'am-cell-title', title: cleanTitle, children: jsx('strong', { children: cleanTitle }) }),
-                                      jsx('td', { children: jsx('span', { className: 'am-chip', children: c.status }) }),
-                                      jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(c.chainCostUsd, currency, fx) }) }),
-                                      jsx('td', { className: 'am-num', children: `${c.childCount} / ${c.sessionCount}` }),
-                                      jsx('td', {
-                                        children: jsx('div', {
-                                          style: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-                                          children: Object.entries(c.byRole || {}).sort((a, b) => b[1] - a[1]).map(([role, amt]) =>
-                                            jsx('span', { className: 'am-chip', children: `${role}: ${formatMoney(amt, currency, fx)}` }, role)
-                                          )
-                                        })
-                                      })
-                                    ]
-                                  }, key)
-
-                                  if (!open) return [mainRow]
-
-                                  const detailRow = jsx('tr', {
-                                    children: jsx('td', {
-                                      colSpan: 6,
-                                      className: 'am-chain-detail',
-                                      children: jsxs('div', {
-                                        style: { display: 'flex', flexDirection: 'column', gap: 5, borderLeft: '2px solid var(--am-border-hi)', paddingLeft: 10 },
-                                        children: [
-                                          ...(c.children || []).map(ch =>
-                                            jsxs('div', {
-                                              className: 'am-chain-card',
-                                              children: [
-                                                jsxs('div', { children: [jsx('span', { className: 'am-chip', children: ch.taskId }), ' ', jsx('strong', { children: sanitizeDisplayTitle(ch.title) }), jsx('span', { className: 'am-mono', children: ` (${ch.status})` })] }),
-                                                jsx('div', { className: 'am-orange', children: `${formatMoney(ch.costUsd, currency, fx)} · ${formatCount(ch.tokens, { unit: 'tok' })}` })
-                                              ]
-                                            }, ch.taskId)
-                                          ),
-                                          ...(c.sessions || []).map(s =>
-                                            jsxs('div', {
-                                              className: 'am-chain-card',
-                                              children: [
-                                                jsxs('div', { className: 'am-ellipsis', children: [jsx('span', { className: 'am-chip', children: s.profile }), ' ', sanitizeDisplayTitle(s.title || s.sessionId), s.sharedBy ? jsx('span', { className: 'am-mono', children: tr('sharedSplit', lang, { n: s.sharedBy }) }) : null] }),
-                                                jsxs('div', {
-                                                  style: { display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 },
-                                                  children: [
-                                                    jsx('strong', { className: 'am-orange', children: formatMoney(s.costUsd, currency, fx) }),
-                                                    jsx('button', { type: 'button', className: 'am-btn', onClick: e => { e.stopPropagation(); openSessionSafe(s.sessionId, s.profile) }, children: tr('openChat', lang) }),
-                                                    jsx('button', { type: 'button', className: 'am-btn', onClick: e => { e.stopPropagation(); openSessionModal(s.sessionId, s.profile) }, children: tr('detailBtn', lang) })
-                                                  ]
-                                                })
-                                              ]
-                                            }, s.sessionId + s.profile)
-                                          )
-                                        ]
-                                      })
-                                    })
-                                  }, key + '-detail')
-
-                                  return [mainRow, detailRow]
-                                })
-                              })
-                            ]
-                          })
-                        })
-              ) : null,
-
-              // TAB: SESSIONS (Paginated per Contract C2: limit=50, offset, total, hasMore)
-              costTab === 'sessions' ? (
-                costTabStates.sessions.status === 'loading' && !costSessions
-                  ? jsx(PanelState, { status: 'loading', lang })
-                  : costTabStates.sessions.status === 'error' && !costSessions
-                    ? jsx(PanelState, { status: 'error', error: costTabStates.sessions.error, onRetry: loadCostTab, lang })
-                    : (costSessions?.sessions || []).length === 0
-                      ? jsx(PanelState, { status: 'empty', emptyText: tr('noSessionsData', lang), lang })
-                      : (() => {
-                          const sessList = costSessions?.sessions || []
-                          const totalSess = Number(costSessions?.total ?? sessList.length)
-                          const hasMoreSess = Boolean(costSessions?.hasMore ?? (sessionsOffset + sessList.length < totalSess))
-                          const pageFrom = totalSess > 0 ? sessionsOffset + 1 : 0
-                          const pageTo = Math.min(totalSess, sessionsOffset + sessList.length)
-                          return jsxs('div', {
-                            style: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 6 },
-                            children: [
-                              jsx('div', {
-                                style: { overflow: 'auto', flex: 1 },
-                                children: jsxs('table', {
-                                  className: 'am-table',
-                                  children: [
-                                    jsx('thead', {
-                                      children: jsxs('tr', {
-                                        children: [
-                                          jsx('th', { children: tr('thSessionTitle', lang) }),
-                                          jsx('th', { children: tr('thProjectRole', lang) }),
-                                          jsx('th', { children: tr('thKanbanCard', lang) }),
-                                          jsx('th', { className: 'am-num', children: tr('thTreeCost', lang) }),
-                                          jsx('th', { className: 'am-num', children: tr('thDirectSessionCost', lang) }),
-                                          jsx('th', { className: 'am-num', children: tr('thTokensCalls', lang) }),
-                                          jsx('th', { className: 'am-num', children: tr('thActions', lang) })
-                                        ]
-                                      })
-                                    }),
-                                    jsx('tbody', {
-                                      children: sessList.map(s => {
-                                        const cleanTitle = sanitizeDisplayTitle(s.title || s.sessionId)
-                                        return jsxs('tr', {
-                                          children: [
-                                            jsxs('td', {
-                                              className: 'am-cell-title',
-                                              title: cleanTitle,
-                                              children: [
-                                                jsx('strong', { children: cleanTitle }),
-                                                jsx('div', { className: 'am-mono', children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} ${tr('subUnitShort', lang)}` : ''}` })
-                                              ]
-                                            }),
-                                            jsxs('td', { children: [jsx('span', { className: 'am-chip', children: formatWorkspaceLabel(s.workspace, lang) }), ' ', jsx('span', { className: 'am-mono', children: s.agent })] }),
-                                            jsx('td', { children: s.kanbanTask ? jsx('span', { className: 'am-chip', title: s.kanbanTask.title, children: s.kanbanTask.taskId }) : jsx('span', { className: 'am-mono', children: '—' }) }),
-                                            jsx('td', { className: 'am-num am-orange', children: jsx('strong', { children: formatMoney(s.treeCostUsd, currency, fx) }) }),
-                                            jsx('td', { className: 'am-num', children: formatMoney(s.directCostUsd, currency, fx) }),
-                                            jsx('td', { className: 'am-num', children: `${formatCount(s.tokens, { unit: 'tok' })} (${formatCount(s.apiCalls)}c)` }),
-                                            jsx('td', {
-                                              className: 'am-num',
-                                              children: jsxs('div', {
-                                                style: { display: 'inline-flex', gap: 4 },
-                                                children: [
-                                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(s.sessionId, s.agent), children: tr('openChat', lang) }),
-                                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(s.sessionId, s.agent), children: tr('detailBtn', lang) })
-                                                ]
-                                              })
-                                            })
-                                          ]
-                                        }, s.sessionId + s.agent)
-                                      })
-                                    })
-                                  ]
-                                })
-                              }),
-                              totalSess > SESSIONS_PAGE_SIZE || sessionsOffset > 0 ? jsxs('div', {
-                                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 6, borderTop: '1px solid var(--am-border)', flexShrink: 0 },
+                              jsxs('div', {
+                                style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
                                 children: [
-                                  jsx('span', { className: 'am-mono', children: tr('sessionsPageRange', lang, { from: pageFrom, to: pageTo, total: totalSess }) }),
-                                  jsxs('div', {
-                                    style: { display: 'flex', gap: 6 },
-                                    children: [
-                                      jsx('button', {
-                                        type: 'button',
-                                        className: 'am-btn',
-                                        disabled: sessionsOffset <= 0 || costTabStates.sessions.status === 'loading',
-                                        onClick: () => setSessionsOffset(prev => Math.max(0, prev - SESSIONS_PAGE_SIZE)),
-                                        children: tr('prevPageBtn', lang)
-                                      }),
-                                      jsx('button', {
-                                        type: 'button',
-                                        className: 'am-btn',
-                                        disabled: !hasMoreSess || costTabStates.sessions.status === 'loading',
-                                        onClick: () => setSessionsOffset(prev => prev + SESSIONS_PAGE_SIZE),
-                                        children: tr('nextPageBtn', lang)
-                                      })
-                                    ]
-                                  })
+                                  jsx('span', { className: 'am-mono', style: { fontWeight: 700 }, children: `#${idx + 1}` }),
+                                  showAllTaskRuns ? jsx('span', { className: 'am-chip', children: run._taskId }) : null,
+                                  jsx('span', { className: 'am-chip', children: run.profile || run.stepKey || 'agent' }),
+                                  run.stepKey ? jsx('span', { className: 'am-mono', style: { fontSize: 10 }, children: run.stepKey }) : null,
+                                  jsx('span', {
+                                    className: `am-chip ${run.isRejection ? 'am-chip-warn' : (run.resultAxis === 'failure' ? 'am-chip-err' : (run.status === 'completed' || run.outcome === 'approved' ? 'am-chip-ok' : ''))}`,
+                                    children: run.outcome || run.status || '—'
+                                  }),
+                                  run.workStage === 'rework' ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('wfReworkStageTag', lang) }) : null,
+                                  !run.inFilterWindow ? jsx('span', { className: 'am-chip', children: tr('wfOutsideWindowTag', lang) }) : null,
+                                  jsx('span', { className: attrMeta.cls, children: tr(attrMeta.labelKey, lang) })
+                                ]
+                              }),
+                              jsx('strong', { className: 'am-orange am-mono', children: isExcl ? '—' : formatMoney(run.costUsd, currency, fx) })
+                            ]
+                          }),
+                          jsxs('div', {
+                            style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 10 },
+                            children: [
+                              jsx('span', {
+                                className: 'am-mono',
+                                style: { color: 'var(--am-text-dim)' },
+                                children: `${fmtTime(run.startedAt, true)} · ${formatDurationMs(run.durationMs)}${!isExcl ? ` · ${formatCount(run.tokens, { unit: 'tok' })} (${formatCount(run.apiCalls)}c)${hasCache ? ` · ${tr('sessCacheShort', lang, { pct: run.cacheHitPct })}` : ''}` : ''}`
+                              }),
+                              canOpen ? jsxs('div', {
+                                style: { display: 'inline-flex', gap: 4, flexShrink: 0 },
+                                children: [
+                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(run.sessionId, targetProf), children: tr('openChat', lang) }),
+                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf), children: tr('detailBtn', lang) })
                                 ]
                               }) : null
                             ]
-                          })
-                        })()
-              ) : null
+                          }),
+                          reasonText ? jsxs('div', {
+                            style: { display: 'flex', flexDirection: 'column', gap: 4 },
+                            children: [
+                              (!longReason || reasonOpen) ? jsx('div', { className: 'am-run-reason', children: reasonText }) : null,
+                              longReason ? jsx('button', {
+                                type: 'button',
+                                className: 'am-btn',
+                                style: { alignSelf: 'flex-start', height: 20, fontSize: 9.5, padding: '0 6px' },
+                                onClick: () => toggleReason(reasonKey),
+                                children: tr(reasonOpen ? 'wfHideReasonBtn' : 'wfShowReasonBtn', lang)
+                              }) : null
+                            ]
+                          }) : null
+                        ]
+                      }, reasonKey)
+                    })
+                  })
             ]
           })
         ]
       })
+    ]
+  })
+}
+
+// === module: ui-src/06c4-workflow-swimlane.js ===
+// ---------------------------------------------------------------------------
+// Workflow Detail: Full-Width Profile Swimlane Timeline & Progressive Drawer
+// Pure-function grid layout engine (zero DOM measurement) + native SVG arrows
+// ---------------------------------------------------------------------------
+const SWIMLANE_ROLE_ORDER = ['pm', 'ops', 'designer', 'coder', 'reviewer', 'default']
+const SWIMLANE_GAP_THRESHOLD_MS = 3600 * 1000 // >1h idle gap inserts a visual divider
+const SWIMLANE_PARALLEL_WINDOW_MS = 10 * 60 * 1000 // 10m start-time proximity for cross-lane parallel packing
+const SWIMLANE_TIME_GUTTER = 74
+const SWIMLANE_LANE_GAP = 14
+const SWIMLANE_ROW_H = 78
+const SWIMLANE_ROW_GAP = 16
+const SWIMLANE_GAP_BAND_H = 26
+const SWIMLANE_PAD_TOP = 12
+const SWIMLANE_PAD_BOTTOM = 16
+let _swimlaneSvgSeq = 0
+
+function normalizeSwimlaneRole(raw) {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s) return 'other'
+  return s.startsWith('hermes:') ? (s.slice(7).trim() || 'other') : s
+}
+
+function compareSwimlaneRoles(a, b) {
+  if (a === b) return 0
+  if (a === 'other') return 1
+  if (b === 'other') return -1
+  const ia = SWIMLANE_ROLE_ORDER.indexOf(a)
+  const ib = SWIMLANE_ROLE_ORDER.indexOf(b)
+  if (ia >= 0 && ib >= 0) return ia - ib
+  if (ia >= 0) return -1
+  if (ib >= 0) return 1
+  return a.localeCompare(b)
+}
+
+function classifySwimlaneRunTone(run) {
+  if (run.attributionStatus === 'profile_excluded') return 'excluded'
+  if (run.isRejection) return 'rejected'
+  if (run.resultAxis === 'failure') return 'failure'
+  if (run.resultAxis === 'blocked') return 'blocked'
+  if (run.workStage === 'rework') return 'rework'
+  return 'normal'
+}
+
+function isSwimlaneIssueRun(run) {
+  return Boolean(
+    run.isRejection ||
+    run.workStage === 'rework' ||
+    run.resultAxis === 'failure' ||
+    run.resultAxis === 'blocked' ||
+    run.attributionStatus === 'profile_excluded'
   )
+}
+
+/**
+ * Pure deterministic layout engine for Profile Swimlane Timeline (Proposal D).
+ * Zero DOM measurement: emits exact SVG & CSS pixel coordinates so cards and
+ * bezier handoff/rejection/DAG arrows align sub-pixel accurately on all widths.
+ */
+function buildWorkflowSwimlaneLayout(detail, opts) {
+  const filterMode = opts?.filterMode === 'issues' ? 'issues' : 'all'
+  const expandedStacks = (opts?.expandedStacks && typeof opts.expandedStacks.has === 'function')
+    ? opts.expandedStacks
+    : new Set()
+  const selectedTaskId = String(opts?.selectedTaskId || '')
+
+  const rawTasks = Array.isArray(detail?.tasks) ? detail.tasks : []
+  const rawEdges = Array.isArray(detail?.edges) ? detail.edges : []
+
+  const uniqueTasks = []
+  const taskById = new Map()
+  for (const t of rawTasks) {
+    if (!t || t.sharedRef || !t.taskId || taskById.has(t.taskId)) continue
+    taskById.set(t.taskId, t)
+    uniqueTasks.push(t)
+  }
+
+  // Deduplicated DAG adjacency (supports both decomposition and dependency edges)
+  const parentsByTask = new Map()
+  const childrenByTask = new Map()
+  const seenEdgeKeys = new Set()
+  for (const e of rawEdges) {
+    const fromId = String(e?.from || '')
+    const toId = String(e?.to || '')
+    if (!fromId || !toId || fromId === toId) continue
+    if (!taskById.has(fromId) || !taskById.has(toId)) continue
+    const relType = e?.type === 'decomposition' ? 'decomposition' : 'dependency'
+    const ek = `${relType}|${fromId}|${toId}`
+    if (seenEdgeKeys.has(ek)) continue
+    seenEdgeKeys.add(ek)
+    if (!childrenByTask.has(fromId)) childrenByTask.set(fromId, [])
+    childrenByTask.get(fromId).push({ taskId: toId, type: relType })
+    if (!parentsByTask.has(toId)) parentsByTask.set(toId, [])
+    parentsByTask.get(toId).push({ taskId: fromId, type: relType })
+  }
+
+  const zeroRunTasks = []
+  const flatRuns = []
+  for (const t of uniqueTasks) {
+    const runs = Array.isArray(t.runs) ? t.runs : []
+    if (runs.length === 0) {
+      zeroRunTasks.push(t)
+      continue
+    }
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i]
+      const lane = normalizeSwimlaneRole(r.profile || r.resolvedProfile || t.assignee)
+      const startTs = Number(r.startedAt || 0)
+      const endTs = Number(r.endedAt || startTs || 0)
+      const sortTs = startTs || endTs || Number(t.createdAt || 0)
+      flatRuns.push({
+        ...r,
+        _taskId: t.taskId,
+        _taskTitle: t.title || t.taskId,
+        _taskStatus: t.status || '',
+        _lane: lane,
+        _tone: classifySwimlaneRunTone(r),
+        _startTs: startTs,
+        _endTs: endTs,
+        _sortTs: sortTs,
+        _taskRunIdx: i,
+      })
+    }
+  }
+  zeroRunTasks.sort((a, b) => (Number(a.createdAt || 0) - Number(b.createdAt || 0)) || String(a.taskId).localeCompare(String(b.taskId)))
+
+  // Sort globally by chronological start time, deterministic tie-breakers
+  flatRuns.sort((a, b) =>
+    (a._sortTs - b._sortTs) ||
+    (Number(a.runId || 0) - Number(b.runId || 0)) ||
+    String(a._taskId).localeCompare(String(b._taskId))
+  )
+
+  // Issue filter: keep issue runs AND their immediate same-task predecessor so rejection/rework handoff arrows remain connected
+  let visibleRuns = flatRuns
+  if (filterMode === 'issues') {
+    const keepKeys = new Set()
+    const runsByTask = new Map()
+    for (const r of flatRuns) {
+      if (!runsByTask.has(r._taskId)) runsByTask.set(r._taskId, [])
+      runsByTask.get(r._taskId).push(r)
+    }
+    for (const [, list] of runsByTask.entries()) {
+      for (let i = 0; i < list.length; i++) {
+        if (isSwimlaneIssueRun(list[i])) {
+          keepKeys.add(`${list[i]._taskId}:${list[i].runId}:${list[i]._taskRunIdx}`)
+          if (i > 0) {
+            keepKeys.add(`${list[i - 1]._taskId}:${list[i - 1].runId}:${list[i - 1]._taskRunIdx}`)
+          }
+        }
+      }
+    }
+    visibleRuns = flatRuns.filter(r => keepKeys.has(`${r._taskId}:${r.runId}:${r._taskRunIdx}`))
+  }
+
+  // Active lanes only (sorted in canonical workflow order)
+  const laneSet = new Set()
+  for (const r of visibleRuns) laneSet.add(r._lane)
+  const lanes = Array.from(laneSet).sort(compareSwimlaneRoles)
+  const laneIndexById = new Map(lanes.map((id, idx) => [id, idx]))
+
+  // Auto-stack consecutive runs sharing identical (taskId, lane, tone) without crossing a >1h idle gap
+  const rawUnits = []
+  let idx = 0
+  while (idx < visibleRuns.length) {
+    const first = visibleRuns[idx]
+    let end = idx + 1
+    while (
+      end < visibleRuns.length &&
+      visibleRuns[end]._taskId === first._taskId &&
+      visibleRuns[end]._lane === first._lane &&
+      visibleRuns[end]._tone === first._tone &&
+      !first.isRejection &&
+      !visibleRuns[end].isRejection
+    ) {
+      const prevEndTs = visibleRuns[end - 1]._endTs || visibleRuns[end - 1]._sortTs
+      const curStartTs = visibleRuns[end]._startTs || visibleRuns[end]._sortTs
+      if (prevEndTs > 0 && curStartTs > prevEndTs && (curStartTs - prevEndTs) >= SWIMLANE_GAP_THRESHOLD_MS) {
+        break
+      }
+      end++
+    }
+    const group = visibleRuns.slice(idx, end)
+    const stackKey = `${first._taskId}:${first._lane}:${first.runId}:${first._taskRunIdx}`
+    if (group.length > 1 && !expandedStacks.has(stackKey)) {
+      let sumCost = 0
+      let hasCost = false
+      let sumDur = 0
+      let sumTok = 0
+      let sumCalls = 0
+      let anyOutside = false
+      for (const g of group) {
+        if (g.attributionStatus !== 'profile_excluded' && g.costUsd !== null && g.costUsd !== undefined) {
+          sumCost += Number(g.costUsd)
+          hasCost = true
+        }
+        sumDur += Number(g.durationMs || 0)
+        sumTok += Number(g.tokens || 0)
+        sumCalls += Number(g.apiCalls || 0)
+        if (!g.inFilterWindow) anyOutside = true
+      }
+      rawUnits.push({
+        id: `stack:${stackKey}`,
+        kind: 'stack',
+        stackKey,
+        taskId: first._taskId,
+        taskTitle: first._taskTitle,
+        lane: first._lane,
+        tone: first._tone,
+        runCount: group.length,
+        runs: group,
+        firstRun: first,
+        lastRun: group[group.length - 1],
+        startTs: first._startTs,
+        endTs: group[group.length - 1]._endTs || first._endTs,
+        sortTs: first._sortTs,
+        costUsd: first._tone === 'excluded' ? null : (hasCost ? sumCost : null),
+        durationMs: sumDur,
+        tokens: sumTok,
+        apiCalls: sumCalls,
+        isRejection: false,
+        workStage: first.workStage,
+        outcome: group[group.length - 1].outcome || first.outcome || first.status || '',
+        inFilterWindow: !anyOutside,
+        expandedFromStackKey: '',
+      })
+    } else {
+      const fromKey = group.length > 1 ? stackKey : ''
+      for (const g of group) {
+        const safeCost = (g.attributionStatus === 'profile_excluded' || g.costUsd === null || g.costUsd === undefined)
+          ? null
+          : Number(g.costUsd)
+        rawUnits.push({
+          id: `run:${g._taskId}:${g.runId}:${g._taskRunIdx}`,
+          kind: 'run',
+          stackKey: fromKey,
+          taskId: g._taskId,
+          taskTitle: g._taskTitle,
+          lane: g._lane,
+          tone: g._tone,
+          runCount: 1,
+          runs: [g],
+          firstRun: g,
+          lastRun: g,
+          startTs: g._startTs,
+          endTs: g._endTs,
+          sortTs: g._sortTs,
+          costUsd: safeCost,
+          durationMs: Number(g.durationMs || 0),
+          tokens: Number(g.tokens || 0),
+          apiCalls: Number(g.apiCalls || 0),
+          isRejection: Boolean(g.isRejection),
+          workStage: g.workStage,
+          outcome: g.outcome || g.status || '',
+          inFilterWindow: Boolean(g.inFilterWindow),
+          expandedFromStackKey: fromKey,
+        })
+      }
+    }
+    idx = end
+  }
+
+  // Assign vertical rows with >1h idle gap markers & safe cross-lane parallel packing
+  const rows = [] // each row: { rowIndex, ts, nodes: [], occupiedLanes: Set, taskIds: Set, maxEndTs }
+  const gaps = [] // { beforeRowIndex, gapMs, fromTs, toTs, y }
+  let prevMaxEndTs = 0
+
+  for (const unit of rawUnits) {
+    const uStart = unit.startTs || unit.sortTs
+    const uEnd = unit.endTs || uStart
+    const laneIdx = laneIndexById.get(unit.lane) ?? 0
+
+    let placedInExisting = false
+    const lastRow = rows.length > 0 ? rows[rows.length - 1] : null
+
+    const gapFromPrev = (uStart > 0 && prevMaxEndTs > 0 && uStart > prevMaxEndTs)
+      ? (uStart - prevMaxEndTs)
+      : 0
+
+    if (
+      lastRow &&
+      gapFromPrev < SWIMLANE_GAP_THRESHOLD_MS &&
+      !lastRow.occupiedLanes.has(laneIdx) &&
+      !lastRow.taskIds.has(unit.taskId) &&
+      uStart > 0 &&
+      lastRow.ts > 0 &&
+      uStart < lastRow.maxEndTs &&
+      (uStart - lastRow.ts) <= SWIMLANE_PARALLEL_WINDOW_MS
+    ) {
+      lastRow.occupiedLanes.add(laneIdx)
+      lastRow.taskIds.add(unit.taskId)
+      lastRow.nodes.push({ ...unit, laneIdx, rowIndex: lastRow.rowIndex })
+      if (uEnd > lastRow.maxEndTs) lastRow.maxEndTs = uEnd
+      placedInExisting = true
+    }
+
+    if (!placedInExisting) {
+      if (lastRow && gapFromPrev >= SWIMLANE_GAP_THRESHOLD_MS) {
+        gaps.push({
+          beforeRowIndex: rows.length,
+          gapMs: gapFromPrev,
+          fromTs: prevMaxEndTs,
+          toTs: uStart,
+          y: 0,
+        })
+      }
+      const nextRowIndex = rows.length
+      rows.push({
+        rowIndex: nextRowIndex,
+        ts: uStart,
+        maxEndTs: uEnd,
+        occupiedLanes: new Set([laneIdx]),
+        taskIds: new Set([unit.taskId]),
+        nodes: [{ ...unit, laneIdx, rowIndex: nextRowIndex }],
+      })
+    }
+
+    if (uEnd > prevMaxEndTs) prevMaxEndTs = uEnd
+  }
+
+  // Deterministic pixel coordinate calculation (zero DOM measurement)
+  const laneCount = Math.max(1, lanes.length)
+  const laneW = Math.max(176, Math.min(248, Math.floor((880 - SWIMLANE_TIME_GUTTER - (laneCount - 1) * SWIMLANE_LANE_GAP) / laneCount)))
+  const canvasW = SWIMLANE_TIME_GUTTER + laneCount * laneW + (laneCount - 1) * SWIMLANE_LANE_GAP
+
+  const gapByBeforeRow = new Map(gaps.map(g => [g.beforeRowIndex, g]))
+  const rowY = []
+  let cursorY = SWIMLANE_PAD_TOP
+  for (let r = 0; r < rows.length; r++) {
+    const gap = gapByBeforeRow.get(r)
+    if (gap) {
+      gap.y = cursorY
+      cursorY += SWIMLANE_GAP_BAND_H + 8
+    }
+    rowY.push(cursorY)
+    cursorY += SWIMLANE_ROW_H + SWIMLANE_ROW_GAP
+  }
+  const canvasH = rows.length > 0 ? (cursorY - SWIMLANE_ROW_GAP + SWIMLANE_PAD_BOTTOM) : 120
+
+  const nodes = []
+  const nodesByTask = new Map()
+  for (let r = 0; r < rows.length; r++) {
+    rows[r].y = rowY[r]
+    for (const n of rows[r].nodes) {
+      const x = SWIMLANE_TIME_GUTTER + n.laneIdx * (laneW + SWIMLANE_LANE_GAP)
+      const y = rowY[r]
+      const placed = {
+        ...n,
+        x,
+        y,
+        w: laneW,
+        h: SWIMLANE_ROW_H,
+        cx: x + laneW / 2,
+        cy: y + SWIMLANE_ROW_H / 2,
+      }
+      nodes.push(placed)
+      if (!nodesByTask.has(placed.taskId)) nodesByTask.set(placed.taskId, [])
+      nodesByTask.get(placed.taskId).push(placed)
+    }
+  }
+
+  // Layer 1: Default same-task handoff & rejection loop edges (clean, bounded, no spaghetti)
+  const handoffEdges = []
+  for (const [tid, list] of nodesByTask.entries()) {
+    for (let i = 1; i < list.length; i++) {
+      const prev = list[i - 1]
+      const cur = list[i]
+      const isRejEdge = Boolean(prev.isRejection || (cur.workStage === 'rework' && prev.workStage !== 'rework'))
+      handoffEdges.push({
+        id: `ho:${tid}:${i}`,
+        taskId: tid,
+        kind: isRejEdge ? 'rejection' : 'handoff',
+        fromNode: prev,
+        toNode: cur,
+      })
+    }
+  }
+
+  // Layer 2: Progressive DAG disclosure edges ONLY for selectedTaskId (direct upstream + downstream)
+  const dagEdges = []
+  const relatedTaskIds = new Set()
+  if (selectedTaskId && taskById.has(selectedTaskId)) {
+    relatedTaskIds.add(selectedTaskId)
+    const selNodes = nodesByTask.get(selectedTaskId) || []
+    const selFirst = selNodes[0] || null
+    const selLast = selNodes[selNodes.length - 1] || null
+
+    for (const p of (parentsByTask.get(selectedTaskId) || [])) {
+      relatedTaskIds.add(p.taskId)
+      const pNodes = nodesByTask.get(p.taskId) || []
+      const pLast = pNodes[pNodes.length - 1] || null
+      if (pLast && selFirst) {
+        dagEdges.push({
+          id: `dag:in:${p.taskId}:${selectedTaskId}:${p.type}`,
+          direction: 'upstream',
+          relType: p.type,
+          fromTaskId: p.taskId,
+          toTaskId: selectedTaskId,
+          fromNode: pLast,
+          toNode: selFirst,
+        })
+      }
+    }
+    for (const c of (childrenByTask.get(selectedTaskId) || [])) {
+      relatedTaskIds.add(c.taskId)
+      const cNodes = nodesByTask.get(c.taskId) || []
+      const cFirst = cNodes[0] || null
+      if (selLast && cFirst) {
+        dagEdges.push({
+          id: `dag:out:${selectedTaskId}:${c.taskId}:${c.type}`,
+          direction: 'downstream',
+          relType: c.type,
+          fromTaskId: selectedTaskId,
+          toTaskId: c.taskId,
+          fromNode: selLast,
+          toNode: cFirst,
+        })
+      }
+    }
+  }
+
+  // Per-lane summary stats for lane headers
+  const laneStats = lanes.map((laneId, laneIdx) => {
+    let runCount = 0
+    let costUsd = 0
+    let hasCost = false
+    for (const r of visibleRuns) {
+      if (r._lane !== laneId) continue
+      runCount++
+      if (r.attributionStatus !== 'profile_excluded' && r.costUsd !== null && r.costUsd !== undefined) {
+        costUsd += Number(r.costUsd)
+        hasCost = true
+      }
+    }
+    return {
+      id: laneId,
+      index: laneIdx,
+      x: SWIMLANE_TIME_GUTTER + laneIdx * (laneW + SWIMLANE_LANE_GAP),
+      w: laneW,
+      runCount,
+      costUsd: hasCost ? costUsd : null,
+    }
+  })
+
+  return {
+    lanes: laneStats,
+    rows,
+    gaps,
+    nodes,
+    handoffEdges,
+    dagEdges,
+    zeroRunTasks,
+    taskById,
+    parentsByTask,
+    childrenByTask,
+    relatedTaskIds,
+    totalRunsCount: flatRuns.length,
+    visibleRunsCount: visibleRuns.length,
+    canvasW,
+    canvasH,
+    laneW,
+  }
+}
+
+function buildSwimlaneEdgePath(fromNode, toNode) {
+  // Case 1: Same-row cross-lane edge (parallel packed nodes) -> clean horizontal side-to-side connector
+  if (Math.abs(fromNode.y - toNode.y) < 2 && Math.abs(fromNode.cx - toNode.cx) >= 2) {
+    if (toNode.x > fromNode.x) {
+      return `M ${fromNode.x + fromNode.w} ${fromNode.cy} L ${toNode.x} ${toNode.cy}`
+    }
+    return `M ${fromNode.x} ${fromNode.cy} L ${toNode.x + toNode.w} ${toNode.cy}`
+  }
+
+  // Case 2: Upward / reverse-order DAG edge (fromNode sits below toNode) -> exit top/side, enter bottom/side cleanly
+  if (fromNode.y > toNode.y) {
+    if (Math.abs(fromNode.cx - toNode.cx) < 2) {
+      // Same-lane upward loop: bow cleanly outside the right border and point left INTO target right edge
+      const xStart = fromNode.x + fromNode.w
+      const xEnd = toNode.x + toNode.w
+      const bowX = Math.max(xStart, xEnd) + 18
+      return `M ${xStart} ${fromNode.cy} C ${bowX} ${fromNode.cy}, ${bowX} ${toNode.cy}, ${xEnd} ${toNode.cy}`
+    }
+    const x1 = fromNode.cx
+    const y1 = fromNode.y
+    const x2 = toNode.cx
+    const y2 = toNode.y + toNode.h
+    const dy = Math.max(24, Math.abs(y1 - y2) * 0.48)
+    return `M ${x1} ${y1} C ${x1} ${y1 - dy}, ${x2} ${y2 + dy}, ${x2} ${y2}`
+  }
+
+  // Case 3: Standard downward flow (fromNode sits above toNode) -> exit bottom, enter top cleanly
+  const x1 = fromNode.cx
+  const y1 = fromNode.y + fromNode.h
+  const x2 = toNode.cx
+  const y2 = toNode.y
+  if (Math.abs(x1 - x2) < 2) {
+    return `M ${x1} ${y1} L ${x2} ${y2}`
+  }
+  const dy = Math.max(24, Math.abs(y2 - y1) * 0.48)
+  return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`
+}
+
+function WorkflowSwimlaneView({
+  detail,
+  currency,
+  lang,
+  fx,
+  selectedTaskId,
+  onSelectTask,
+  onSwitchToTree,
+  expandedReasons,
+  toggleReason,
+  openSessionSafe,
+  openSessionModal,
+}) {
+  const [filterMode, setFilterMode] = useState('all') // 'all' | 'issues'
+  const [expandedStacks, setExpandedStacks] = useState(() => new Set())
+  const [zeroRunsOpen, setZeroRunsOpen] = useState(false)
+  const prevWfKeyRef = useRef(detail?.workflowKey || '')
+  const markerPrefix = useMemo(() => `am-sl-${++_swimlaneSvgSeq}`, [])
+
+  useEffect(() => {
+    const nextKey = detail?.workflowKey || ''
+    if (nextKey !== prevWfKeyRef.current) {
+      prevWfKeyRef.current = nextKey
+      setFilterMode('all')
+      setExpandedStacks(new Set())
+      setZeroRunsOpen(false)
+    }
+  }, [detail?.workflowKey])
+
+  const layout = useMemo(
+    () => buildWorkflowSwimlaneLayout(detail, { filterMode, expandedStacks, selectedTaskId }),
+    [detail, filterMode, expandedStacks, selectedTaskId]
+  )
+
+  const toggleStack = useCallback((stackKey) => {
+    if (!stackKey) return
+    setExpandedStacks(prev => {
+      const next = new Set(prev)
+      if (next.has(stackKey)) next.delete(stackKey)
+      else next.add(stackKey)
+      return next
+    })
+  }, [])
+
+  const selectedTask = (selectedTaskId && layout.taskById.get(selectedTaskId)) || null
+  const upstreamList = selectedTask ? (layout.parentsByTask.get(selectedTask.taskId) || []) : []
+  const downstreamList = selectedTask ? (layout.childrenByTask.get(selectedTask.taskId) || []) : []
+  const relatedEntries = [
+    ...upstreamList.map(r => ({ ...r, direction: 'upstream', task: layout.taskById.get(r.taskId) })),
+    ...downstreamList.map(r => ({ ...r, direction: 'downstream', task: layout.taskById.get(r.taskId) })),
+  ].filter(r => r.task)
+
+  const selectedRuns = selectedTask
+    ? (selectedTask.runs || []).map(r => ({ ...r, _taskId: selectedTask.taskId, _taskTitle: selectedTask.title }))
+    : []
+
+  const hasSelection = Boolean(selectedTask)
+
+  return jsxs('div', {
+    className: 'am-sl-root',
+    children: [
+      // Filter & Legend Sub-toolbar
+      jsxs('div', {
+        className: 'am-sl-bar',
+        children: [
+          jsxs('div', {
+            style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
+            children: [
+              jsx('button', {
+                type: 'button',
+                className: `am-btn ${filterMode === 'all' ? 'active' : ''}`,
+                onClick: () => setFilterMode('all'),
+                children: `${tr('wfFilterAllRuns', lang)} (${layout.totalRunsCount})`,
+              }),
+              jsx('button', {
+                type: 'button',
+                className: `am-btn ${filterMode === 'issues' ? 'active' : ''}`,
+                onClick: () => setFilterMode('issues'),
+                children: tr('wfFilterIssuesOnly', lang),
+              }),
+              hasSelection ? jsx('button', {
+                type: 'button',
+                className: 'am-btn',
+                onClick: () => { if (typeof onSelectTask === 'function') onSelectTask('') },
+                children: tr('wfSwimlaneClearSel', lang),
+              }) : null,
+            ],
+          }),
+          jsxs('div', {
+            className: 'am-sl-legend',
+            children: [
+              jsxs('span', { className: 'am-sl-leg-item', children: [jsx('span', { className: 'am-sl-leg-line is-handoff' }), tr('wfLegendHandoff', lang)] }),
+              jsxs('span', { className: 'am-sl-leg-item', children: [jsx('span', { className: 'am-sl-leg-line is-rejection' }), tr('wfLegendRejection', lang)] }),
+              jsxs('span', { className: 'am-sl-leg-item', children: [jsx('span', { className: 'am-sl-leg-line is-dag' }), tr('wfLegendDag', lang)] }),
+            ],
+          }),
+        ],
+      }),
+
+      // Main Split: Full-Width Swimlane Canvas + Fixed Inspection Drawer
+      jsxs('div', {
+        className: 'am-sl-main',
+        children: [
+          // Left / Primary: Swimlane Canvas
+          jsxs('div', {
+            className: 'am-sl-canvas-pane',
+            children: [
+              layout.nodes.length === 0
+                ? jsx(PanelState, {
+                    status: 'empty',
+                    compact: true,
+                    emptyText: tr('wfSwimlaneNoVisibleRuns', lang),
+                    lang,
+                  })
+                : jsx('div', {
+                    className: 'am-sl-scroll',
+                    children: jsxs('div', {
+                      style: { width: layout.canvasW, minWidth: '100%' },
+                      children: [
+                        // Sticky Profile Swimlane Headers
+                        jsxs('div', {
+                          className: 'am-sl-head',
+                          style: { width: layout.canvasW },
+                          children: [
+                            jsx('div', {
+                              className: 'am-sl-time-col-head am-mono',
+                              style: { width: SWIMLANE_TIME_GUTTER },
+                              children: 'TIME',
+                            }),
+                            ...layout.lanes.map(lane =>
+                              jsxs('div', {
+                                className: 'am-sl-lane-head',
+                                style: { left: lane.x, width: lane.w },
+                                children: [
+                                  jsx('strong', {
+                                    className: 'am-ellipsis',
+                                    children: lane.id === 'other' ? tr('wfLaneOther', lang) : lane.id,
+                                  }),
+                                  jsx('span', {
+                                    className: 'am-mono',
+                                    style: { fontSize: 9.5, color: 'var(--am-text-dim)' },
+                                    children: `${lane.runCount}r${lane.costUsd != null ? ` · ${formatMoney(lane.costUsd, currency, fx)}` : ''}`,
+                                  }),
+                                ],
+                              }, lane.id)
+                            ),
+                          ],
+                        }),
+
+                        // Canvas Body: Lane Vertical Guides + Time Gutter + Gap Dividers + SVG Overlay + Node Cards
+                        jsxs('div', {
+                          className: 'am-sl-canvas',
+                          style: { width: layout.canvasW, height: layout.canvasH },
+                          children: [
+                            // Vertical lane background tracks
+                            ...layout.lanes.map(lane =>
+                              jsx('div', {
+                                className: 'am-sl-lane-track',
+                                style: { left: lane.x, width: lane.w, height: layout.canvasH },
+                              }, `track-${lane.id}`)
+                            ),
+
+                            // Row time stamps on left gutter
+                            ...layout.rows.map(row =>
+                              jsx('div', {
+                                className: 'am-sl-row-time am-mono',
+                                style: { top: row.y + 8, width: SWIMLANE_TIME_GUTTER - 8 },
+                                children: row.ts > 0 ? fmtTime(row.ts, true) : '—',
+                              }, `row-ts-${row.rowIndex}`)
+                            ),
+
+                            // Idle >1h horizontal gap dividers
+                            ...layout.gaps.map(g =>
+                              jsxs('div', {
+                                className: 'am-sl-gap',
+                                style: { top: g.y, width: layout.canvasW },
+                                children: [
+                                  jsx('span', { className: 'am-sl-gap-line' }),
+                                  jsx('span', {
+                                    className: 'am-sl-gap-label am-mono',
+                                    children: tr('wfSwimlaneGap', lang, { dur: formatDurationMs(g.gapMs) }),
+                                  }),
+                                  jsx('span', { className: 'am-sl-gap-line' }),
+                                ],
+                              }, `gap-${g.beforeRowIndex}`)
+                            ),
+
+                            // Native SVG Edges Overlay (Layer 1: Handoff/Rejection; Layer 2: Selected DAG)
+                            jsxs('svg', {
+                              className: 'am-sl-svg',
+                              width: layout.canvasW,
+                              height: layout.canvasH,
+                              viewBox: `0 0 ${layout.canvasW} ${layout.canvasH}`,
+                              children: [
+                                jsxs('defs', {
+                                  children: [
+                                    jsx('marker', {
+                                      id: `${markerPrefix}-handoff`,
+                                      viewBox: '0 0 8 8',
+                                      refX: 7,
+                                      refY: 4,
+                                      markerWidth: 6,
+                                      markerHeight: 6,
+                                      orient: 'auto',
+                                      children: jsx('path', { d: 'M 0 1 L 7 4 L 0 7 z', fill: 'var(--am-accent)' }),
+                                    }),
+                                    jsx('marker', {
+                                      id: `${markerPrefix}-reject`,
+                                      viewBox: '0 0 8 8',
+                                      refX: 7,
+                                      refY: 4,
+                                      markerWidth: 6,
+                                      markerHeight: 6,
+                                      orient: 'auto',
+                                      children: jsx('path', { d: 'M 0 1 L 7 4 L 0 7 z', fill: 'var(--am-amber)' }),
+                                    }),
+                                    jsx('marker', {
+                                      id: `${markerPrefix}-dag`,
+                                      viewBox: '0 0 8 8',
+                                      refX: 7,
+                                      refY: 4,
+                                      markerWidth: 6,
+                                      markerHeight: 6,
+                                      orient: 'auto',
+                                      children: jsx('path', { d: 'M 0 1 L 7 4 L 0 7 z', fill: 'var(--am-chart-3)' }),
+                                    }),
+                                  ],
+                                }),
+                                ...layout.handoffEdges.map(edge => {
+                                  const dimmed = hasSelection && !layout.relatedTaskIds.has(edge.taskId)
+                                  const isRej = edge.kind === 'rejection'
+                                  return jsx('path', {
+                                    d: buildSwimlaneEdgePath(edge.fromNode, edge.toNode),
+                                    className: `am-sl-edge ${isRej ? 'is-rejection' : 'is-handoff'}${dimmed ? ' is-dimmed' : ''}`,
+                                    markerEnd: isRej ? `url(#${markerPrefix}-reject)` : `url(#${markerPrefix}-handoff)`,
+                                  }, edge.id)
+                                }),
+                                ...layout.dagEdges.map(edge =>
+                                  jsx('path', {
+                                    d: buildSwimlaneEdgePath(edge.fromNode, edge.toNode),
+                                    className: 'am-sl-edge is-dag',
+                                    markerEnd: `url(#${markerPrefix}-dag)`,
+                                  }, edge.id)
+                                ),
+                              ],
+                            }),
+
+                            // Swimlane Node Cards (Single Runs & Auto-Stacked Consecutive Runs)
+                            ...layout.nodes.map(node => {
+                              const isSelected = hasSelection && node.taskId === selectedTaskId
+                              const isRelated = hasSelection && !isSelected && layout.relatedTaskIds.has(node.taskId)
+                              const isDimmed = hasSelection && !isSelected && !isRelated
+                              const cleanTitle = sanitizeDisplayTitle(node.taskTitle || node.taskId)
+                              const cls = [
+                                'am-sl-node',
+                                `tone-${node.tone}`,
+                                node.kind === 'stack' ? 'is-stack' : '',
+                                isSelected ? 'is-selected' : '',
+                                isRelated ? 'is-related' : '',
+                                isDimmed ? 'is-dimmed' : '',
+                              ].filter(Boolean).join(' ')
+
+                              const handleNodeClick = () => {
+                                if (typeof onSelectTask === 'function') {
+                                  onSelectTask(isSelected ? '' : node.taskId)
+                                }
+                              }
+                              const handleNodeKeyDown = (e) => {
+                                if (e.target !== e.currentTarget) return
+                                onKeyActivate(handleNodeClick)(e)
+                              }
+
+                              return jsxs('div', {
+                                className: cls,
+                                role: 'button',
+                                tabIndex: 0,
+                                style: { left: node.x, top: node.y, width: node.w, height: node.h },
+                                title: `${node.taskId} · ${cleanTitle}`,
+                                onClick: handleNodeClick,
+                                onKeyDown: handleNodeKeyDown,
+                                children: [
+                                  jsxs('div', {
+                                    className: 'am-sl-node-top',
+                                    children: [
+                                      jsx('span', { className: 'am-mono am-ellipsis', style: { fontSize: 9.5, color: 'var(--am-text-dim)' }, children: node.taskId }),
+                                      jsx('strong', {
+                                        className: 'am-mono am-orange',
+                                        style: { fontSize: 10.5, flexShrink: 0 },
+                                        children: (node.tone === 'excluded' || node.costUsd == null) ? '—' : formatMoney(node.costUsd, currency, fx),
+                                      }),
+                                    ],
+                                  }),
+                                  jsx('div', {
+                                    className: 'am-sl-node-title am-ellipsis',
+                                    children: cleanTitle,
+                                  }),
+                                  jsxs('div', {
+                                    className: 'am-sl-node-foot',
+                                    children: [
+                                      jsxs('div', {
+                                        style: { display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 },
+                                        children: [
+                                          jsx('span', {
+                                            className: `am-chip ${node.tone === 'rejected' || node.tone === 'rework' ? 'am-chip-warn' : (node.tone === 'failure' ? 'am-chip-err' : '')}`,
+                                            style: { fontSize: 9, padding: '0 4px' },
+                                            children: node.outcome || node.tone,
+                                          }),
+                                          node.kind === 'stack' ? jsx('button', {
+                                            type: 'button',
+                                            className: 'am-sl-stack-btn',
+                                            title: tr('wfSwimlaneExpandStack', lang, { n: node.runCount }),
+                                            onClick: e => {
+                                              e.stopPropagation()
+                                              toggleStack(node.stackKey)
+                                            },
+                                            onKeyDown: e => e.stopPropagation(),
+                                            children: tr('wfSwimlaneStackBadge', lang, { n: node.runCount }),
+                                          }) : (node.expandedFromStackKey ? jsx('button', {
+                                            type: 'button',
+                                            className: 'am-sl-stack-btn',
+                                            title: tr('wfSwimlaneCollapseStack', lang),
+                                            onClick: e => {
+                                              e.stopPropagation()
+                                              toggleStack(node.expandedFromStackKey)
+                                            },
+                                            onKeyDown: e => e.stopPropagation(),
+                                            children: '▴',
+                                          }) : null),
+                                        ],
+                                      }),
+                                      jsx('span', {
+                                        className: 'am-mono',
+                                        style: { fontSize: 9.5, color: 'var(--am-text-dim)', flexShrink: 0 },
+                                        children: formatDurationMs(node.durationMs),
+                                      }),
+                                    ],
+                                  }),
+                                ],
+                              }, node.id)
+                            }),
+                          ],
+                        }),
+                      ],
+                    }),
+                  }),
+
+              // Collapsible 0-run Tasks Strip
+              layout.zeroRunTasks.length > 0 ? jsxs('div', {
+                className: 'am-sl-zero-strip',
+                children: [
+                  jsxs('button', {
+                    type: 'button',
+                    className: 'am-sl-zero-toggle',
+                    'aria-expanded': zeroRunsOpen,
+                    onClick: () => setZeroRunsOpen(v => !v),
+                    children: [
+                      jsx('span', { children: zeroRunsOpen ? '▾' : '▸' }),
+                      jsx('span', { children: tr('wfSwimlaneZeroRunsToggle', lang, { n: layout.zeroRunTasks.length }) }),
+                    ],
+                  }),
+                  zeroRunsOpen ? jsxs('div', {
+                    className: 'am-sl-zero-list',
+                    children: [
+                      ...layout.zeroRunTasks.map(zt =>
+                        jsxs('button', {
+                          type: 'button',
+                          className: `am-btn ${selectedTaskId === zt.taskId ? 'active' : ''}`,
+                          style: { height: 'auto', padding: '3px 7px', fontSize: 10 },
+                          onClick: () => { if (typeof onSelectTask === 'function') onSelectTask(zt.taskId) },
+                          children: [
+                            jsx('span', { className: 'am-mono', style: { marginRight: 4 }, children: zt.taskId }),
+                            jsx('span', { children: sanitizeDisplayTitle(zt.title || zt.taskId) }),
+                          ],
+                        }, zt.taskId)
+                      ),
+                      typeof onSwitchToTree === 'function' ? jsx('button', {
+                        type: 'button',
+                        className: 'am-btn',
+                        style: { height: 'auto', padding: '3px 7px', fontSize: 10 },
+                        onClick: onSwitchToTree,
+                        children: tr('wfViewTree', lang),
+                      }) : null,
+                    ],
+                  }) : null,
+                ],
+              }) : null,
+            ],
+          }),
+
+          // Right / Bottom Fixed Progressive Inspection Drawer
+          jsxs('div', {
+            className: 'am-sl-drawer',
+            children: !selectedTask
+              ? [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('wfSwimlaneHint', lang), lang }, 'sl-drawer-empty')]
+              : [
+                  jsxs('div', {
+                    className: 'am-sl-drawer-head',
+                    children: [
+                      jsxs('div', {
+                        style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minWidth: 0 },
+                        children: [
+                          jsx('span', { className: 'am-mono', style: { fontSize: 10 }, children: selectedTask.taskId }),
+                          jsx('span', { className: 'am-chip', children: selectedTask.status || '—' }),
+                          jsx(EvidenceBadge, { evidence: selectedTask.evidence, coverage: selectedTask.coverage, lang }),
+                        ],
+                      }),
+                      jsxs('div', {
+                        style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+                        children: [
+                          jsx('strong', { className: 'am-orange am-mono', children: formatMoney(selectedTask.costUsd, currency, fx) }),
+                          jsx('button', {
+                            type: 'button',
+                            className: 'am-btn',
+                            style: { height: 20, fontSize: 9.5, padding: '0 6px' },
+                            onClick: () => { if (typeof onSelectTask === 'function') onSelectTask('') },
+                            children: tr('wfSwimlaneClearSel', lang),
+                          }),
+                        ],
+                      }),
+                    ],
+                  }, 'sl-dh'),
+                  jsx('div', {
+                    style: { fontSize: 12, fontWeight: 600, lineHeight: 1.35, color: 'var(--am-text)' },
+                    children: sanitizeDisplayTitle(selectedTask.title || selectedTask.taskId),
+                  }, 'sl-dt'),
+
+                  // Upstream / Downstream & Subtasks jump list
+                  relatedEntries.length > 0 ? jsxs('div', {
+                    className: 'am-sl-rel-box',
+                    children: [
+                      jsx('div', { className: 'am-ptitle', children: tr('wfDrawerRelatedTitle', lang, { n: relatedEntries.length }) }),
+                      jsx('div', {
+                        className: 'am-sl-rel-list',
+                        children: relatedEntries.map((rel, rIdx) => {
+                          const badgeKey = rel.direction === 'upstream'
+                            ? 'wfRelUpstream'
+                            : (rel.type === 'decomposition' ? 'wfRelSubtask' : 'wfRelDownstream')
+                          const rt = rel.task
+                          return jsxs('button', {
+                            type: 'button',
+                            className: 'am-sl-rel-item',
+                            onClick: () => { if (typeof onSelectTask === 'function') onSelectTask(rt.taskId) },
+                            children: [
+                              jsx('span', { className: 'am-chip', style: { flexShrink: 0 }, children: tr(badgeKey, lang) }),
+                              jsx('span', { className: 'am-mono', style: { fontSize: 9.5, flexShrink: 0 }, children: rt.taskId }),
+                              jsx('span', { className: 'am-ellipsis', style: { flex: 1, textAlign: 'left' }, children: sanitizeDisplayTitle(rt.title || rt.taskId) }),
+                              jsx('span', { className: 'am-mono am-orange', style: { flexShrink: 0 }, children: formatMoney(rt.costUsd, currency, fx) }),
+                            ],
+                          }, `${rel.direction}-${rt.taskId}-${rIdx}`)
+                        }),
+                      }),
+                    ],
+                  }, 'sl-rel') : null,
+
+                  // Selected Task Run Timeline Cards
+                  jsx('div', {
+                    className: 'am-ptitle',
+                    children: tr('wfRunTimelineTitle', lang, { n: selectedRuns.length }),
+                  }, 'sl-rt'),
+                  selectedRuns.length === 0
+                    ? jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('wfNoRuns', lang), lang }, 'sl-noruns')
+                    : jsx('div', {
+                        className: 'am-run-list',
+                        children: selectedRuns.map((run, idx) => {
+                          const isExcl = run.attributionStatus === 'profile_excluded'
+                          const attrMeta = RUN_ATTR_STATUS_META[run.attributionStatus] || RUN_ATTR_STATUS_META.unattributed
+                          const cardCls = [
+                            'am-run-card',
+                            run.isRejection ? 'is-rejected' : '',
+                            run.resultAxis === 'failure' ? 'is-failed' : '',
+                            run.resultAxis === 'blocked' ? 'is-blocked' : '',
+                            isExcl ? 'is-excluded' : '',
+                            !run.inFilterWindow ? 'is-outside' : '',
+                          ].filter(Boolean).join(' ')
+                          const reasonKey = `sl:${run._taskId}:${run.runId}:${idx}`
+                          const reasonText = isExcl ? '' : String(run.reasonExcerpt || '').trim()
+                          const longReason = reasonText.length > 140
+                          const reasonOpen = expandedReasons.has(reasonKey)
+                          const canOpen = !isExcl && Boolean(run.canOpenSession && run.sessionId)
+                          const targetProf = run.resolvedProfile || run.profile
+                          const hasCache = run.cacheHitPct !== null && run.cacheHitPct !== undefined
+
+                          return jsxs('div', {
+                            className: cardCls,
+                            children: [
+                              jsxs('div', {
+                                className: 'am-run-top',
+                                children: [
+                                  jsxs('div', {
+                                    style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
+                                    children: [
+                                      jsx('span', { className: 'am-mono', style: { fontWeight: 700 }, children: `#${idx + 1}` }),
+                                      jsx('span', { className: 'am-chip', children: run.profile || run.stepKey || 'agent' }),
+                                      run.stepKey ? jsx('span', { className: 'am-mono', style: { fontSize: 10 }, children: run.stepKey }) : null,
+                                      jsx('span', {
+                                        className: `am-chip ${run.isRejection ? 'am-chip-warn' : (run.resultAxis === 'failure' ? 'am-chip-err' : (run.status === 'completed' || run.outcome === 'approved' ? 'am-chip-ok' : ''))}`,
+                                        children: run.outcome || run.status || '—',
+                                      }),
+                                      run.workStage === 'rework' ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('wfReworkStageTag', lang) }) : null,
+                                      !run.inFilterWindow ? jsx('span', { className: 'am-chip', children: tr('wfOutsideWindowTag', lang) }) : null,
+                                      jsx('span', { className: attrMeta.cls, children: tr(attrMeta.labelKey, lang) }),
+                                    ],
+                                  }),
+                                  jsx('strong', { className: 'am-orange am-mono', children: isExcl ? '—' : formatMoney(run.costUsd, currency, fx) }),
+                                ],
+                              }),
+                              jsxs('div', {
+                                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 10 },
+                                children: [
+                                  jsx('span', {
+                                    className: 'am-mono',
+                                    style: { color: 'var(--am-text-dim)' },
+                                    children: `${fmtTime(run.startedAt, true)} · ${formatDurationMs(run.durationMs)}${!isExcl ? ` · ${formatCount(run.tokens, { unit: 'tok' })} (${formatCount(run.apiCalls)}c)${hasCache ? ` · ${tr('sessCacheShort', lang, { pct: run.cacheHitPct })}` : ''}` : ''}`,
+                                  }),
+                                  canOpen ? jsxs('div', {
+                                    style: { display: 'inline-flex', gap: 4, flexShrink: 0 },
+                                    children: [
+                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(run.sessionId, targetProf), children: tr('openChat', lang) }),
+                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf), children: tr('detailBtn', lang) }),
+                                    ],
+                                  }) : null,
+                                ],
+                              }),
+                              reasonText ? jsxs('div', {
+                                style: { display: 'flex', flexDirection: 'column', gap: 4 },
+                                children: [
+                                  (!longReason || reasonOpen) ? jsx('div', { className: 'am-run-reason', children: reasonText }) : null,
+                                  longReason ? jsx('button', {
+                                    type: 'button',
+                                    className: 'am-btn',
+                                    style: { alignSelf: 'flex-start', height: 20, fontSize: 9.5, padding: '0 6px' },
+                                    onClick: () => toggleReason(reasonKey),
+                                    children: tr(reasonOpen ? 'wfHideReasonBtn' : 'wfShowReasonBtn', lang),
+                                  }) : null,
+                                ],
+                              }) : null,
+                            ],
+                          }, reasonKey)
+                        }),
+                      }, 'sl-runs'),
+                ],
+          }),
+        ],
+      }),
+    ],
+  })
 }
 
 // === module: ui-src/06d-settings-guard.js ===
@@ -7384,7 +10385,13 @@ function SessionDetailModal({
         jsxs('div', {
           style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 10, marginBottom: 10, borderBottom: '1px solid var(--am-border)' },
           children: [
-            jsx('strong', { id: 'am-session-modal-title', className: 'am-mono am-ellipsis', children: `${tr('sessionDetailTitle', lang)} · ${sessionModal.sessionId}` }),
+            jsxs('div', {
+              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+              children: [
+                jsx('strong', { id: 'am-session-modal-title', className: 'am-mono am-ellipsis', children: `${tr('sessionDetailTitle', lang)} · ${sessionModal.sessionId}` }),
+                sessionModal.agent ? jsx('span', { className: 'am-chip', children: extractProfileParam(sessionModal.agent) || sessionModal.agent }) : null
+              ]
+            }),
             jsxs('div', {
               style: { display: 'flex', gap: 6, flexShrink: 0 },
               children: [
@@ -7920,13 +10927,14 @@ function UnsavedNavModal({
 function AgentMonitorPage({ ctx }) {
   const [view, setView] = useState(() => $requestedView.get() || DEFAULT_VIEW) // hud | cost | settings
   const [lastDataView, setLastDataView] = useState(() => ($requestedView.get() === 'cost' ? 'cost' : DEFAULT_VIEW))
-  const [costTab, setCostTab] = useState('projects') // projects | profiles | kanban | sessions
+  const [costTab, setCostTab] = useState('workflows') // workflows | projects | profiles | sessions
   const [settingsTab, setSettingsTab] = useState('guard') // guard | pricing | surfaces
   const [prefsOpen, setPrefsOpen] = useState(false)
   const currency = useValue($currency)
   const lang = useValue($lang)
   const liveEventTick = useValue($liveEventTick)
   const facetsEventTick = useValue($facetsEventTick)
+  const settingsChangedTick = useValue($settingsChangedTick)
   const requestedView = useValue($requestedView)
   const backendMeta = useValue($backendMeta)
   const backendHotReloaded = useValue($backendHotReloaded)
@@ -7947,11 +10955,13 @@ function AgentMonitorPage({ ctx }) {
   const [facetsState, setFacetsState] = useState({ status: 'idle', data: null, error: null })
   const [hudState, setHudState] = useState({ status: 'idle', data: null, error: null })
   const [costSummaryState, setCostSummaryState] = useState({ status: 'idle', data: null, error: null })
-  const [costKanbanState, setCostKanbanState] = useState({ status: 'idle', data: null, error: null })
+  const [costDiagnosticsState, setCostDiagnosticsState] = useState({ status: 'idle', data: null, error: null, qs: '', gen: 0 })
+  const [workflowsState, setWorkflowsState] = useState({ status: 'idle', data: null, error: null, qs: '', gen: 0, fetching: false })
+  const [workflowDetailState, setWorkflowDetailState] = useState({ status: 'idle', data: null, error: null })
   const [costTabStates, setCostTabStates] = useState({
-    projects: { status: 'idle', data: null, error: null },
-    profiles: { status: 'idle', data: null, error: null },
-    sessions: { status: 'idle', data: null, error: null },
+    projects: { status: 'idle', data: null, error: null, fetching: false },
+    profiles: { status: 'idle', data: null, error: null, fetching: false },
+    sessions: { status: 'idle', data: null, error: null, fetching: false },
   })
   const [settingsState, setSettingsState] = useState({ status: 'idle', data: null, error: null })
   const [pricingState, setPricingState] = useState({ status: 'idle', data: null, error: null })
@@ -7973,6 +10983,12 @@ function AgentMonitorPage({ ctx }) {
   const [syncStatus, setSyncStatus] = useState('idle') // idle | syncing | ok | error
   const [funnelMode, setFunnelMode] = useState('flow') // flow | tokens
   const [sessionsOffset, setSessionsOffset] = useState(0)
+  const [workflowsOffset, setWorkflowsOffset] = useState(0)
+  const [workflowSort, setWorkflowSort] = useState('rework') // rework | cost | rejections | recent
+  const [sessionHint, setSessionHint] = useState('') // '' | longSession | lowCache
+  const [excludeCron, setExcludeCron] = useState(false)
+  const [wasteExpanded, setWasteExpanded] = useState(false)
+  const [costFocus, setCostFocus] = useState(null) // null | { sourceKey, board, taskId, selectedTaskId }
   const [pendingNavAction, setPendingNavAction] = useState(null)
   const [webPushActive, setWebPushActive] = useState(false)
 
@@ -8026,7 +11042,6 @@ function AgentMonitorPage({ ctx }) {
   const [settingsSaveMsg, setSettingsSaveMsg] = useState('')
   const [settingsErr, setSettingsErr] = useState('')
 
-  const [expandedChains, setExpandedChains] = useState(() => new Set())
   const [sessionModal, setSessionModal] = useState(null)
   const [winTopInset, setWinTopInset] = useState(0)
 
@@ -8038,15 +11053,23 @@ function AgentMonitorPage({ ctx }) {
   const pricingDirtyRef = useRef(false)
   const sessionModalOpenRef = useRef(false)
   const lastHotReloadAtRef = useRef(backendHotReloaded?.at || 0)
+  const lastLiveEventTickRef = useRef(liveEventTick || 0)
   const hiddenAtRef = useRef(0)
   const hudHydratedRef = useRef(false)
+  const prevIncludeAllRef = useRef(null)
   const mountedRef = useRef(true)
   const timersRef = useRef({})
+  const wfPageCacheRef = useRef(new Map())
+  const wfInflightRef = useRef(new Map())
+  const wfCacheEpochRef = useRef(0)
   const reqSeqRef = useRef({
     facets: 0,
     hud: 0,
     costSummary: 0,
-    costKanban: 0,
+    costDiagnostics: 0,
+    workflows: 0,
+    workflowDetail: 0,
+    costGen: 0,
     costTab: { projects: 0, profiles: 0, sessions: 0 },
     settings: 0,
     pricing: 0,
@@ -8192,15 +11215,88 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [ctx, qs])
 
-  // Split Cost Ledger base (summary + kanban) from active tab fetch to avoid refetching summary on tab switch
+  const invalidateWorkflowPageCache = useCallback(() => {
+    wfCacheEpochRef.current += 1
+    wfPageCacheRef.current.clear()
+    wfInflightRef.current.clear()
+  }, [])
+
+  const storeWorkflowPageCache = useCallback((cacheKey, data) => {
+    const cache = wfPageCacheRef.current
+    if (cache.has(cacheKey)) cache.delete(cacheKey)
+    cache.set(cacheKey, data)
+    while (cache.size > 24) {
+      const oldestKey = cache.keys().next().value
+      if (oldestKey === undefined) break
+      cache.delete(oldestKey)
+    }
+  }, [])
+
+  const fetchWorkflowPageDedup = useCallback((cacheKey, endpoint, epoch) => {
+    const inflight = wfInflightRef.current
+    const existing = inflight.get(cacheKey)
+    if (existing) return existing
+    const p = ctx.rest(endpoint).then(res => {
+      if (wfCacheEpochRef.current === epoch) {
+        storeWorkflowPageCache(cacheKey, res)
+      }
+      return res
+    }).finally(() => {
+      if (inflight.get(cacheKey) === p) inflight.delete(cacheKey)
+    })
+    inflight.set(cacheKey, p)
+    return p
+  }, [ctx, storeWorkflowPageCache])
+
+  const prefetchWorkflowPage = useCallback((epoch, reqQs, sortKey, nextOffset) => {
+    if (wfCacheEpochRef.current !== epoch) return
+    const nextKey = `${epoch}|${reqQs}|${sortKey}|${nextOffset}`
+    if (wfPageCacheRef.current.has(nextKey) || wfInflightRef.current.has(nextKey)) return
+    const nextEndpoint = '/workflows?' + reqQs + `&sort=${encodeURIComponent(sortKey)}&limit=${WORKFLOWS_PAGE_SIZE}&offset=${nextOffset}`
+    // Background prefetch never touches reqSeqRef or costGen and silently ignores transient errors
+    fetchWorkflowPageDedup(nextKey, nextEndpoint, epoch).catch(() => {})
+  }, [fetchWorkflowPageDedup])
+
+  const purgeScopeCaches = useCallback(() => {
+    invalidateWorkflowPageCache()
+    const seq = reqSeqRef.current
+    seq.facets += 1
+    seq.hud += 1
+    seq.costSummary += 1
+    seq.costDiagnostics += 1
+    seq.workflows += 1
+    seq.workflowDetail += 1
+    seq.costTab.projects += 1
+    seq.costTab.profiles += 1
+    seq.costTab.sessions += 1
+    seq.sessionModal += 1
+    sessionModalOpenRef.current = false
+    setSessionModal(null)
+    setFacetsState({ status: 'idle', data: null, error: null })
+    setHudState({ status: 'idle', data: null, error: null })
+    setCostSummaryState({ status: 'idle', data: null, error: null })
+    setCostDiagnosticsState({ status: 'idle', data: null, error: null, qs: '', gen: 0 })
+    setWorkflowsState({ status: 'idle', data: null, error: null, qs: '', gen: 0, fetching: false })
+    setWorkflowDetailState({ status: 'idle', data: null, error: null })
+    setCostTabStates({
+      projects: { status: 'idle', data: null, error: null, fetching: false },
+      profiles: { status: 'idle', data: null, error: null, fetching: false },
+      sessions: { status: 'idle', data: null, error: null, fetching: false },
+    })
+  }, [invalidateWorkflowPageCache])
+
+  // Split Cost Ledger base (summary + diagnostics) from active tab fetch
   const loadCostBase = useCallback(async () => {
     const sumSeq = ++reqSeqRef.current.costSummary
-    const kbSeq = ++reqSeqRef.current.costKanban
+    const diagSeq = ++reqSeqRef.current.costDiagnostics
+    const diagGen = ++reqSeqRef.current.costGen
+    const reqQs = qs
     setCostSummaryState(prev => ({ ...prev, status: prev.data ? prev.status : 'loading' }))
-    setCostKanbanState(prev => ({ ...prev, status: prev.data ? prev.status : 'loading' }))
-    const [sumSettled, kbSettled] = await Promise.allSettled([
-      ctx.rest('/costs/summary?' + qs),
-      ctx.rest('/costs/kanban?' + qs),
+    setCostDiagnosticsState(prev => ({ ...prev, status: prev.data ? prev.status : 'loading' }))
+    const diagQs = excludeCron ? `${reqQs}&excludeCron=true` : reqQs
+    const [sumSettled, diagSettled] = await Promise.allSettled([
+      ctx.rest('/costs/summary?' + reqQs),
+      ctx.rest('/costs/diagnostics?' + diagQs),
     ])
     if (!mountedRef.current) return
     if (reqSeqRef.current.costSummary === sumSeq) {
@@ -8212,40 +11308,128 @@ function AgentMonitorPage({ ctx }) {
         setCostSummaryState(prev => ({ status: 'error', data: prev.data, error: classifyApiError(sumSettled.reason, '/costs/summary') }))
       }
     }
-    if (reqSeqRef.current.costKanban === kbSeq) {
-      if (kbSettled.status === 'fulfilled') {
-        setCostKanbanState({ status: 'ready', data: kbSettled.value, error: null })
+    if (reqSeqRef.current.costDiagnostics === diagSeq) {
+      if (diagSettled.status === 'fulfilled') {
+        setCostDiagnosticsState({ status: 'ready', data: diagSettled.value, error: null, qs: reqQs, gen: diagGen })
       } else {
-        setCostKanbanState(prev => ({ status: 'error', data: prev.data, error: classifyApiError(kbSettled.reason, '/costs/kanban') }))
+        setCostDiagnosticsState(prev => ({ status: 'error', data: prev.data, error: classifyApiError(diagSettled.reason, '/costs/diagnostics'), qs: prev.qs || '', gen: prev.gen || 0 }))
       }
     }
-  }, [ctx, qs])
+  }, [ctx, qs, excludeCron])
 
-  const loadCostTab = useCallback(async () => {
-    if (costTab === 'kanban') return
-    const tab = costTab
+  const loadWorkflowDetail = useCallback(async () => {
+    if (!costFocus || !costFocus.taskId) return
+    const seq = ++reqSeqRef.current.workflowDetail
+    const focusKey = computeWorkflowFocusKey(costFocus)
+    setWorkflowDetailState(prev => {
+      const sameFocus = prev.data && computeWorkflowFocusKey({
+        sourceKey: prev.data.sourceKey,
+        board: prev.data.board,
+        taskId: prev.data.requestedTaskId || prev.data.rootTaskId,
+      }) === focusKey
+      return { ...prev, status: sameFocus ? prev.status : 'loading', data: sameFocus ? prev.data : null, error: null }
+    })
+    const sp = new URLSearchParams(qs)
+    sp.set('taskId', costFocus.taskId)
+    if (costFocus.sourceKey) sp.set('sourceKey', costFocus.sourceKey)
+    if (costFocus.board) sp.set('board', costFocus.board)
+    const endpoint = '/workflows/detail?' + sp.toString()
+    try {
+      const res = await ctx.rest(endpoint)
+      if (!mountedRef.current || reqSeqRef.current.workflowDetail !== seq) return
+      setWorkflowDetailState({ status: 'ready', data: res, error: null })
+    } catch (err) {
+      if (!mountedRef.current || reqSeqRef.current.workflowDetail !== seq) return
+      const classified = classifyApiError(err, '/workflows/detail')
+      const purgeData = classified.code === '404' || classified.code === '403'
+      setWorkflowDetailState(prev => ({
+        status: 'error',
+        data: purgeData ? null : prev.data,
+        error: classified,
+      }))
+    }
+  }, [ctx, qs, costFocus?.sourceKey, costFocus?.board, costFocus?.taskId])
+
+  const loadCostTab = useCallback(async (opts) => {
+    const force = Boolean(opts && opts.force)
+    const activeTab = costTab === 'kanban' ? 'workflows' : costTab
+    if (activeTab === 'workflows') {
+      if (force) invalidateWorkflowPageCache()
+      const seq = ++reqSeqRef.current.workflows
+      const wfGen = ++reqSeqRef.current.costGen
+      const reqQs = qs
+      const epoch = wfCacheEpochRef.current
+      const cacheKey = `${epoch}|${reqQs}|${workflowSort}|${workflowsOffset}`
+      if (!force && wfPageCacheRef.current.has(cacheKey)) {
+        const cachedRes = wfPageCacheRef.current.get(cacheKey)
+        setWorkflowsState({ status: 'ready', data: cachedRes, error: null, qs: reqQs, gen: wfGen, fetching: false })
+        if (cachedRes?.hasMore) {
+          prefetchWorkflowPage(epoch, reqQs, workflowSort, workflowsOffset + WORKFLOWS_PAGE_SIZE)
+        }
+        return
+      }
+      setWorkflowsState(prev => ({ ...prev, status: prev.data ? prev.status : 'loading', fetching: true }))
+      const endpoint = '/workflows?' + reqQs + `&sort=${encodeURIComponent(workflowSort)}&limit=${WORKFLOWS_PAGE_SIZE}&offset=${workflowsOffset}`
+      try {
+        const res = await fetchWorkflowPageDedup(cacheKey, endpoint, epoch)
+        if (!mountedRef.current || reqSeqRef.current.workflows !== seq) return
+        if (wfCacheEpochRef.current !== epoch) {
+          setWorkflowsState(prev => (prev.fetching ? { ...prev, fetching: false } : prev))
+          return
+        }
+        setWorkflowsState({ status: 'ready', data: res, error: null, qs: reqQs, gen: wfGen, fetching: false })
+        if (res?.hasMore) {
+          prefetchWorkflowPage(epoch, reqQs, workflowSort, workflowsOffset + WORKFLOWS_PAGE_SIZE)
+        }
+      } catch (err) {
+        if (!mountedRef.current || reqSeqRef.current.workflows !== seq) return
+        if (wfCacheEpochRef.current !== epoch) {
+          setWorkflowsState(prev => (prev.fetching ? { ...prev, fetching: false } : prev))
+          return
+        }
+        setWorkflowsState(prev => ({
+          status: 'error',
+          data: prev.data,
+          error: classifyApiError(err, '/workflows'),
+          qs: prev.qs || '',
+          gen: prev.gen || 0,
+          fetching: false,
+        }))
+      }
+      return
+    }
+    const tab = activeTab
     const seq = ++reqSeqRef.current.costTab[tab]
     setCostTabStates(prev => ({
       ...prev,
-      [tab]: { ...prev[tab], status: prev[tab].data ? prev[tab].status : 'loading' },
+      [tab]: { ...prev[tab], status: prev[tab].data ? prev[tab].status : 'loading', fetching: true },
     }))
-    const endpoint = tab === 'projects'
-      ? '/costs/projects?' + qs
-      : tab === 'profiles'
-        ? '/costs/profiles?' + qs
-        : '/costs/sessions?' + qs + `&limit=${SESSIONS_PAGE_SIZE}&offset=${sessionsOffset}`
+    let endpoint
+    if (tab === 'projects') {
+      endpoint = '/costs/projects?' + qs
+    } else if (tab === 'profiles') {
+      endpoint = '/costs/profiles?' + qs
+    } else {
+      const sessExtra = [
+        `limit=${SESSIONS_PAGE_SIZE}`,
+        `offset=${sessionsOffset}`,
+        sessionHint ? `hint=${encodeURIComponent(sessionHint)}` : '',
+        excludeCron ? 'excludeCron=true' : '',
+      ].filter(Boolean).join('&')
+      endpoint = '/costs/sessions?' + qs + '&' + sessExtra
+    }
     try {
       const res = await ctx.rest(endpoint)
       if (!mountedRef.current || reqSeqRef.current.costTab[tab] !== seq) return
-      setCostTabStates(prev => ({ ...prev, [tab]: { status: 'ready', data: res, error: null } }))
+      setCostTabStates(prev => ({ ...prev, [tab]: { status: 'ready', data: res, error: null, fetching: false } }))
     } catch (err) {
       if (!mountedRef.current || reqSeqRef.current.costTab[tab] !== seq) return
       setCostTabStates(prev => ({
         ...prev,
-        [tab]: { status: 'error', data: prev[tab].data, error: classifyApiError(err, endpoint) },
+        [tab]: { status: 'error', data: prev[tab].data, error: classifyApiError(err, endpoint), fetching: false },
       }))
     }
-  }, [ctx, qs, costTab, sessionsOffset])
+  }, [ctx, qs, costTab, sessionsOffset, sessionHint, excludeCron, workflowSort, workflowsOffset, invalidateWorkflowPageCache, fetchWorkflowPageDedup, prefetchWorkflowPage])
 
   // Decoupled /settings and /pricing via Promise.allSettled + dirty draft protection
   const loadSettings = useCallback(async (opts) => {
@@ -8267,6 +11451,11 @@ function AgentMonitorPage({ ctx }) {
         recordBackendMeta(sRes)
         setSettingsState({ status: 'ready', data: sRes, error: null })
         if (sRes?.config) {
+          const nextIncAll = Boolean(sRes.config.include_all_profiles)
+          if (prevIncludeAllRef.current !== null && prevIncludeAllRef.current !== nextIncAll) {
+            purgeScopeCaches()
+          }
+          prevIncludeAllRef.current = nextIncAll
           if (!force && settingsDirtyRef.current) {
             setSettingsStale(true)
           } else {
@@ -8302,18 +11491,20 @@ function AgentMonitorPage({ ctx }) {
         setPricingState(prev => ({ status: 'error', data: prev.data, error: classifyApiError(pSettled.reason, '/pricing') }))
       }
     }
-  }, [ctx])
+  }, [ctx, purgeScopeCaches])
 
   const retryCurrentView = useCallback(() => {
+    invalidateWorkflowPageCache()
     loadFacets()
     loadHud()
     if (view === 'cost') {
       loadCostBase()
-      loadCostTab()
+      loadCostTab({ force: true })
+      if (costFocus) loadWorkflowDetail()
     } else if (view === 'settings') {
       loadSettings({ force: true })
     }
-  }, [view, loadFacets, loadHud, loadCostBase, loadCostTab, loadSettings])
+  }, [view, costFocus, invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings])
 
   const performNavigateView = useCallback((nextView) => {
     if (nextView === 'hud' || nextView === 'cost') {
@@ -8379,10 +11570,41 @@ function AgentMonitorPage({ ctx }) {
     performNavigateView('settings')
   }, [view, settingsTab, performNavigateView])
 
-  // Reset sessions pagination offset whenever filters change
+  const openSurfacesSettings = useCallback(() => {
+    setSettingsTab('surfaces')
+    navigateView('settings')
+  }, [navigateView])
+
+  const jumpToWorkflow = useCallback((target) => {
+    if (!target || !target.taskId) return
+    setCostTab('workflows')
+    setCostFocus({
+      sourceKey: target.sourceKey || '',
+      board: target.board || '',
+      taskId: target.taskId,
+      selectedTaskId: target.taskId,
+    })
+  }, [])
+
+  const jumpToSessionHint = useCallback((hint) => {
+    setSessionHint(hint || '')
+    setSessionsOffset(0)
+    setCostTab('sessions')
+  }, [])
+
+  // Reset pagination offsets whenever filters or session filter controls change
   useEffect(() => {
     setSessionsOffset(0)
+    setWorkflowsOffset(0)
   }, [filters])
+
+  useEffect(() => {
+    invalidateWorkflowPageCache()
+  }, [qs, workflowSort, invalidateWorkflowPageCache])
+
+  useEffect(() => {
+    setSessionsOffset(0)
+  }, [excludeCron, sessionHint])
 
   // Auto-close pricing modals whenever view or settingsTab changes
   useEffect(() => {
@@ -8450,6 +11672,11 @@ function AgentMonitorPage({ ctx }) {
   }, [view, loadCostTab])
 
   useEffect(() => {
+    if (view === 'cost' && costFocus) loadWorkflowDetail()
+    else if (!costFocus) setWorkflowDetailState({ status: 'idle', data: null, error: null })
+  }, [view, costFocus?.sourceKey, costFocus?.board, costFocus?.taskId, loadWorkflowDetail])
+
+  useEffect(() => {
     if (view === 'settings') loadSettings({ force: false })
   }, [view, loadSettings])
 
@@ -8470,6 +11697,7 @@ function AgentMonitorPage({ ctx }) {
         onEvt('plugin.agent-monitor.approval.pending', bumpLive),
         onEvt('plugin.agent-monitor.approval.decided', bumpLive),
         onEvt('plugin.agent-monitor.settings.changed', () => {
+          purgeScopeCaches()
           bumpLive()
           bumpFacetsEventTick(true)
         }),
@@ -8495,7 +11723,13 @@ function AgentMonitorPage({ ctx }) {
       }
       setWebPushActive(false)
     }
-  }, [ctx])
+  }, [ctx, purgeScopeCaches])
+
+  // Desktop settings.changed signal -> immediately purge profile-scoped caches before refetch
+  useEffect(() => {
+    if (!settingsChangedTick) return
+    purgeScopeCaches()
+  }, [settingsChangedTick, purgeScopeCaches])
 
   // Calm visibility-aware fallback refresh on Web when event push is unavailable
   useEffect(() => {
@@ -8504,15 +11738,17 @@ function AgentMonitorPage({ ctx }) {
     if (view === 'hud' && filters.range === 'live') return undefined
     const t = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
+      invalidateWorkflowPageCache()
       if (view === 'hud') {
         loadHud()
       } else if (view === 'cost') {
         loadCostBase()
-        loadCostTab()
+        loadCostTab({ force: true })
+        if (costFocus) loadWorkflowDetail()
       }
     }, WEB_FALLBACK_POLL_MS)
     return () => clearInterval(t)
-  }, [webPushActive, view, filters.range, loadHud, loadCostBase, loadCostTab])
+  }, [webPushActive, view, filters.range, costFocus, invalidateWorkflowPageCache, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail])
 
   // Visibility-change single debounced refresh after >5s hidden (scoped to active view)
   useEffect(() => {
@@ -8529,11 +11765,13 @@ function AgentMonitorPage({ ctx }) {
         visTimer = setTimeout(() => {
           visTimer = null
           if (!mountedRef.current) return
+          invalidateWorkflowPageCache()
           if (view === 'hud') {
             loadHud()
           } else if (view === 'cost') {
             loadCostBase()
-            loadCostTab()
+            loadCostTab({ force: true })
+            if (costFocus) loadWorkflowDetail()
           } else if (view === 'settings') {
             loadSettings({ force: false })
           }
@@ -8545,20 +11783,25 @@ function AgentMonitorPage({ ctx }) {
       if (visTimer) clearTimeout(visTimer)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [view, loadHud, loadCostBase, loadCostTab, loadSettings])
+  }, [view, costFocus, invalidateWorkflowPageCache, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings])
 
-  // Real-time event-driven refresh (view-scoped; does NOT spam /facets on tool.complete)
+  // Real-time event-driven refresh (view-scoped; preserves costFocus detail in place)
+  // Guard with lastLiveEventTickRef so dependency changes (e.g. pagination updating loadCostTab)
+  // NEVER re-fire this effect when liveEventTick itself did not advance!
   useEffect(() => {
-    if (!liveEventTick) return
+    if (!liveEventTick || liveEventTick === lastLiveEventTickRef.current) return
+    lastLiveEventTickRef.current = liveEventTick
+    invalidateWorkflowPageCache()
     if (view === 'hud') {
       loadHud()
     } else if (view === 'cost') {
       loadCostBase()
-      loadCostTab()
+      loadCostTab({ force: true })
+      if (costFocus) loadWorkflowDetail()
     } else if (view === 'settings') {
       loadSettings({ force: false })
     }
-  }, [liveEventTick, view, loadHud, loadCostBase, loadCostTab, loadSettings])
+  }, [liveEventTick, view, costFocus, invalidateWorkflowPageCache, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings])
 
   const versionSync = useMemo(
     () => evaluateVersionSyncState(backendMeta, {
@@ -8589,15 +11832,17 @@ function AgentMonitorPage({ ctx }) {
     const buildTag = backendHotReloaded.nextBuild || 'live'
     setHotReloadNotice(tr('hotReloadToast', lang, { build: buildTag }))
     scheduleFeedbackClear('hotReload', () => setHotReloadNotice(''), 3000)
+    invalidateWorkflowPageCache()
     loadFacets()
     loadHud()
     if (view === 'cost') {
       loadCostBase()
-      loadCostTab()
+      loadCostTab({ force: true })
+      if (costFocus) loadWorkflowDetail()
     } else if (view === 'settings') {
       loadSettings({ force: false })
     }
-  }, [backendHotReloaded, lang, scheduleFeedbackClear, view, loadFacets, loadHud, loadCostBase, loadCostTab, loadSettings])
+  }, [backendHotReloaded, lang, scheduleFeedbackClear, view, costFocus, invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings])
 
   const dismissSyncPair = useCallback((pairKey) => {
     if (!pairKey) return
@@ -8654,11 +11899,13 @@ function AgentMonitorPage({ ctx }) {
       const ok = Boolean(out?.ok)
       setSyncStatus(ok ? 'ok' : 'error')
       setSyncText(ok ? `✓ ${formatCount(out.importedApiCalls || 0, { unit: 'calls' })}` : tr('syncFailed', lang))
+      invalidateWorkflowPageCache()
       await loadFacets()
       await loadHud()
       if (view === 'cost') {
         await loadCostBase()
-        await loadCostTab()
+        await loadCostTab({ force: true })
+        if (costFocus) await loadWorkflowDetail()
       }
       if (view === 'settings') {
         await loadSettings({ force: false })
@@ -8669,15 +11916,17 @@ function AgentMonitorPage({ ctx }) {
       setSyncText(tr('syncFailed', lang))
       scheduleFeedbackClear('sync', () => { setSyncText(''); setSyncStatus('idle') }, 2500)
     }
-  }, [ctx, lang, loadFacets, loadHud, loadCostBase, loadCostTab, loadSettings, view, scheduleFeedbackClear])
+  }, [ctx, lang, costFocus, invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings, view, scheduleFeedbackClear])
 
   const openSessionModal = useCallback(async (sessionId, agentOrProfile) => {
     if (!sessionId) return
     const seq = ++reqSeqRef.current.sessionModal
     sessionModalOpenRef.current = true
     setSessionModal({ loading: true, sessionId, agent: agentOrProfile })
+    const profParam = extractProfileParam(agentOrProfile)
+    const endpoint = '/sessions/' + encodeURIComponent(sessionId) + (profParam ? `?profile=${encodeURIComponent(profParam)}` : '')
     try {
-      const data = await ctx.rest('/sessions/' + encodeURIComponent(sessionId))
+      const data = await ctx.rest(endpoint)
       if (!mountedRef.current || reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
       setSessionModal({ loading: false, sessionId, agent: agentOrProfile, data })
     } catch (err) {
@@ -8700,13 +11949,15 @@ function AgentMonitorPage({ ctx }) {
       setPricingSaveMsg(feedbackMsg)
       scheduleFeedbackClear('pricing', () => setPricingSaveMsg(''), 2800)
     }
+    invalidateWorkflowPageCache()
     await loadFacets()
     await loadHud()
     if (view === 'cost') {
       await loadCostBase()
-      await loadCostTab()
+      await loadCostTab({ force: true })
+      if (costFocus) await loadWorkflowDetail()
     }
-  }, [loadFacets, loadHud, loadCostBase, loadCostTab, view, scheduleFeedbackClear])
+  }, [invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, view, costFocus, scheduleFeedbackClear])
 
   const handleSavePricing = useCallback(async () => {
     if (!pricingCfg || pricingSaving || pricingChangeCount === 0) return
@@ -9387,6 +12638,8 @@ function AgentMonitorPage({ ctx }) {
         recordBackendMeta(out)
         setSettingsStale(false)
         setSettingsSaveMsg(tr('savedOk', lang))
+        // Purge all profile-scoped caches & invalidate in-flight requests whenever settings are saved
+        purgeScopeCaches()
         await loadSettings({ force: true })
         await loadFacets()
         await loadHud()
@@ -9401,7 +12654,7 @@ function AgentMonitorPage({ ctx }) {
     } finally {
       setSettingsSaving(false)
     }
-  }, [ctx, lang, settingsDraft, settingsSaving, settingsDirty, loadSettings, loadFacets, loadHud, scheduleFeedbackClear])
+  }, [ctx, lang, settingsDraft, settingsSaving, settingsDirty, purgeScopeCaches, loadSettings, loadFacets, loadHud, scheduleFeedbackClear])
 
   const handleDiscardSettings = useCallback(() => {
     const latest = settingsState.data?.config || settingsBaseline
@@ -9425,7 +12678,8 @@ function AgentMonitorPage({ ctx }) {
   const facets = facetsState.data
   const snap = hudState.data
   const costSummary = costSummaryState.data
-  const costKanban = costKanbanState.data
+  const costDiagnostics = costDiagnosticsState.data
+  const workflowsData = workflowsState.data
   const costProjects = costTabStates.projects.data
   const costProfiles = costTabStates.profiles.data
   const costSessions = costTabStates.sessions.data
@@ -9459,10 +12713,17 @@ function AgentMonitorPage({ ctx }) {
       return settingsTab === 'pricing' ? pricingState.error : settingsState.error
     }
     if (view === 'cost') {
-      return costSummaryState.error || costKanbanState.error || (costTab !== 'kanban' ? costTabStates[costTab]?.error : null)
+      const activeCostTab = costTab === 'kanban' ? 'workflows' : costTab
+      const detailErr = workflowDetailState.error && workflowDetailState.error.code !== '404' && workflowDetailState.error.code !== '403'
+        ? workflowDetailState.error
+        : null
+      const tabErr = activeCostTab === 'workflows'
+        ? (costFocus ? detailErr : workflowsState.error)
+        : costTabStates[activeCostTab]?.error
+      return costSummaryState.error || costDiagnosticsState.error || tabErr
     }
     return hudState.error || facetsState.error
-  }, [view, settingsTab, pricingState.error, settingsState.error, costSummaryState.error, costKanbanState.error, costTab, costTabStates, hudState.error, facetsState.error])
+  }, [view, settingsTab, pricingState.error, settingsState.error, costSummaryState.error, costDiagnosticsState.error, workflowsState.error, workflowDetailState.error, costFocus, costTab, costTabStates, hudState.error, facetsState.error])
 
   // Suppress duplicate top error banner when active Settings tab already renders inline PanelState error
   const settingsPanelShowsInlineError = view === 'settings' && (
@@ -10027,21 +13288,39 @@ function AgentMonitorPage({ ctx }) {
             filters,
             setFilters,
             costSummaryState,
-            costKanbanState,
+            costDiagnosticsState,
+            workflowsState,
+            workflowDetailState,
             costTabStates,
             sessionsOffset,
             setSessionsOffset,
-            expandedChains,
-            setExpandedChains,
+            workflowsOffset,
+            setWorkflowsOffset,
+            workflowSort,
+            setWorkflowSort,
+            sessionHint,
+            setSessionHint,
+            excludeCron,
+            setExcludeCron,
+            wasteExpanded,
+            setWasteExpanded,
+            costFocus,
+            setCostFocus,
             loadCostBase,
-            loadCostTab,
+            loadCostTab: () => loadCostTab({ force: true }),
+            loadWorkflowDetail,
             openSessionSafe,
             openSessionModal,
+            openSurfacesSettings,
+            jumpToWorkflow,
+            jumpToSessionHint,
             costSummary,
-            costKanban,
+            costDiagnostics,
+            workflowsData,
             costProjects,
             costProfiles,
             costSessions,
+            currentQs: qs,
           }) : null,
 
           // VIEW 3: STANDALONE PLUGIN SETTINGS (Guard & Approvals + Model Pricing + UI Surfaces & Data Sources)
@@ -11554,7 +14833,10 @@ export default {
           schedulePulseRefresh(60, false)
         }],
         ['plugin.agent-monitor.approval.decided', () => schedulePulseRefresh(60, false)],
-        ['plugin.agent-monitor.settings.changed', () => refreshAllNow(true)],
+        ['plugin.agent-monitor.settings.changed', () => {
+          bumpSettingsChangedTick()
+          refreshAllNow(true)
+        }],
         ['message.complete', () => {
           schedulePulseRefresh(500, true)
           bumpFacetsEventTick(false)

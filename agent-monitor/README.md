@@ -1,4 +1,4 @@
-# Agent Monitor (`v1.8.4`)
+# Agent Monitor (`v1.9.0`)
 
 Real-time AI Agent telemetry HUD and multi-dimensional cost ledger for **Hermes Agent**, **Hermes Web Dashboard**, and **Hermes Desktop**. Observe live LLM calls, five-bucket token accounting, 3D work/token funnels, sandbox command audits, and project/Kanban cost attribution from a single native Hermes pane.
 
@@ -46,7 +46,7 @@ Full native **Hermes Light** theme support with expandable Kanban task chains sh
 - **Multi-Dimensional Cost Ledger (USD / CNY)**:
   - **Projects**: Project-level aggregation scoped to the active profile by default (with opt-in `include_all_profiles` cross-profile analytics).
   - **Profiles**: Spend distribution by Hermes agent profile (`default`, `research`, `devops`, etc.).
-  - **Kanban Chains**: Recursive parent-child Kanban card cost rollup with automatic session deduplication.
+  - **Workflows & Profile Swimlane Flow**: End-to-end Kanban workflow attribution and rework diagnostics (`/costs/diagnostics`, `/workflows`, `/workflows/detail`) with a dual-view detail pane (`Profile Swimlane Flow` showing horizontal Profile lanes × vertical logical timeline, auto-stacked consecutive runs, `>1h` idle dividers, progressive DAG disclosure & inspection drawer, plus the full `Task Breakdown Tree`), scoped cross-profile isolation vs historical external exclusion notices, and instant cached/prefetched pagination.
   - **Sessions**: Per-session call timeline drill-down with one-click jump back to the native Hermes conversation.
 - **Standalone Plugin Settings (`SETTINGS`)**:
   - **Guard & Approvals**: Switch between `observe`, `gate`, and `block`, customize approval timeout, fallback action, log retention, and high-risk shell regex patterns with live validation.

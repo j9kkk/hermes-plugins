@@ -23,6 +23,7 @@ import os
 import sys
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -84,6 +85,8 @@ try:
     TelemetryStore = _core.TelemetryStore
     UpstreamFetchError = _core.UpstreamFetchError
     VALID_CATALOG_SOURCES = _core.VALID_CATALOG_SOURCES
+    VALID_SESSION_HINTS = _core.VALID_SESSION_HINTS
+    VALID_WORKFLOW_SORTS = _core.VALID_WORKFLOW_SORTS
     compute_catalog_diff = _core.compute_catalog_diff
     emit_plugin_event = _core.emit_plugin_event
     fetch_catalog_source = _core.fetch_catalog_source
@@ -460,13 +463,14 @@ def _parse_strict_bool(val: Any, field: str, default: bool = False) -> bool:
 
 
 def _validate_path_id(val: str, field: str, max_len: int = _MAX_PATH_ID_LEN) -> Optional[str]:
-    s = str(val or "").strip()
+    raw = str(val or "")
+    if any(unicodedata.category(ch) == "Cc" for ch in raw):
+        return f"{field} contains forbidden control characters"
+    if len(raw) > max_len:
+        return f"{field} exceeds maximum length ({max_len})"
+    s = raw.strip()
     if not s:
         return f"{field} must not be empty"
-    if len(s) > max_len:
-        return f"{field} exceeds maximum length ({max_len})"
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in s):
-        return f"{field} contains forbidden control characters"
     return None
 
 
@@ -670,15 +674,138 @@ async def get_costs_kanban(request: Request) -> JSONResponse:
     return await _run_embedded("/costs/kanban", _run)
 
 
+def _parse_query_bool(raw: Optional[str], field: str, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    v = str(raw).strip().lower()
+    if v in ("1", "true", "yes"):
+        return True
+    if v in ("0", "false", "no"):
+        return False
+    raise ValueError(f"{field} must be a boolean ('true' or 'false')")
+
+
 @router.get("/costs/sessions")
 async def get_costs_sessions(request: Request) -> JSONResponse:
+    filters = _extract_filters(request)
+    raw_hint_param = request.query_params.get("hint")
+    if raw_hint_param is None:
+        raw_hint = ""
+    else:
+        raw_hint = raw_hint_param.strip()
+        if not raw_hint or raw_hint not in VALID_SESSION_HINTS:
+            return JSONResponse(
+                content={"ok": False, "error": f"Invalid hint '{raw_hint_param}'"},
+                status_code=400,
+            )
+    try:
+        exclude_cron = _parse_query_bool(request.query_params.get("excludeCron"), "excludeCron", default=False)
+    except ValueError as exc:
+        return JSONResponse(content={"ok": False, "error": str(exc)}, status_code=400)
+
+    def _run() -> tuple[int, Any]:
+        store, cfg = _get_store()
+        return 200, store.get_session_costs(
+            filters,
+            hint=raw_hint,
+            exclude_cron=exclude_cron,
+            **_store_kwargs(cfg),
+        )
+
+    return await _run_embedded("/costs/sessions", _run)
+
+
+@router.get("/costs/diagnostics")
+async def get_costs_diagnostics(request: Request) -> JSONResponse:
+    filters = _extract_filters(request)
+    try:
+        exclude_cron = _parse_query_bool(request.query_params.get("excludeCron"), "excludeCron", default=False)
+    except ValueError as exc:
+        return JSONResponse(content={"ok": False, "error": str(exc)}, status_code=400)
+
+    def _run() -> tuple[int, Any]:
+        store, cfg = _get_store()
+        payload = store.get_cost_diagnostics(
+            filters,
+            exclude_cron=exclude_cron,
+            **_store_kwargs(cfg),
+        )
+        return 200, {**payload, "apiVersion": API_VERSION}
+
+    return await _run_embedded("/costs/diagnostics", _run)
+
+
+@router.get("/workflows")
+async def get_workflows_route(request: Request) -> JSONResponse:
+    filters = _extract_filters(request)
+    raw_sort_param = request.query_params.get("sort")
+    if raw_sort_param is None:
+        raw_sort = "rework"
+    else:
+        raw_sort = raw_sort_param.strip().lower()
+        if not raw_sort or raw_sort not in VALID_WORKFLOW_SORTS:
+            return JSONResponse(
+                content={"ok": False, "error": f"Invalid sort '{raw_sort_param}'"},
+                status_code=400,
+            )
+
+    def _run() -> tuple[int, Any]:
+        store, cfg = _get_store()
+        payload = store.get_workflows(
+            filters,
+            sort=raw_sort,
+            **_store_kwargs(cfg),
+        )
+        return 200, {**payload, "apiVersion": API_VERSION}
+
+    return await _run_embedded("/workflows", _run)
+
+
+@router.get("/workflows/detail")
+async def get_workflow_detail_route(request: Request) -> JSONResponse:
+    qp = request.query_params
+    raw_task_id = qp.get("taskId")
+    raw_source_key = qp.get("sourceKey")
+    raw_board = qp.get("board")
+
+    tid_err = _validate_path_id(raw_task_id or "", "taskId")
+    if tid_err:
+        return JSONResponse(content={"ok": False, "error": tid_err}, status_code=400)
+    if raw_source_key is not None and raw_source_key != "":
+        sk_err = _validate_path_id(raw_source_key, "sourceKey")
+        if sk_err:
+            return JSONResponse(content={"ok": False, "error": sk_err}, status_code=400)
+    if raw_board is not None and raw_board != "":
+        b_err = _validate_path_id(raw_board, "board")
+        if b_err:
+            return JSONResponse(content={"ok": False, "error": b_err}, status_code=400)
+
+    task_id = str(raw_task_id or "").strip()
+    source_key = str(raw_source_key or "").strip()
+    board = str(raw_board or "").strip()
+
+    if not source_key and not board:
+        return JSONResponse(
+            content={"ok": False, "error": "sourceKey or board is required"},
+            status_code=400,
+        )
+
     filters = _extract_filters(request)
 
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
-        return 200, store.get_session_costs(filters, **_store_kwargs(cfg))
+        detail = store.get_workflow_detail(
+            source_key=source_key,
+            board=board,
+            task_id=task_id,
+            raw_filters=filters,
+            **_store_kwargs(cfg),
+        )
+        if detail is None:
+            return 404, {"ok": False, "error": "Workflow not found"}
+        return 200, {**detail, "apiVersion": API_VERSION}
 
-    return await _run_embedded("/costs/sessions", _run)
+    return await _run_embedded("/workflows/detail", _run)
 
 
 @router.get("/settings")
