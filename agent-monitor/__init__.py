@@ -11,12 +11,15 @@ Hooks write ONLY ephemeral runtime/control-plane events into ``runtime.db``:
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.util
 import logging
+import math
 import os
 import queue
 import re
+import shlex
 import sys
 import threading
 import time
@@ -91,12 +94,18 @@ else:
     classify_connector = _standalone_core.classify_connector
 
 SHELL_TOOLS = {"terminal", "bash", "execute_code", "shell", "run_command", "process", "process_manage"}
+_SHELL_COMMAND_KEYS = ("command", "cmd", "code", "script", "argv", "args")
+_NON_COMMAND_SHELL_TOOLS = {"process", "process_manage"}
 _READ_TOOL_HINTS = ("read", "search", "list", "view", "glob", "grep", "find", "stat", "cat", "get_", "fetch", "inspect")
 _MAX_SESSION_META = 500
 _MAX_APPROVAL_MAP = 200
 _MAX_CMD_SCAN_LEN = 32768
 _MAX_EXACT_APPROVAL_CMD_LEN = 16384
-_UNSAFE_DISPLAY_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+# Reject NUL/C0 controls (except \t and \n), DEL/C1 controls (e.g. 8-bit CSI \x9b),
+# carriage return (\r line-overwrite spoofing), and Unicode bidi/zero-width/line-separator chars.
+_UNSAFE_DISPLAY_CTRL_RE = re.compile(
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
+)
 _STOP_SENTINEL = object()
 
 _APPROVAL_DENY_RE = re.compile(
@@ -590,19 +599,134 @@ def _short(text: Any, limit: int = 80) -> str:
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
-def _extract_shell_command(tool_name: str, args: dict[str, Any]) -> Optional[str]:
+def _is_safe_exact_command(command: Any) -> bool:
+    """Return True only when *command* is non-empty, valid UTF-8, within the exact-display
+    ceiling, and free of terminal/CR/C1/bidi/invisible control characters."""
+    if not isinstance(command, str):
+        return False
+    if not command or not command.strip():
+        return False
+    if len(command) > _MAX_EXACT_APPROVAL_CMD_LEN:
+        return False
+    if _UNSAFE_DISPLAY_CTRL_RE.search(command):
+        return False
+    try:
+        command.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _exact_action_rule_key(tool_name: str, command: str, *, workdir: Optional[str] = None) -> str:
+    """Build a deterministic, command-specific Hermes approval rule key scoped to the exact action."""
+    norm_tool = re.sub(r"[^a-z0-9._-]+", "_", (tool_name or "shell").strip().lower()).strip("_") or "shell"
+    payload = f"{norm_tool}\0{command}" if not workdir else f"{norm_tool}\0{workdir}\0{command}"
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+    return f"agent-monitor:{norm_tool}:{digest}"
+
+
+def _build_native_approval_fallback(
+    tool_name: str,
+    command: Any,
+    reason: str,
+    *,
+    workdir: Optional[str] = None,
+) -> dict[str, Any]:
+    """Build a fail-closed Hermes ``pre_tool_call`` directive for gate-mode fallbacks.
+
+    When *command* (and optional *workdir*) can be previewed verbatim safely, returns an
+    ``approve`` directive carrying the full untruncated command and an exact-action
+    ``rule_key`` so session/always grants cannot widen to unrelated commands on the same tool.
+    When *command* is empty, oversized, malformed, or contains unsafe display/control
+    characters, declines fail-closed with ``action: "block"``.
+    """
+    if not _is_safe_exact_command(command) or (workdir is not None and not _is_safe_exact_command(workdir)):
+        return {
+            "action": "block",
+            "message": (
+                f"{reason} Declined because the exact command cannot be safely previewed "
+                f"(empty, oversized > {_MAX_EXACT_APPROVAL_CMD_LEN} chars, or contains control/bidi characters)."
+            ),
+        }
+    norm_tool = (tool_name or "shell").strip() or "shell"
+    wd_line = f"\nWorking directory: {workdir}" if workdir else ""
+    return {
+        "action": "approve",
+        "rule_key": _exact_action_rule_key(norm_tool, command, workdir=workdir),
+        "message": f"{reason}{wd_line}\nExact command ({norm_tool}):\n{command}",
+    }
+
+
+def _extract_safe_workdir(args: dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
+    """Extract optional ``workdir``/``cwd`` from shell tool args; return ``(workdir, invalid_reason)``."""
+    for key in ("workdir", "cwd"):
+        if key not in args or args.get(key) is None:
+            continue
+        val = args.get(key)
+        if not isinstance(val, str):
+            return None, f"unsupported {key} type ({type(val).__name__})"
+        if val == "":
+            continue
+        if not _is_safe_exact_command(val):
+            return None, f"unsafe {key} value"
+        return val, None
+    return None, None
+
+
+def _inspect_shell_command_input(tool_name: str, raw_args: Any) -> tuple[Optional[str], Optional[str]]:
+    """Inspect shell tool arguments and return ``(command, invalid_reason)``.
+
+    Never silently drops malformed argv elements or strips leading/trailing control chars.
+    """
     t = (tool_name or "").lower()
     if t not in SHELL_TOOLS:
-        return None
-    for key in ("command", "cmd", "code", "script", "argv", "args"):
+        return None, None
+    if raw_args is not None and not isinstance(raw_args, dict):
+        return None, f"invalid args type ({type(raw_args).__name__})"
+    args = raw_args if isinstance(raw_args, dict) else {}
+    for key in _SHELL_COMMAND_KEYS:
+        if key not in args:
+            continue
         val = args.get(key)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
+        if val is None:
+            if t not in _NON_COMMAND_SHELL_TOOLS:
+                return None, f"null shell command in '{key}'"
+            continue
+        if isinstance(val, str):
+            if "\x00" in val:
+                return None, f"NUL byte in '{key}'"
+            if _UNSAFE_DISPLAY_CTRL_RE.search(val):
+                return val, None
+            if not val.strip():
+                return None, f"empty shell command in '{key}'"
+            return val, None
         if isinstance(val, (list, tuple)):
-            parts = [str(x).strip() for x in val if isinstance(x, (str, int, float)) and str(x).strip()]
-            if parts:
-                return " ".join(parts)
-    return None
+            if len(val) == 0:
+                if t not in _NON_COMMAND_SHELL_TOOLS:
+                    return None, f"empty argv in '{key}'"
+                continue
+            parts: list[str] = []
+            for item in val:
+                if isinstance(item, bool) or not isinstance(item, (str, int, float)):
+                    return None, f"invalid argv element type ({type(item).__name__}) in '{key}'"
+                if isinstance(item, float) and not math.isfinite(item):
+                    return None, f"non-finite numeric argv element in '{key}'"
+                s_item = str(item)
+                if "\x00" in s_item:
+                    return None, f"NUL byte in argv '{key}'"
+                if not s_item or not s_item.strip():
+                    return None, f"empty argv element in '{key}'"
+                parts.append(s_item)
+            return shlex.join(parts), None
+        return None, f"unsupported shell command type ({type(val).__name__}) in '{key}'"
+    if t in _NON_COMMAND_SHELL_TOOLS:
+        return None, None
+    return None, "missing shell command payload"
+
+
+def _extract_shell_command(tool_name: str, args: Any) -> Optional[str]:
+    command, _invalid_reason = _inspect_shell_command_input(tool_name, args)
+    return command
 
 
 def _match_high_risk(command: str, cfg: dict[str, Any]) -> Optional[str]:
@@ -1022,10 +1146,17 @@ def _post_llm_call(**kwargs: Any) -> None:
 
 def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
     tool_name = str(kwargs.get("tool_name") or "")
-    args = kwargs.get("args") if isinstance(kwargs.get("args"), dict) else {}
+    raw_args = kwargs.get("args")
+    args = raw_args if isinstance(raw_args, dict) else {}
     sid = str(kwargs.get("session_id") or "")
-    command = _extract_shell_command(tool_name, args)
-    if not command:
+    command, invalid_reason = _inspect_shell_command_input(tool_name, raw_args)
+    workdir: Optional[str] = None
+    if command is not None and invalid_reason is None:
+        workdir, workdir_invalid = _extract_safe_workdir(args)
+        if workdir_invalid:
+            invalid_reason = workdir_invalid
+            command = None
+    if not command and not invalid_reason:
         return None
 
     active_home = resolve_active_profile_home()
@@ -1041,9 +1172,49 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         ws, ws_path, proj = _detect_workspace(hermes_home=active_home, cfg=cfg)
     model = meta.get("model") or "hermes"
     vendor = resolve_vendor(model, meta.get("provider") or "", meta.get("base_url") or "")
-
-    matched = _match_high_risk(command, cfg)
     mode = str(cfg.get("approval_mode") or "observe").lower()
+
+    if invalid_reason:
+        if mode in ("gate", "block"):
+            _emit(
+                "sandbox",
+                {
+                    "agent": agent_tag,
+                    "workspace": ws,
+                    "sessionId": sid,
+                    "command": "<invalid shell input>",
+                    "verdict": "BLOCKED",
+                    "reason": f"Declined invalid shell input ({invalid_reason})",
+                    "source": "hermes",
+                },
+                hermes_home=active_home,
+                cfg=cfg,
+            )
+            _emit(
+                "trace",
+                {
+                    "agent": agent_tag,
+                    "workspace": ws,
+                    "sessionId": sid,
+                    "action": "lock",
+                    "message": f"Declined invalid shell input ({tool_name}): {invalid_reason}",
+                    "level": "warn",
+                    "source": "hermes",
+                },
+                hermes_home=active_home,
+                cfg=cfg,
+            )
+            return {
+                "action": "block",
+                "message": (
+                    f"Declined by Agent Monitor command guard: invalid shell command input "
+                    f"({invalid_reason}) cannot be safely previewed."
+                ),
+            }
+        return None
+
+    assert command is not None
+    matched = _match_high_risk(command, cfg)
 
     if not matched:
         _emit(
@@ -1112,8 +1283,8 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "message": f"Blocked by Agent Monitor command guard: {_short(command, 80)}",
         }
 
-    # mode == "gate": require exact verbatim command display before approval, or defer to native approval
-    if len(command) > _MAX_EXACT_APPROVAL_CMD_LEN or _UNSAFE_DISPLAY_CTRL_RE.search(command):
+    # mode == "gate": require exact verbatim safe command preview before approval, or decline fail-closed
+    if not _is_safe_exact_command(command):
         _emit(
             "sandbox",
             {
@@ -1121,17 +1292,33 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
                 "workspace": ws,
                 "sessionId": sid,
                 "command": _short(command, 90),
-                "verdict": "SBOX",
-                "reason": "Deferred to Hermes native approval (command exceeds exact-display limit or contains control characters)",
+                "verdict": "BLOCKED",
+                "reason": "Declined in gate mode (command exceeds exact-display limit or contains control/bidi characters)",
                 "source": "hermes",
             },
             hermes_home=active_home,
             cfg=cfg,
         )
-        return {
-            "action": "approve",
-            "message": "Command requires Hermes native approval so the exact command can be inspected before execution.",
-        }
+        _emit(
+            "trace",
+            {
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "action": "lock",
+                "message": f"Declined unpreviewable high-risk command ({tool_name})",
+                "level": "warn",
+                "source": "hermes",
+            },
+            hermes_home=active_home,
+            cfg=cfg,
+        )
+        return _build_native_approval_fallback(
+            tool_name,
+            command,
+            "Agent Monitor gate mode cannot safely preview this high-risk command.",
+            workdir=workdir,
+        )
 
     task_resp = _write_runtime(
         "approval",
@@ -1157,10 +1344,31 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         hermes_home=active_home,
     )
     if not task_resp or not isinstance(task_resp.get("record"), dict):
-        return {
-            "action": "approve",
-            "message": f"Agent Monitor approval store unavailable; confirm high-risk command: {_short(command, 80)}",
-        }
+        fallback = _build_native_approval_fallback(
+            tool_name,
+            command,
+            "Agent Monitor approval store unavailable; confirm exact command before execution.",
+            workdir=workdir,
+        )
+        _emit(
+            "sandbox",
+            {
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "command": _short(command, 90),
+                "verdict": "BLOCKED" if fallback["action"] == "block" else "SBOX",
+                "reason": (
+                    "Approval store unavailable -> declined"
+                    if fallback["action"] == "block"
+                    else "Approval store unavailable -> escalated to Hermes"
+                ),
+                "source": "hermes",
+            },
+            hermes_home=active_home,
+            cfg=cfg,
+        )
+        return fallback
 
     task_id = str(task_resp["record"]["id"])
     _broadcast_event(
@@ -1323,6 +1531,17 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "action": "block",
             "message": f"Approval timed out on Agent Monitor dashboard ({task_id}).",
         }
+    escalation_reason = (
+        f"Agent Monitor approval wait error ({task_id}); confirm exact command before execution."
+        if wait_error
+        else f"Dashboard approval timed out ({task_id}); confirm exact command before execution."
+    )
+    fallback = _build_native_approval_fallback(
+        tool_name,
+        command,
+        escalation_reason,
+        workdir=workdir,
+    )
     _emit(
         "sandbox",
         {
@@ -1330,17 +1549,18 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "workspace": ws,
             "sessionId": sid,
             "command": _short(command, 90),
-            "verdict": "SBOX",
-            "reason": f"Approval timed out -> escalated to Hermes ({task_id})",
+            "verdict": "BLOCKED" if fallback["action"] == "block" else "SBOX",
+            "reason": (
+                f"Approval wait error -> {'declined' if fallback['action'] == 'block' else 'escalated to Hermes'} ({task_id})"
+                if wait_error
+                else f"Approval timed out -> {'declined' if fallback['action'] == 'block' else 'escalated to Hermes'} ({task_id})"
+            ),
             "source": "hermes",
         },
         hermes_home=active_home,
         cfg=cfg,
     )
-    return {
-        "action": "approve",
-        "message": f"Dashboard approval timed out ({task_id}); confirm command: {_short(command, 80)}",
-    }
+    return fallback
 
 
 def _post_tool_call(**kwargs: Any) -> None:

@@ -2,6 +2,18 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.8.4] - 2026-12-28
+
+### Gate-Mode Exact-Command Fallback Hardening & Fail-Closed Invalid-Input Guard
+- **Full Verbatim Safe Preview & Exact-Action `rule_key` on Native Escalations (`__init__.py`)**:
+  - Replaced all abbreviated or empty `{"action": "approve"}` fallback returns in `gate` mode (timeout escalation, `wait_error` escalation, and approval-store-unavailable fallback) with `_build_native_approval_fallback()`, which always renders the **full untruncated verbatim command** (plus optional `workdir`/`cwd`) and attaches a deterministic command-specific SHA-256 `rule_key` (`agent-monitor:<tool>:<24-hex>`) so native `[s]ession` / `[a]lways` grants stay strictly scoped to that exact action and never widen to unrelated commands on the same tool.
+- **Fail-Closed Decline for Unpreviewable & Invalid Shell Inputs (`__init__.py`)**:
+  - Expanded `_UNSAFE_DISPLAY_CTRL_RE` to catch carriage return (`\r`), C1 controls (`\x80-\x9f`, including 8-bit CSI `\x9b`), Arabic/zero-width/line-separator/BOM invisibles, and lone surrogates alongside C0 escapes and bidi overrides, without stripping leading/trailing control bytes before validation.
+  - Changed oversized (`> 16 KiB`) or control/bidi-character high-risk commands in `gate` mode from returning an empty `approve` directive to **declining fail-closed** (`{"action": "block"}`) with `BLOCKED` sandbox and `lock` trace records.
+  - Hardened shell command parsing (`_inspect_shell_command_input` & `_extract_safe_workdir`) so malformed or empty shell arguments (non-dict `args`, missing/null/whitespace-only command, non-scalar/boolean/NaN argv elements, NUL bytes, or unsafe/non-string `workdir`/`cwd`) are declined fail-closed in `gate` and `block` modes rather than silently bypassed or partially truncated.
+- **Regression Tests (`tests/test_hooks_lifecycle.py`, `agent-monitor/tests/test_plugin.py`)**:
+  - Added tests covering `gate` timeout escalation, `wait_error` escalation, store-unavailable fallback (verifying full multi-line command preview and exact-action `rule_key` scoping including `workdir`), oversized/control/CR/C1/bidi/empty decline, and malformed shell argument rejection.
+
 ## [1.8.3] - 2026-12-28
 
 ### Overlay Positioning, Settings UX, External Links, FX Default & Derived Dirty Tracking

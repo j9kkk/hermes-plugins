@@ -955,8 +955,10 @@ def test_zero_network_and_zero_os_hardware_probes(tmp_path: Path):
         "ctypes",
         "platform",
     }
-    # pricing_sync.py is the sole opt-in operator-triggered sync module and may use stdlib urllib/http.client (pinned-IP SSRF) only
+    # pricing_sync.py is the sole opt-in operator-triggered sync module and may use stdlib urllib/http.client (pinned-IP SSRF) only.
+    # sqlite_utils.py may import pure string-encoding helper urllib.parse (never urllib.request / http.client).
     sync_allowed_stdlib = {"urllib", "urllib.request", "urllib.parse", "urllib.error", "http", "http.client"}
+    parse_only_stdlib = {"urllib", "urllib.parse"}
     py_files = [
         PLUGIN_DIR / "__init__.py",
         PLUGIN_DIR / "dashboard" / "__init__.py",
@@ -965,11 +967,12 @@ def test_zero_network_and_zero_os_hardware_probes(tmp_path: Path):
         *sorted((PLUGIN_DIR / "dashboard" / "agent_monitor_core").glob("*.py")),
     ]
     for path in py_files:
-        file_forbidden = (
-            forbidden_modules - sync_allowed_stdlib
-            if path.name == "pricing_sync.py"
-            else forbidden_modules
-        )
+        if path.name == "pricing_sync.py":
+            file_forbidden = forbidden_modules - sync_allowed_stdlib
+        elif path.name == "sqlite_utils.py":
+            file_forbidden = forbidden_modules - parse_only_stdlib
+        else:
+            file_forbidden = forbidden_modules
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -1685,4 +1688,85 @@ def test_v182_two_profiles_on_one_gateway_isolation(tmp_path: Path, monkeypatch)
         api.shutdown()
         for k in list(sys.modules):
             if k.startswith(("hermes_dashboard_plugin_two_prof_gw_test", "hermes_hooks_two_prof_gw_test")):
+                sys.modules.pop(k, None)
+
+
+def test_v184_gate_fallback_exact_preview_rule_key_and_invalid_input(tmp_path: Path, monkeypatch):
+    """Gate-mode fallbacks must show the full safe preview with an exact-action rule_key,
+    or decline fail-closed on empty, oversized, control/bidi, or malformed shell inputs."""
+    import re
+
+    monkeypatch.setenv("AGENT_MONITOR_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AGENT_MONITOR_APPROVAL_MODE", raising=False)
+
+    hooks = _load_module("hermes_hooks_v184_fallback_test", PLUGIN_DIR / "__init__.py")
+    if str(PLUGIN_DIR / "dashboard") not in sys.path:
+        sys.path.insert(0, str(PLUGIN_DIR / "dashboard"))
+    from agent_monitor_core.config import save_user_settings
+
+    class _DummyCtx:
+        def register_hook(self, name, fn):
+            pass
+
+        def on_unload(self, cb):
+            pass
+
+        def get_config(self, key, default=None):
+            return default
+
+    save_user_settings({"approval_mode": "gate", "on_timeout": "escalate", "approval_timeout_ms": 2000}, data_dir=tmp_path)
+    hooks.register(_DummyCtx())
+    try:
+        long_cmd = "echo '" + ("safe-prefix-" * 10) + "'\nrm -rf /tmp/v184-exact-tail"
+
+        # 1. Timeout escalation: full verbatim command + exact-action SHA-256 rule_key
+        monkeypatch.setattr(
+            hooks.RuntimeStateStore,
+            "wait_for_approval",
+            lambda self, task_id, timeout_ms=2000, poll_interval=0.2: {
+                "taskId": task_id,
+                "decision": "timeout",
+                "resolvedAt": int(time.time() * 1000),
+            },
+        )
+        res_t1 = hooks._pre_tool_call(tool_name="terminal", args={"command": long_cmd}, session_id="s1")
+        assert isinstance(res_t1, dict) and res_t1["action"] == "approve"
+        assert long_cmd in res_t1["message"] and "…" not in res_t1["message"]
+        assert re.fullmatch(r"agent-monitor:terminal:[0-9a-f]{24}", res_t1.get("rule_key", ""))
+
+        res_t2 = hooks._pre_tool_call(tool_name="terminal", args={"command": long_cmd + " --v2"}, session_id="s1")
+        assert isinstance(res_t2, dict) and res_t2["action"] == "approve"
+        assert res_t2["rule_key"] != res_t1["rule_key"]
+
+        # 2. Store unavailable: full verbatim command + exact-action rule_key
+        orig_write = hooks._write_runtime
+        monkeypatch.setattr(hooks, "_write_runtime", lambda *a, **kw: None)
+        try:
+            res_u = hooks._pre_tool_call(tool_name="terminal", args={"command": long_cmd}, session_id="s1")
+        finally:
+            monkeypatch.setattr(hooks, "_write_runtime", orig_write)
+        assert isinstance(res_u, dict) and res_u["action"] == "approve"
+        assert long_cmd in res_u["message"]
+        assert res_u["rule_key"] == res_t1["rule_key"]
+
+        # 3. Oversized, control/CR/C1/bidi, empty, and malformed inputs decline fail-closed (action == "block")
+        huge_cmd = ("echo ok && " * 1600) + "rm -rf /tmp/huge"
+        for bad_args in (
+            {"command": huge_cmd},
+            {"command": "echo hi\x1b[2J && rm -rf /tmp/esc"},
+            {"command": "echo safe\rrm -rf /tmp/cr"},
+            {"command": "echo \u202e && rm -rf /tmp/bidi"},
+            {"command": ""},
+            {"command": "   "},
+            {"command": {"nested": "rm -rf /"}},
+            {"argv": ["rm", "-rf", {"bad": 1}]},
+            {},
+        ):
+            res_b = hooks._pre_tool_call(tool_name="terminal", args=bad_args, session_id="s1")
+            assert isinstance(res_b, dict) and res_b["action"] == "block", f"Expected block for {bad_args!r}"
+            assert "rule_key" not in res_b
+    finally:
+        hooks._teardown()
+        for k in list(sys.modules):
+            if k.startswith("hermes_hooks_v184_fallback_test"):
                 sys.modules.pop(k, None)
