@@ -206,6 +206,10 @@ const I18N = {
     denyBlock: 'Deny',
     submitting: 'Sending...',
     approvalWaiting: 'APPROVAL · WAITING FOR DECISION',
+    exactCommandLabel: 'Exact command',
+    nativeMirrorBadge: 'NATIVE APPROVAL · NOTICE ONLY',
+    nativeMirrorHint: 'Respond in Hermes native prompt (notification-only mirror)',
+    notifMirrorTitle: 'Agent Monitor · Hermes Native Approval (Notice)',
     approvalFailed: 'Approval submission failed',
     approvalAlreadyResolved: 'This approval was already resolved. List refreshed.',
     liveTasksTitle: 'LIVE TASKS & APPROVALS',
@@ -563,6 +567,11 @@ const I18N = {
     toggleStatusbarChip: 'Statusbar live cost & approval chip',
     toggleKanbanBadges: 'Kanban card & chain cost badges',
     toggleSessionBadges: 'Sidebar session row cost tags',
+    analyticsScopeCardTitle: 'ANALYTICS SCOPE & PROFILE ISOLATION',
+    toggleIncludeAllProfiles: 'Aggregate read-only analytics across all local profiles (opt-in)',
+    includeAllProfilesHint: 'Off by default: only the active profile is read. Settings, pricing, and approval decisions always stay isolated to the active profile.',
+    diagScopeActiveOnly: 'ACTIVE PROFILE: {profile}',
+    diagScopeAllProfiles: 'ALL PROFILES (OPT-IN) · ACTIVE: {profile}',
     projectAliasesCardTitle: 'PROJECT ALIASES & IGNORED WORKSPACES',
     projectAliasesLabel: 'Project Aliases (alias=project-key per line)',
     ignoredWorkspacesLabel: 'Ignored Workspaces (comma-separated)',
@@ -677,6 +686,10 @@ const I18N = {
     denyBlock: '拒绝拦截',
     submitting: '提交中...',
     approvalWaiting: 'APPROVAL · 等待确认',
+    exactCommandLabel: '完整执行命令',
+    nativeMirrorBadge: '原生审批 · 仅通知',
+    nativeMirrorHint: '请在 Hermes 原生弹窗或终端中确认（此处为只读镜像通知）',
+    notifMirrorTitle: 'Agent Monitor · Hermes 原生审批通知',
     approvalFailed: '审批提交失败',
     approvalAlreadyResolved: '该审批已被其他端处理或超时，已自动刷新列表。',
     liveTasksTitle: 'LIVE TASKS · 任务流与审批',
@@ -1034,6 +1047,11 @@ const I18N = {
     toggleStatusbarChip: '底部状态栏实时花费胶囊',
     toggleKanbanBadges: 'Kanban 卡片成本与任务链徽章',
     toggleSessionBadges: '侧边栏会话列表花费标签',
+    analyticsScopeCardTitle: '分析范围与 Profile 隔离',
+    toggleIncludeAllProfiles: '跨 Profile 只读聚合统计（需手动开启）',
+    includeAllProfilesHint: '默认关闭，仅读取当前激活 Profile。插件设置、价目表与命令审批决策始终按当前 Profile 独立隔离。',
+    diagScopeActiveOnly: '仅当前 Profile：{profile}',
+    diagScopeAllProfiles: '跨 Profile 聚合（已开启）· 当前：{profile}',
     projectAliasesCardTitle: '项目归属别名与忽略列表',
     projectAliasesLabel: '项目别名（每行 alias=project-key）',
     ignoredWorkspacesLabel: '忽略的工作区名（逗号分隔）',
@@ -1162,7 +1180,7 @@ const SCOPED_CSS = `
   --am-radius-ctrl: 6px;
   --am-radius-chip: 4px;
   --am-mono: var(--dt-font-mono, "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, Menlo, monospace);
-  --am-sans: var(--dt-font-sans, var(--portal-font-body, "Inter", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif));
+  --am-sans: var(--dt-font-sans, "Inter", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif);
   --am-backdrop: rgba(0, 0, 0, 0.36);
 
   background: var(--am-bg);
@@ -1966,6 +1984,16 @@ const SCOPED_CSS = `
   padding: 8px 10px; border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-border);
   background: var(--am-surface); font-family: var(--am-mono);
 }
+.am-cmd-exact {
+  margin: 4px 0 6px; padding: 6px 8px; max-height: 160px; overflow: auto;
+  border-radius: var(--am-radius-ctrl); border: 1px solid var(--am-red-border);
+  background: var(--am-bg); color: var(--am-text);
+  font-family: var(--am-mono); font-size: 10.5px; line-height: 1.45;
+  white-space: pre-wrap; word-break: break-all; user-select: text; -webkit-user-select: text;
+}
+.am-mirror-note {
+  font-family: var(--am-mono); font-size: 9.5px; color: var(--am-amber); line-height: 1.35;
+}
 .am-prov-row {
   display: grid; grid-template-columns: 74px 1fr 34px 66px; align-items: center; gap: 7px;
   padding: 2px 4px; border-radius: 4px; cursor: pointer; transition: background .12s ease;
@@ -2013,8 +2041,8 @@ const SCOPED_CSS = `
 
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
-const PLUGIN_VERSION = "1.8.0"
-const UI_BUILD = "83fd200f57c3"
+const PLUGIN_VERSION = "1.8.1"
+const UI_BUILD = "544f3c7d9f04"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000
@@ -2569,94 +2597,28 @@ function readCanvasTheme(canvas, themeMode) {
 }
 
 // ---------------------------------------------------------------------------
-// Desktop Native Window Controls Safe-Area Detector
+// Standard Window Controls Overlay (WCO) Safe-Area Detector
+// Uses only navigator.windowControlsOverlay — never inspects Desktop shell DOM
 // ---------------------------------------------------------------------------
-function resolveCssLengthPx(hostEl, cssExpr) {
-  if (!cssExpr || typeof document === 'undefined') return 0
-  const trimmed = String(cssExpr).trim()
-  if (!trimmed) return 0
-  const directPx = /^(-?[\d.]+)px$/i.exec(trimmed)
-  if (directPx) return Number(directPx[1]) || 0
+function measureWindowControlsTopInset(rootEl) {
+  if (!rootEl || typeof window === 'undefined') return 0
+  const wco = typeof navigator !== 'undefined' ? navigator.windowControlsOverlay : null
+  if (!wco || !wco.visible || typeof wco.getTitlebarAreaRect !== 'function') return 0
   try {
-    const parent = hostEl || document.body || document.documentElement
-    const probe = document.createElement('div')
-    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;height:0;overflow:hidden;'
-    probe.style.width = trimmed
-    parent.appendChild(probe)
-    const w = probe.getBoundingClientRect().width
-    probe.remove()
-    return Number.isFinite(w) ? w : 0
+    const rootRect = rootEl.getBoundingClientRect()
+    if (rootRect.width <= 0 || rootRect.height <= 0) return 0
+    const trRect = wco.getTitlebarAreaRect()
+    const rightGap = window.innerWidth - (trRect.x + trRect.width)
+    if (rightGap <= 24 || trRect.height <= 0) return 0
+    const controlsBottom = trRect.y + trRect.height
+    const controlsLeft = trRect.x + trRect.width
+    const overlapsRight = rootRect.right > controlsLeft + 2
+    const overlapTop = controlsBottom - rootRect.top
+    if (!overlapsRight || overlapTop <= 2) return 0
+    return Math.min(72, Math.ceil(overlapTop))
   } catch {
     return 0
   }
-}
-
-function measureWindowControlsTopInset(rootEl) {
-  if (!rootEl || typeof window === 'undefined' || typeof document === 'undefined') return 0
-  const rootRect = rootEl.getBoundingClientRect()
-  if (rootRect.width <= 0 || rootRect.height <= 0) return 0
-
-  let controlsBottom = 0
-  let controlsLeft = window.innerWidth
-
-  const ctrlEl = document.querySelector('[data-window-controls]')
-  if (ctrlEl) {
-    const cr = ctrlEl.getBoundingClientRect()
-    if (cr.width > 0 && cr.height > 0) {
-      controlsBottom = Math.max(controlsBottom, cr.bottom)
-      controlsLeft = Math.min(controlsLeft, cr.left)
-    }
-  }
-
-  const wco = typeof navigator !== 'undefined' ? navigator.windowControlsOverlay : null
-  if (wco && wco.visible && typeof wco.getTitlebarAreaRect === 'function') {
-    try {
-      const trRect = wco.getTitlebarAreaRect()
-      const rightGap = window.innerWidth - (trRect.x + trRect.width)
-      if (rightGap > 24 && trRect.height > 0) {
-        controlsBottom = Math.max(controlsBottom, trRect.y + trRect.height)
-        controlsLeft = Math.min(controlsLeft, trRect.x + trRect.width)
-      }
-    } catch {
-      // ignore WCO probe failure
-    }
-  }
-
-  const docEl = document.documentElement
-  if (controlsBottom === 0 && docEl) {
-    const hasEndAttr = docEl.hasAttribute('data-window-controls-end')
-    const cs = getComputedStyle(docEl)
-    const rightPx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-controls-right'))
-    if (hasEndAttr || rightPx > 24) {
-      const topNativePx = resolveCssLengthPx(docEl, cs.getPropertyValue('--window-native-top'))
-      const portalTopPx = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640
-        ? resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-workspace-inset-top')) +
-          resolveCssLengthPx(docEl, cs.getPropertyValue('--portal-chat-bar-height'))
-        : 0
-      controlsBottom = Math.max(topNativePx, portalTopPx, 36)
-      controlsLeft = Math.min(controlsLeft, window.innerWidth - Math.max(rightPx, 138))
-    }
-  }
-
-  if (controlsBottom === 0 && docEl) {
-    const explicitRight = docEl.style.getPropertyValue('--window-controls-right').trim()
-    const isDesktopHost = docEl.hasAttribute('data-shell') ||
-      (typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || ''))
-    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '')
-    const isFullscreen = Boolean(document.fullscreenElement)
-    if (isDesktopHost && !isMac && !isFullscreen && explicitRight !== '0px' && rootRect.top < 36 && rootRect.right > window.innerWidth - 150) {
-      controlsBottom = docEl.getAttribute('data-shell') === 'portal' && window.innerWidth >= 640 ? 54 : 38
-      controlsLeft = window.innerWidth - 148
-    }
-  }
-
-  if (controlsBottom <= 0) return 0
-
-  const overlapsRight = rootRect.right > controlsLeft + 2
-  const overlapTop = controlsBottom - rootRect.top
-  if (!overlapsRight || overlapTop <= 2) return 0
-
-  return Math.min(72, Math.ceil(overlapTop))
 }
 
 // === module: ui-src/04-charts.js ===
@@ -4345,38 +4307,48 @@ function Funnel3D({
             ]
       }),
 
-      // RIGHT RAIL: PIPELINE & DELIVERABLES (or Approval Gate Callout when waiting)
+      // RIGHT RAIL: PIPELINE & DELIVERABLES (or Approval Gate Callout / Native Mirror Notice when waiting)
       jsxs('div', {
         className: 'am-frail am-frail-r',
         children: [
-          pendingApproval ? jsxs('div', {
-            className: 'am-callout',
-            children: [
-              jsxs('div', {
-                className: 'am-mono am-red',
-                style: { fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 },
-                children: [jsx('span', { className: 'am-dot am-dot-r' }), tr('approvalWaiting', lang)]
-              }),
-              jsx('div', { className: 'am-ellipsis', style: { fontSize: 11, marginBottom: 7 }, title: pendingApproval.title, children: `${pendingApproval.id} · ${sanitizeDisplayTitle(pendingApproval.title)}` }),
-              jsxs('div', {
-                style: { display: 'flex', gap: 6 },
-                children: [
-                  jsx('button', {
-                    className: 'am-gbtn am-gbtn-ok',
-                    disabled: decidingTaskId === pendingApproval.id,
-                    onClick: () => onDecision(pendingApproval.id, 'approve'),
-                    children: decidingTaskId === pendingApproval.id ? tr('submitting', lang) : tr('approvePass', lang),
-                  }),
-                  jsx('button', {
-                    className: 'am-gbtn am-gbtn-no',
-                    disabled: decidingTaskId === pendingApproval.id,
-                    onClick: () => onDecision(pendingApproval.id, 'deny'),
-                    children: decidingTaskId === pendingApproval.id ? tr('submitting', lang) : tr('denyBlock', lang),
-                  })
-                ]
-              })
-            ]
-          }, 'ask-callout') : null,
+          pendingApproval ? (() => {
+            const canDecide = pendingApproval.kind === 'gate' && pendingApproval.actionable === true && Boolean(pendingApproval.command)
+            const exactCmd = pendingApproval.command || pendingApproval.title || ''
+            return jsxs('div', {
+              className: 'am-callout',
+              children: [
+                jsxs('div', {
+                  className: canDecide ? 'am-mono am-red' : 'am-mono am-amber',
+                  style: { fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 },
+                  children: [
+                    jsx('span', { className: canDecide ? 'am-dot am-dot-r' : 'am-dot am-dot-a' }),
+                    canDecide ? tr('approvalWaiting', lang) : tr('nativeMirrorBadge', lang),
+                  ]
+                }),
+                jsx('div', { className: 'am-mono', style: { fontSize: 9.5, marginBottom: 3 }, children: `${pendingApproval.id} · ${tr('exactCommandLabel', lang)}` }),
+                jsx('pre', { className: 'am-cmd-exact', children: exactCmd }),
+                canDecide ? jsxs('div', {
+                  style: { display: 'flex', gap: 6 },
+                  children: [
+                    jsx('button', {
+                      type: 'button',
+                      className: 'am-gbtn am-gbtn-ok',
+                      disabled: decidingTaskId === pendingApproval.id,
+                      onClick: () => onDecision(pendingApproval.id, 'approve'),
+                      children: decidingTaskId === pendingApproval.id ? tr('submitting', lang) : tr('approvePass', lang),
+                    }),
+                    jsx('button', {
+                      type: 'button',
+                      className: 'am-gbtn am-gbtn-no',
+                      disabled: decidingTaskId === pendingApproval.id,
+                      onClick: () => onDecision(pendingApproval.id, 'deny'),
+                      children: decidingTaskId === pendingApproval.id ? tr('submitting', lang) : tr('denyBlock', lang),
+                    })
+                  ]
+                }) : jsx('div', { className: 'am-mirror-note', children: tr('nativeMirrorHint', lang) })
+              ]
+            }, 'ask-callout')
+          })() : null,
 
           ...(funnelMode === 'tokens'
             ? [
@@ -4800,6 +4772,7 @@ function buildSettingsDraftFromConfig(cfg) {
   on_timeout: cfg.on_timeout || 'escalate',
   retention_days: String(Number(cfg.retention_days ?? 90)),
   patternsText: Array.isArray(cfg.high_risk_patterns) ? cfg.high_risk_patterns.join('\n') : '',
+  include_all_profiles: Boolean(cfg.include_all_profiles),
   show_statusbar_chip: cfg.show_statusbar_chip !== false,
   show_kanban_badges: cfg.show_kanban_badges !== false,
   show_session_badges: cfg.show_session_badges !== false,
@@ -5003,6 +4976,9 @@ function HudView({
                     children: (snap?.tasks || []).length > 0
                       ? [
                           ...(snap?.tasks || []).slice(0, 14).map(t => {
+                            const isAsk = t.status === 'ASK'
+                            const isActionableGate = isAsk && t.kind === 'gate' && t.actionable === true && Boolean(t.command)
+                            const isNativeMirror = isAsk && !isActionableGate
                             const cleanTitle = sanitizeDisplayTitle(t.title)
                             const wsLabel = formatWorkspaceLabel(t.workspace, lang)
                             return jsxs('div', {
@@ -5015,6 +4991,7 @@ function HudView({
                                       style: { display: 'flex', gap: 5, alignItems: 'center', minWidth: 0 },
                                       children: [
                                         jsx('span', { className: 'am-chip', children: wsLabel }),
+                                        isNativeMirror ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('nativeMirrorBadge', lang) }) : null,
                                         jsx('span', { className: 'am-mono am-ellipsis', children: `${t.agent} · ${fmtTime(t.ts, isHistory)}` })
                                       ]
                                     }),
@@ -5030,15 +5007,18 @@ function HudView({
                                     })
                                   ]
                                 }),
+                                isAsk && (t.command || t.title) ? jsx('pre', { className: 'am-cmd-exact', children: t.command || t.title }) : null,
                                 jsxs('div', {
                                   style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 3 },
                                   children: [
-                                    jsx('div', { className: 'am-ellipsis', style: { fontSize: 11, fontWeight: 500, minWidth: 0 }, title: cleanTitle, children: cleanTitle }),
+                                    isAsk
+                                      ? jsx('div', { className: isNativeMirror ? 'am-mirror-note' : 'am-mono', style: { minWidth: 0 }, children: isNativeMirror ? tr('nativeMirrorHint', lang) : tr('exactCommandLabel', lang) })
+                                      : jsx('div', { className: 'am-ellipsis', style: { fontSize: 11, fontWeight: 500, minWidth: 0 }, title: cleanTitle, children: cleanTitle }),
                                     jsxs('div', {
                                       style: { display: 'flex', gap: 4, flexShrink: 0 },
                                       children: [
-                                        t.status === 'ASK' ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-ok', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'approve'), children: decidingTaskId === t.id ? '...' : tr('approvePass', lang) }) : null,
-                                        t.status === 'ASK' ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-no', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'deny'), children: decidingTaskId === t.id ? '...' : tr('denyBlock', lang) }) : null,
+                                        isActionableGate ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-ok', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'approve'), children: decidingTaskId === t.id ? '...' : tr('approvePass', lang) }) : null,
+                                        isActionableGate ? jsx('button', { type: 'button', className: 'am-gbtn am-gbtn-no', disabled: decidingTaskId === t.id, onClick: () => handleApproval(t.id, 'deny'), children: decidingTaskId === t.id ? '...' : tr('denyBlock', lang) }) : null,
                                         t.sessionId ? jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(t.sessionId, t.agent), title: tr('openInHermes', lang), children: tr('openChat', lang) }) : null,
                                         t.sessionId ? jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(t.sessionId, t.agent), children: tr('detailBtn', lang) }) : null
                                       ]
@@ -5952,7 +5932,29 @@ function SettingsSurfacesTab({
                 jsxs('div', {
                   className: 'am-set-card',
                   children: [
-                    jsx('div', { className: 'am-ptitle', children: tr('projectAliasesCardTitle', lang) }),
+                    jsx('div', { className: 'am-ptitle', children: tr('analyticsScopeCardTitle', lang) }),
+                    jsxs('label', {
+                      className: 'am-toggle-row',
+                      children: [
+                        jsx('span', { className: 'am-toggle-label', children: tr('toggleIncludeAllProfiles', lang) }),
+                        jsxs('span', {
+                          className: 'am-switch',
+                          children: [
+                            jsx('input', {
+                              className: 'am-switch-input',
+                              type: 'checkbox',
+                              role: 'switch',
+                              'aria-checked': Boolean(settingsDraft.include_all_profiles),
+                              checked: Boolean(settingsDraft.include_all_profiles),
+                              onChange: e => updateSettingsField({ include_all_profiles: e.target.checked })
+                            }),
+                            jsx('span', { className: 'am-switch-track', 'aria-hidden': 'true' })
+                          ]
+                        })
+                      ]
+                    }),
+                    jsx('div', { className: 'am-mono', style: { fontSize: 10, lineHeight: 1.4 }, children: tr('includeAllProfilesHint', lang) }),
+                    jsx('div', { className: 'am-ptitle', style: { marginTop: 4 }, children: tr('projectAliasesCardTitle', lang) }),
                     jsxs('div', {
                       className: 'am-field',
                       children: [
@@ -5993,7 +5995,18 @@ function SettingsSurfacesTab({
                   style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
                   children: [
                     jsx('div', { className: 'am-ptitle', children: tr('rawSourcesDiagTitle', lang) }),
-                    jsx('span', { className: 'am-chip am-chip-ok', children: tr('diagSourceOfTruth', lang) })
+                    jsxs('div', {
+                      style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+                      children: [
+                        jsx('span', {
+                          className: settingsMeta.diagnostics.includeAllProfiles ? 'am-chip am-chip-warn' : 'am-chip',
+                          children: settingsMeta.diagnostics.includeAllProfiles
+                            ? tr('diagScopeAllProfiles', lang, { profile: settingsMeta.diagnostics.activeProfile || 'default' })
+                            : tr('diagScopeActiveOnly', lang, { profile: settingsMeta.diagnostics.activeProfile || 'default' }),
+                        }),
+                        jsx('span', { className: 'am-chip am-chip-ok', children: tr('diagSourceOfTruth', lang) })
+                      ]
+                    })
                   ]
                 }),
                 jsx('div', { className: 'am-field-label', children: tr('buildIdentityTitle', lang) }),
@@ -7735,9 +7748,9 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [])
 
-  // Detect native/self-drawn Desktop window controls (- □ ×) overlapping the top-right corner
+  // Adjust top inset via standard Window Controls Overlay API (never inspects Desktop shell markup)
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return
+    if (typeof window === 'undefined') return
     let rafId = 0
     const updateInset = () => {
       const next = measureWindowControlsTopInset(rootRef.current)
@@ -7760,14 +7773,6 @@ function AgentMonitorPage({ ctx }) {
       ro = new ResizeObserver(scheduleUpdate)
       ro.observe(rootRef.current)
     }
-    let mo = null
-    if (typeof MutationObserver !== 'undefined') {
-      mo = new MutationObserver(scheduleUpdate)
-      mo.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['class', 'style', 'data-shell', 'data-window-controls-end', 'data-portal-sheet'],
-      })
-    }
     return () => {
       if (rafId) cancelAnimationFrame(rafId)
       window.removeEventListener('resize', scheduleUpdate)
@@ -7775,7 +7780,6 @@ function AgentMonitorPage({ ctx }) {
         wco.removeEventListener('geometrychange', scheduleUpdate)
       }
       if (ro) ro.disconnect()
-      if (mo) mo.disconnect()
     }
   }, [])
 
@@ -9032,6 +9036,7 @@ function AgentMonitorPage({ ctx }) {
           on_timeout: settingsDraft.on_timeout,
           retention_days: Math.round(retentionDays),
           high_risk_patterns: patterns,
+          include_all_profiles: Boolean(settingsDraft.include_all_profiles),
           show_statusbar_chip: Boolean(settingsDraft.show_statusbar_chip),
           show_kanban_badges: Boolean(settingsDraft.show_kanban_badges),
           show_session_badges: Boolean(settingsDraft.show_session_badges),
@@ -9096,7 +9101,9 @@ function AgentMonitorPage({ ctx }) {
 
   const hasActiveFacetFilter = Boolean(filters.workspace || filters.provider || filters.model || filters.agent || filters.q)
   const isHistory = filters.range !== 'live'
-  const pendingApproval = snap?.pendingApprovals?.[0] || null
+  const pendingApproval = (snap?.pendingApprovals || []).find(a => a.kind === 'gate' && a.actionable && a.command)
+    || snap?.pendingApprovals?.[0]
+    || null
   const recentDone = (snap?.tasks || []).filter(t => t.status === 'DONE' || t.status === 'SENT').slice(0, 2)
   const funnelData = snap?.funnel || null
 

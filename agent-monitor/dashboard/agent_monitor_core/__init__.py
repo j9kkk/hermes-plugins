@@ -26,7 +26,9 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
     # paths
     "API_VERSION": ("paths", "API_VERSION"),
     "PLUGIN_VERSION": ("paths", "PLUGIN_VERSION"),
+    "detect_active_profile_name": ("paths", "detect_active_profile_name"),
     "normalize_workspace": ("paths", "normalize_workspace"),
+    "resolve_active_profile_home": ("paths", "resolve_active_profile_home"),
     "resolve_data_dir": ("paths", "resolve_data_dir"),
     "resolve_hermes_root": ("paths", "resolve_hermes_root"),
     "safe_float": ("paths", "safe_float"),

@@ -90,6 +90,7 @@ try:
     get_local_cache_info = _core.get_local_cache_info
     load_effective_config = _core.load_effective_config
     lookup_local_cache_suggestions = _core.lookup_local_cache_suggestions
+    resolve_active_profile_home = _core.resolve_active_profile_home
     resolve_data_dir = _core.resolve_data_dir
     resolve_hermes_root = _core.resolve_hermes_root
     save_user_settings = _core.save_user_settings
@@ -209,15 +210,15 @@ def _compute_config_cache_key() -> tuple[Any, ...]:
     hermes_home_env = os.getenv("HERMES_HOME", "").strip()
     env_data_dir = os.getenv("AGENT_MONITOR_DATA_DIR", "").strip()
     env_mode = os.getenv("AGENT_MONITOR_APPROVAL_MODE", "").strip().lower()
-    hermes_root = resolve_hermes_root()
-    config_yaml = hermes_root / "config.yaml"
+    profile_home = resolve_active_profile_home()
+    config_yaml = profile_home / "config.yaml"
     active_dir = resolve_data_dir()
     settings_json = active_dir / "settings.json"
     return (
         hermes_home_env,
         env_data_dir,
         env_mode,
-        str(hermes_root),
+        str(profile_home),
         _file_stat_sig(config_yaml),
         str(settings_json),
         _file_stat_sig(settings_json),
@@ -255,29 +256,36 @@ def _get_store() -> tuple[TelemetryStore, dict[str, Any]]:
     global _store_instance, _store_data_dir, _store_hermes_root
     cfg = _load_plugin_config()
     target_dir = resolve_data_dir(cfg.get("data_dir"))
-    hermes_root = resolve_hermes_root()
+    profile_home = resolve_active_profile_home()
+    include_all = bool(cfg.get("include_all_profiles", False))
     with _store_lock:
         if (
             _store_instance is not None
             and _store_data_dir == target_dir
-            and _store_hermes_root == hermes_root
+            and _store_hermes_root == profile_home
         ):
+            _store_instance.include_all_profiles = include_all
             return _store_instance, cfg
-    new_store = TelemetryStore(target_dir, hermes_home=hermes_root)
+    new_store = TelemetryStore(
+        target_dir,
+        hermes_home=profile_home,
+        include_all_profiles=include_all,
+    )
     with _store_lock:
         if (
             _store_instance is not None
             and _store_data_dir == target_dir
-            and _store_hermes_root == hermes_root
+            and _store_hermes_root == profile_home
         ):
             new_store.close()
+            _store_instance.include_all_profiles = include_all
             return _store_instance, cfg
         # Replace without forcibly closing the previous store so any in-flight
         # asyncio.to_thread callers finish cleanly; TelemetryStore's weakref
         # finalizer closes runtime.db once all references drop.
         _store_instance = new_store
         _store_data_dir = target_dir
-        _store_hermes_root = hermes_root
+        _store_hermes_root = profile_home
         return _store_instance, cfg
 
 
@@ -454,11 +462,13 @@ def _validate_path_id(val: str, field: str, max_len: int = _MAX_PATH_ID_LEN) -> 
 @router.get("/health")
 async def get_health() -> JSONResponse:
     def _run() -> tuple[int, Any]:
-        store, _ = _get_store()
+        store, cfg = _get_store()
         return 200, {
             "ok": True,
             **_runtime_meta(),
             "mode": "direct-raw-readonly",
+            "activeProfile": store.active_profile,
+            "includeAllProfiles": bool(cfg.get("include_all_profiles", False)),
             "uptimeSec": int((time.time() * 1000 - store.started_at) / 1000),
             "dbPath": str(store.db_path),
             "hermesHome": str(store.hermes_home),
@@ -714,10 +724,15 @@ async def put_settings(request: Request) -> JSONResponse:
         except ValueError as exc:
             return 400, {"ok": False, "error": str(exc)}
         _invalidate_config_cache()
+        with _store_lock:
+            store.include_all_profiles = bool(updated.get("include_all_profiles", False))
         store.clear_cache()
         emit_plugin_event(
             "settings.changed",
-            {"approvalMode": updated.get("approval_mode")},
+            {
+                "approvalMode": updated.get("approval_mode"),
+                "includeAllProfiles": bool(updated.get("include_all_profiles", False)),
+            },
             force=True,
         )
         return 200, {
@@ -729,6 +744,7 @@ async def put_settings(request: Request) -> JSONResponse:
             "diagnostics": store.get_diagnostics(
                 project_aliases=updated.get("project_aliases"),
                 ignored_workspaces=updated.get("ignored_workspaces"),
+                include_all_profiles=bool(updated.get("include_all_profiles", False)),
             ),
         }
 
@@ -996,6 +1012,12 @@ async def post_approval(task_id: str, request: Request) -> JSONResponse:
             return 400, {"ok": False, "error": str(exc)}
         if updated is None:
             return 404, {"ok": False, "error": f"Approval {task_id} not found"}
+        if updated.get("readOnlyMirror"):
+            return 400, {
+                "ok": False,
+                "readOnlyMirror": True,
+                "error": "Native approval mirrors are notification-only; respond in Hermes's native approval prompt.",
+            }
         if updated.get("alreadyResolved"):
             clean_task = {k: v for k, v in updated.items() if k != "alreadyResolved"}
             return 409, {

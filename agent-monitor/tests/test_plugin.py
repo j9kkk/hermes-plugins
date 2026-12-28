@@ -1181,7 +1181,13 @@ def test_v171_bounded_connectors_zero_smu_and_cross_profile_sid_isolation(tmp_pa
 
     store = TelemetryStore(tmp_path / "data_v171", hermes_home=hermes_home)
     try:
-        snap = store.reader.get_snapshot()
+        # Default (include_all_profiles=False) reads ONLY the active profile ('default' -> 3 real records)
+        snap_default = store.reader.get_snapshot()
+        assert len(snap_default["usageRecords"]) == 3
+        assert {r["profile"] for r in snap_default["usageRecords"]} == {"default"}
+
+        # Opt-in (include_all_profiles=True) aggregates across profiles
+        snap = store.reader.get_snapshot(include_all_profiles=True)
         records = snap["usageRecords"]
         # Ghost 0-call/0-token SMU row must be filtered out (6 raw rows -> 5 real records)
         assert len(records) == 5
@@ -1200,7 +1206,7 @@ def test_v171_bounded_connectors_zero_smu_and_cross_profile_sid_isolation(tmp_pa
         assert proj_by_prof_sid[("research", "child-of-a")] == "alpha"
 
         # Bounded connector KPIs
-        q = store.query({"range": "all"})
+        q = store.query({"range": "all"}, include_all_profiles=True)
         assert q["kpis"]["totalConnectors"] == 18
         assert q["kpis"]["activeApps"] == 3
         assert q["kpis"]["activeApps"] <= q["kpis"]["totalConnectors"]

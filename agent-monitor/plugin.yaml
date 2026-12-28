@@ -2,7 +2,7 @@ manifest_version: 2
 name: agent-monitor
 label: "Agent Monitor"
 kind: standalone
-version: "1.8.0"
+version: "1.8.1"
 author: j9kkk
 license: MIT
 homepage: https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor
@@ -37,7 +37,12 @@ config_schema:
     type: string
     default: ""
     label: "Storage directory"
-    description: "Optional storage directory for pricing.json, settings.json, and lightweight runtime.db (defaults to ~/.hermes/agent-monitor; overridden by AGENT_MONITOR_DATA_DIR)."
+    description: "Optional storage directory for pricing.json, settings.json, and lightweight runtime.db (defaults to <active_profile_home>/agent-monitor for per-profile isolation; overridden by AGENT_MONITOR_DATA_DIR)."
+  include_all_profiles:
+    type: bool
+    default: false
+    label: "Cross-profile analytics (opt-in)"
+    description: "Opt in to aggregate read-only analytics across all local Hermes profiles under ~/.hermes/profiles/* and shared Kanban boards. Disabled by default so Agent Monitor reads only the active profile; settings and command approval decisions always remain isolated to the active profile."
   approval_mode:
     type: string
     default: "observe"

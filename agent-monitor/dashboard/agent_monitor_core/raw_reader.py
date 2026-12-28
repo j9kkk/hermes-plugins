@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from .paths import normalize_workspace, safe_float, safe_int, sanitize_session_title
+from .paths import detect_active_profile_name, normalize_workspace, safe_float, safe_int, sanitize_session_title
 from .pricing import PricingEngine, resolve_vendor
 from .projects import (
     ProjectRegistry,
@@ -46,6 +46,7 @@ from .runtime_state import classify_connector
 from .sqlite_utils import (
     discover_hermes_state_dbs,
     discover_kanban_boards,
+    discover_profile_homes,
     open_readonly_sqlite,
     stat_sqlite_pair,
 )
@@ -692,25 +693,20 @@ class RawHermesReader:
         aliases: Optional[dict[str, str]],
         ignored_workspaces: Optional[list[str]],
         kanban_stamps: tuple[Any, ...],
+        include_all_profiles: bool = False,
     ) -> tuple[Any, ...]:
         proj_files: list[Path] = []
-        root_proj = self.hermes_home / "projects.db"
-        if root_proj.is_file():
-            proj_files.append(root_proj)
-        profiles_dir = self.hermes_home / "profiles"
-        if profiles_dir.is_dir():
-            try:
-                for ent in sorted(profiles_dir.iterdir(), key=lambda p: p.name):
-                    if ent.is_dir() and not ent.name.startswith("."):
-                        pdb = ent / "projects.db"
-                        if pdb.is_file():
-                            proj_files.append(pdb)
-            except OSError:
-                pass
+        for _, prof_dir in discover_profile_homes(
+            self.hermes_home,
+            include_all_profiles=include_all_profiles,
+        ):
+            pdb = prof_dir / "projects.db"
+            if pdb.is_file():
+                proj_files.append(pdb)
         proj_stamps = tuple((str(p), _stat_sqlite_pair(p)) for p in proj_files)
         alias_key = tuple(sorted((aliases or {}).items()))
         ignored_key = tuple(sorted(ignored_workspaces or ()))
-        return (proj_stamps, kanban_stamps, alias_key, ignored_key)
+        return (bool(include_all_profiles), proj_stamps, kanban_stamps, alias_key, ignored_key)
 
     def _load_project_registry(
         self,
@@ -718,9 +714,10 @@ class RawHermesReader:
         ignored_workspaces: Optional[list[str]],
         kanban_stamps: tuple[Any, ...],
         cache_key: Optional[tuple[Any, ...]] = None,
+        include_all_profiles: bool = False,
     ) -> tuple[ProjectRegistry, tuple[Any, ...]]:
         ck = cache_key if cache_key is not None else self._compute_project_cache_key(
-            aliases, ignored_workspaces, kanban_stamps
+            aliases, ignored_workspaces, kanban_stamps, include_all_profiles=include_all_profiles
         )
         with self._lock:
             if self._projects_cache and self._projects_cache[0] == ck:
@@ -734,6 +731,7 @@ class RawHermesReader:
                 self.hermes_home,
                 aliases=aliases,
                 ignored_names=ignored_workspaces,
+                include_all_profiles=include_all_profiles,
             )
             if getattr(registry, "read_ok", True):
                 with self._lock:
@@ -745,10 +743,12 @@ class RawHermesReader:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: bool = False,
     ) -> dict[str, Any]:
-        """Return the cached, live-derived Source-of-Truth snapshot across all raw Hermes DBs."""
-        state_dbs = discover_hermes_state_dbs(self.hermes_home)
-        kanban_dbs = discover_kanban_boards(self.hermes_home)
+        """Return the cached, live-derived Source-of-Truth snapshot for the active profile (or all profiles if opted in)."""
+        include_all = bool(include_all_profiles)
+        state_dbs = discover_hermes_state_dbs(self.hermes_home, include_all_profiles=include_all)
+        kanban_dbs = discover_kanban_boards(self.hermes_home, include_all_profiles=include_all)
 
         # Prune removed profiles/boards from per-file caches
         live_profiles = {p for p, _ in state_dbs}
@@ -769,8 +769,10 @@ class RawHermesReader:
         pricing_ver = self.pricing.get_version()
         alias_key = tuple(sorted((project_aliases or {}).items()))
         ignored_key = tuple(sorted(ignored_workspaces or ()))
-        proj_key = self._compute_project_cache_key(project_aliases, ignored_workspaces, kanban_stamps)
-        snap_key = (state_stamps, kanban_stamps, proj_key, pricing_ver, alias_key, ignored_key)
+        proj_key = self._compute_project_cache_key(
+            project_aliases, ignored_workspaces, kanban_stamps, include_all_profiles=include_all
+        )
+        snap_key = (include_all, state_stamps, kanban_stamps, proj_key, pricing_ver, alias_key, ignored_key)
 
         with self._lock:
             if (
@@ -786,11 +788,15 @@ class RawHermesReader:
         # Zero-copy read-only reference to active pricing catalog
         pricing_ver, pricing_cfg = self.pricing.get_readonly_snapshot()
         pricing_models = pricing_cfg.get("models") or {}
-        snap_key = (state_stamps, kanban_stamps, proj_key, pricing_ver, alias_key, ignored_key)
+        snap_key = (include_all, state_stamps, kanban_stamps, proj_key, pricing_ver, alias_key, ignored_key)
 
         # Stage 1: per-profile incremental SQLite read + vendor/pricing enrichment (outside global _lock)
         registry, _ = self._load_project_registry(
-            project_aliases, ignored_workspaces, kanban_stamps, cache_key=proj_key
+            project_aliases,
+            ignored_workspaces,
+            kanban_stamps,
+            cache_key=proj_key,
+            include_all_profiles=include_all,
         )
         proj_ok = bool(getattr(registry, "read_ok", True))
         loaded_states = [
@@ -1005,6 +1011,8 @@ class RawHermesReader:
             "stateDbs": [(st["profile"], st["path"], st["stamp"]) for st in loaded_states],
             "diagnostics": {
                 "hermesHome": str(self.hermes_home),
+                "activeProfile": detect_active_profile_name(self.hermes_home),
+                "includeAllProfiles": include_all,
                 "profileCount": len(loaded_states),
                 "profiles": [st["profile"] for st in loaded_states],
                 "kanbanBoardCount": len(loaded_kanbans),

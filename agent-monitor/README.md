@@ -1,4 +1,4 @@
-# Agent Monitor (`v1.8.0`)
+# Agent Monitor (`v1.8.1`)
 
 Real-time AI Agent telemetry HUD and multi-dimensional cost ledger for **Hermes Agent**, **Hermes Web Dashboard**, and **Hermes Desktop**. Observe live LLM calls, five-bucket token accounting, 3D work/token funnels, sandbox command audits, and project/Kanban cost attribution from a single native Hermes pane.
 
@@ -42,9 +42,9 @@ Full native **Hermes Light** theme support with expandable Kanban task chains sh
 
 - **11-Hook Lifecycle Telemetry (`__init__.py`)**: Captures session start/end, LLM requests/responses, five-bucket token metrics (`input`, `output`, `cache_read`, `cache_write`, `reasoning`), auxiliary calls, API errors, tool invocations, and native approval events.
 - **Interactive 3D Work & Token Funnel**: Pure Canvas 3D doubly-ruled fiber hyperboloid with drag-to-rotate, live particle pulses, Work Flow vs Token Funnel toggle, and central Approval Gate callout.
-- **Three-State High-Risk Command Policy**: Run in non-blocking `observe` mode by default, or switch to `gate` (live operator approve/deny with safe fallback to Hermes native approval) or `block` (immediate deny with sandbox audit log).
+- **Three-State High-Risk Command Policy**: Run in non-blocking `observe` mode by default, or switch to `gate` (live operator approve/deny showing the exact verbatim command — deferring oversized/control-char commands or timeouts to Hermes native approval, while keeping native approval mirrors strictly notification-only) or `block` (immediate deny with sandbox audit log).
 - **Multi-Dimensional Cost Ledger (USD / CNY)**:
-  - **Projects**: Pure project-level aggregation across all Hermes profiles.
+  - **Projects**: Project-level aggregation scoped to the active profile by default (with opt-in `include_all_profiles` cross-profile analytics).
   - **Profiles**: Spend distribution by Hermes agent profile (`default`, `research`, `devops`, etc.).
   - **Kanban Chains**: Recursive parent-child Kanban card cost rollup with automatic session deduplication.
   - **Sessions**: Per-session call timeline drill-down with one-click jump back to the native Hermes conversation.
@@ -88,6 +88,7 @@ hermes plugins enable agent-monitor
 1. Open **Settings -> Plugins -> Install from Git** (or install directly from **Hermes Market** once listed).
 2. Enter the branch-tracking URL `https://github.com/j9kkk/hermes-plugins/tree/main/agent-monitor` (or `j9kkk/hermes-plugins#agent-monitor`) — avoid pinning a 40-character commit SHA so one-click Git updates stay enabled.
 3. Select **Agent** and/or **Desktop** targets, then open **Agent Monitor** from the sidebar — live telemetry and your historical cost ledger appear immediately. When connected to a remote Hermes server over SSH, the Desktop UI queries the remote host's embedded `dashboard/plugin_api.py` over Hermes's authenticated connection.
+   - **Not visible in the sidebar after installing on a new machine / remote backend?** Because Agent Monitor is a unified **Agent + Desktop** package, Hermes Desktop loads its local desktop half (`~/.hermes/desktop-plugins/agent-monitor/`, marked by `.hermes-package.json`) as **disabled by default (opt-in)** under Hermes's security posture (`GHSA-mcfc-hp25-cjv7`). If you installed via CLI, installed only the **Desktop** target, or connected a new Desktop client (macOS / Windows / Linux) to a remote backend that already has the Agent half installed, open **Library / Capabilities -> Plugins** (or **Hermes Market -> Plugins**) and toggle the **Desktop** switch on for **Agent Monitor** once (if it is not listed yet, run `⌘K` / `Ctrl+K` -> `Reload desktop plugins`). Hermes persists this choice locally across restarts and updates.
 4. **Updating without restarting Hermes Gateway**:
    - Updating the plugin via **Settings -> Plugins -> Update** (or `hermes plugins update agent-monitor`) hot-reloads the backend hooks and `dashboard/plugin_api.py` automatically — **no Hermes Gateway restart is required**.
    - **Web Dashboard**: If the UI bundle changed, Agent Monitor shows a gentle top banner with **Reload Page** to load the latest frontend bundle.
@@ -110,7 +111,8 @@ Configure defaults via Hermes native plugin settings (`plugin.yaml` `config_sche
 
 | Setting | Env Override | Default | Description |
 | --- | --- | --- | --- |
-| `data_dir` | `AGENT_MONITOR_DATA_DIR` | `~/.hermes/agent-monitor` | Storage directory for `settings.json`, `pricing.json`, and lightweight `runtime.db` |
+| `data_dir` | `AGENT_MONITOR_DATA_DIR` | `<active_profile_home>/agent-monitor` | Per-profile storage directory for `settings.json`, `pricing.json`, and lightweight `runtime.db` |
+| `include_all_profiles` | — | `false` | Opt-in toggle to aggregate read-only analytics across all local Hermes profiles under `~/.hermes/profiles/*` (settings and approval decisions always remain isolated to the active profile) |
 | `approval_mode` | `AGENT_MONITOR_APPROVAL_MODE` | `observe` | High-risk command policy: `observe` (read-only), `gate` (interactive approval), or `block` (deny) |
 | `approval_timeout_ms` | — | `25000` | Wait timeout in `gate` mode (ms); kept strictly below Hermes's 30s hook limit |
 | `on_timeout` | — | `escalate` | Action on `gate` timeout: `escalate` (defer to Hermes native approval), `allow`, or `block` |

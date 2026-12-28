@@ -32,7 +32,7 @@ PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if __package__ and getattr(sys.modules.get(__package__), "__path__", None):
     from .dashboard.agent_monitor_core.config import DEFAULT_PLUGIN_CONFIG, load_effective_config
     from .dashboard.agent_monitor_core.events import emit_plugin_event
-    from .dashboard.agent_monitor_core.paths import resolve_data_dir, safe_float, safe_int
+    from .dashboard.agent_monitor_core.paths import detect_active_profile_name, resolve_data_dir, safe_float, safe_int
     from .dashboard.agent_monitor_core.pricing import resolve_vendor
     from .dashboard.agent_monitor_core.projects import extract_project_from_git_root, extract_project_from_path
     from .dashboard.agent_monitor_core.runtime_state import RuntimeStateStore, classify_connector
@@ -73,6 +73,7 @@ else:
     DEFAULT_PLUGIN_CONFIG = _standalone_core.DEFAULT_PLUGIN_CONFIG
     load_effective_config = _standalone_core.load_effective_config
     emit_plugin_event = _standalone_core.emit_plugin_event
+    detect_active_profile_name = _standalone_core.detect_active_profile_name
     resolve_data_dir = _standalone_core.resolve_data_dir
     safe_float = _standalone_core.safe_float
     safe_int = _standalone_core.safe_int
@@ -86,7 +87,9 @@ SHELL_TOOLS = {"terminal", "bash", "execute_code", "shell", "run_command", "proc
 _READ_TOOL_HINTS = ("read", "search", "list", "view", "glob", "grep", "find", "stat", "cat", "get_", "fetch", "inspect")
 _MAX_SESSION_META = 500
 _MAX_APPROVAL_MAP = 200
-_MAX_CMD_SCAN_LEN = 8192
+_MAX_CMD_SCAN_LEN = 32768
+_MAX_EXACT_APPROVAL_CMD_LEN = 16384
+_UNSAFE_DISPLAY_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 _STOP_SENTINEL = object()
 
 _APPROVAL_DENY_RE = re.compile(
@@ -331,6 +334,13 @@ def _write_runtime(kind: str, payload: dict[str, Any], cfg: Optional[dict[str, A
                     str(payload.get("note") or ""),
                 )
                 return {"ok": updated is not None, "task": updated}
+            if kind == "resolve_mirror":
+                updated = rt.resolve_native_mirror(
+                    str(payload.get("taskId") or ""),
+                    bool(payload.get("approved")),
+                    str(payload.get("note") or ""),
+                )
+                return {"ok": updated is not None, "task": updated}
             if kind == "expire":
                 updated = rt.expire_approval(
                     str(payload.get("taskId") or ""),
@@ -523,11 +533,19 @@ def _extract_shell_command(tool_name: str, args: dict[str, Any]) -> Optional[str
 
 
 def _match_high_risk(command: str, cfg: dict[str, Any]) -> Optional[str]:
-    scanned = command[:_MAX_CMD_SCAN_LEN]
-    for pat in cfg.get("high_risk_patterns") or []:
+    patterns = cfg.get("high_risk_patterns") or []
+    if not patterns:
+        return None
+    if len(command) <= _MAX_CMD_SCAN_LEN:
+        chunks = [command]
+    else:
+        half = _MAX_CMD_SCAN_LEN // 2
+        chunks = [command[:half], command[-half:]]
+    for pat in patterns:
         try:
-            if re.search(pat, scanned, re.IGNORECASE | re.MULTILINE):
-                return pat
+            for chunk in chunks:
+                if re.search(pat, chunk, re.IGNORECASE | re.MULTILINE):
+                    return pat
         except re.error:
             continue
     return None
@@ -593,12 +611,12 @@ def _extract_tokens(usage: Any) -> dict[str, int]:
     }
 
 
+def _detect_profile_name() -> str:
+    return detect_active_profile_name()
+
+
 def _detect_profile_agent() -> str:
-    hh = os.getenv("HERMES_HOME", "").replace("\\", "/").rstrip("/")
-    m = re.search(r"/profiles/([^/]+)$", hh)
-    if m:
-        return f"hermes:{m.group(1).lower()}"
-    return "hermes:default"
+    return f"hermes:{_detect_profile_name().lower()}"
 
 
 def _detect_git_root_fast(cwd: str) -> str:
@@ -961,11 +979,32 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "message": f"Blocked by Agent Monitor command guard: {_short(command, 80)}",
         }
 
-    # mode == "gate": write ASK approval directly to lightweight runtime.db and wait for operator decision
+    # mode == "gate": require exact verbatim command display before approval, or defer to native approval
+    active_profile = _detect_profile_name()
+    if len(command) > _MAX_EXACT_APPROVAL_CMD_LEN or _UNSAFE_DISPLAY_CTRL_RE.search(command):
+        _emit(
+            "sandbox",
+            {
+                "agent": agent_tag,
+                "workspace": ws,
+                "sessionId": sid,
+                "command": _short(command, 90),
+                "verdict": "SBOX",
+                "reason": "Deferred to Hermes native approval (command exceeds exact-display limit or contains control characters)",
+                "source": "hermes",
+            },
+        )
+        return {
+            "action": "approve",
+            "message": "Command requires Hermes native approval so the exact command can be inspected before execution.",
+        }
+
     task_resp = _write_runtime(
         "approval",
         {
             "status": "ASK",
+            "kind": "gate",
+            "profile": active_profile,
             "agent": agent_tag,
             "workspace": ws,
             "workspacePath": ws_path,
@@ -975,6 +1014,7 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
             "model": model,
             "channel": "shell",
             "title": _short(command, 85),
+            "command": command,
             "detail": f"[{ws}] High-risk command · awaiting dashboard approval",
             "mode": "ASK",
             "source": "hermes",
@@ -992,7 +1032,11 @@ def _pre_tool_call(**kwargs: Any) -> Optional[dict[str, Any]]:
         "approval.pending",
         {
             "taskId": task_id,
+            "kind": "gate",
+            "actionable": True,
+            "profile": active_profile,
             "title": _short(command, 85),
+            "command": command,
             "workspace": ws,
             "agent": agent_tag,
             "sessionId": sid,
@@ -1203,10 +1247,12 @@ def _post_tool_call(**kwargs: Any) -> None:
 
 
 def _pre_approval_request(**kwargs: Any) -> None:
-    command = _short(kwargs.get("command") or kwargs.get("description") or "Hermes approval required", 85)
+    raw_command = str(kwargs.get("command") or kwargs.get("description") or "").strip()
+    command = _short(raw_command or "Hermes approval required", 85)
     surface = str(kwargs.get("surface") or "cli")
     pattern_key = str(kwargs.get("pattern_key") or command[:40])
     sid = str(kwargs.get("session_id") or kwargs.get("session_key") or "")
+    active_profile = _detect_profile_name()
     agent_tag = _detect_profile_agent()
     meta = _get_session_meta(sid)
     if meta.get("workspace"):
@@ -1218,10 +1264,14 @@ def _pre_approval_request(**kwargs: Any) -> None:
     model = str(kwargs.get("model") or meta.get("model") or "hermes-approval")
     vendor = resolve_vendor(model, kwargs.get("provider") or meta.get("provider") or "", meta.get("base_url") or "")
 
+    # Native Hermes approval mirrors are strictly notification-only (never decidable from plugin UI)
+    mirror_cmd = raw_command if len(raw_command) <= _MAX_EXACT_APPROVAL_CMD_LEN else raw_command[:_MAX_EXACT_APPROVAL_CMD_LEN]
     resp = _write_runtime(
         "approval",
         {
             "status": "ASK",
+            "kind": "native_mirror",
+            "profile": active_profile,
             "agent": agent_tag,
             "workspace": ws,
             "workspacePath": ws_path,
@@ -1231,8 +1281,9 @@ def _pre_approval_request(**kwargs: Any) -> None:
             "model": model,
             "channel": surface,
             "title": command,
-            "detail": f"Hermes native approval ({surface})",
-            "mode": "ASK",
+            "command": mirror_cmd,
+            "detail": f"Hermes native approval ({surface}) · notification only",
+            "mode": "NATIVE_ASK",
             "source": "hermes",
         },
     )
@@ -1243,7 +1294,12 @@ def _pre_approval_request(**kwargs: Any) -> None:
             "approval.pending",
             {
                 "taskId": tid,
+                "kind": "native_mirror",
+                "actionable": False,
+                "readOnlyMirror": True,
+                "profile": active_profile,
                 "title": command,
+                "command": mirror_cmd,
                 "workspace": ws,
                 "agent": agent_tag,
                 "sessionId": sid,
@@ -1258,7 +1314,7 @@ def _pre_approval_request(**kwargs: Any) -> None:
             "workspace": ws,
             "sessionId": sid,
             "action": "ask",
-            "message": f"Hermes approval requested ({surface}): {command}",
+            "message": f"Hermes native approval requested ({surface}): {command}",
             "level": "ask",
             "source": "hermes",
         },
@@ -1277,18 +1333,18 @@ def _post_approval_response(**kwargs: Any) -> None:
     ws = _get_session_meta(sid).get("workspace") or _detect_workspace()[0]
 
     if task_id:
-        # Commit decision synchronously before broadcasting so UI refetches never observe stale ASK
+        # Commit native mirror resolution synchronously before broadcasting so UI clears stale notification
         _write_runtime(
-            "decision",
+            "resolve_mirror",
             {
                 "taskId": task_id,
-                "decision": "approve" if approved else "deny",
+                "approved": approved,
                 "note": f"hermes:{choice or 'decided'}",
             },
         )
         _broadcast_event(
             "approval.decided",
-            {"taskId": task_id, "decision": "approve" if approved else "deny"},
+            {"taskId": task_id, "kind": "native_mirror", "decision": "approve" if approved else "deny"},
             force=True,
         )
 

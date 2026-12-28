@@ -204,8 +204,9 @@ def classify_connector(tool_name: Any = "", platform: Any = "") -> str:
     return "SHELL"
 
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _ABANDONED_ASK_TTL_MS = 24 * 3600_000
+_VALID_APPROVAL_KINDS = frozenset({"gate", "native_mirror"})
 
 
 def _escape_like(q: str) -> str:
@@ -245,12 +246,14 @@ class RuntimeStateStore:
             if cur_ver >= _SCHEMA_VERSION:
                 return
             self.conn.executescript(
-                f"""
+                """
                 CREATE TABLE IF NOT EXISTS approvals (
                   id TEXT PRIMARY KEY,
                   ts INTEGER NOT NULL,
                   status TEXT NOT NULL DEFAULT 'ASK',
                   mode TEXT NOT NULL DEFAULT 'ASK',
+                  kind TEXT NOT NULL DEFAULT 'gate',
+                  profile TEXT NOT NULL DEFAULT 'default',
                   agent TEXT NOT NULL DEFAULT 'hermes:default',
                   workspace TEXT NOT NULL DEFAULT 'default',
                   workspace_path TEXT DEFAULT '',
@@ -260,6 +263,7 @@ class RuntimeStateStore:
                   model TEXT NOT NULL DEFAULT 'unknown',
                   channel TEXT NOT NULL DEFAULT 'shell',
                   title TEXT NOT NULL,
+                  command TEXT NOT NULL DEFAULT '',
                   detail TEXT DEFAULT '',
                   source TEXT NOT NULL DEFAULT 'hermes',
                   resolved_at INTEGER
@@ -308,9 +312,20 @@ class RuntimeStateStore:
                 CREATE INDEX IF NOT EXISTS idx_sandbox_ts ON sandbox_logs (ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_sandbox_verdict_ts ON sandbox_logs (verdict, ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_lat_kind_ts ON live_latencies (kind, ts DESC);
-                PRAGMA user_version = {_SCHEMA_VERSION};
                 """
             )
+            # Safe additive migration for pre-v3 runtime.db tables
+            ap_cols = {c["name"] for c in self.conn.execute("PRAGMA table_info(approvals)").fetchall()}
+            if "kind" not in ap_cols:
+                self.conn.execute("ALTER TABLE approvals ADD COLUMN kind TEXT NOT NULL DEFAULT 'gate'")
+            if "profile" not in ap_cols:
+                self.conn.execute("ALTER TABLE approvals ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'")
+            if "command" not in ap_cols:
+                self.conn.execute("ALTER TABLE approvals ADD COLUMN command TEXT NOT NULL DEFAULT ''")
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_approvals_profile_status_ts ON approvals (profile, status, ts DESC)"
+            )
+            self.conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def close(self) -> None:
         with self._lock:
@@ -329,14 +344,34 @@ class RuntimeStateStore:
             return (self._write_gen, dv)
 
     @staticmethod
+    def _infer_profile_from_agent(agent: str) -> str:
+        ag = str(agent or "").strip()
+        if ag.lower().startswith("hermes:") and len(ag) > 7:
+            return ag[7:].strip() or "default"
+        return "default"
+
+    @staticmethod
     def format_approval_row(r: Optional[sqlite3.Row]) -> Optional[dict[str, Any]]:
         if r is None:
             return None
+        keys = set(r.keys())
+        kind = str(r["kind"] or "gate") if "kind" in keys else "gate"
+        if kind not in _VALID_APPROVAL_KINDS:
+            kind = "gate"
+        profile = str(r["profile"] or "").strip() if "profile" in keys else ""
+        if not profile:
+            profile = RuntimeStateStore._infer_profile_from_agent(r["agent"])
+        command = str(r["command"] or "") if "command" in keys else ""
+        is_mirror = kind != "gate"
         return {
             "id": r["id"],
             "ts": r["ts"],
             "status": r["status"],
             "mode": r["mode"],
+            "kind": kind,
+            "profile": profile,
+            "actionable": (not is_mirror) and str(r["status"] or "").upper() == "ASK" and bool(command),
+            "readOnlyMirror": is_mirror,
             "agent": r["agent"],
             "workspace": r["workspace"],
             "workspacePath": r["workspace_path"] or "",
@@ -348,6 +383,7 @@ class RuntimeStateStore:
             "channel": r["channel"],
             "connector": "SHELL",
             "title": r["title"],
+            "command": command,
             "detail": r["detail"] or "",
             "latencyMs": 0,
             "toolsCount": 0,
@@ -372,7 +408,10 @@ class RuntimeStateStore:
         rec_id = str(p.get("id") or f"ask-{ts}-{uuid.uuid4().hex[:8]}")
         status = str(p.get("status") or "ASK").upper()
         mode = str(p.get("mode") or "ASK").upper()
+        raw_kind = str(p.get("kind") or "gate").strip().lower()
+        kind = raw_kind if raw_kind in _VALID_APPROVAL_KINDS else "gate"
         agent = str(p.get("agent") or "hermes:default").lower()[:128]
+        profile = str(p.get("profile") or self._infer_profile_from_agent(agent)).strip()[:128] or "default"
         workspace = str(p.get("workspace") or "default")[:128]
         workspace_path = str(p.get("workspacePath") or p.get("workspace_path") or "")
         project = str(p.get("project") or "")
@@ -381,6 +420,7 @@ class RuntimeStateStore:
         model = str(p.get("model") or "unknown")
         channel = str(p.get("channel") or "shell").lower()
         title = str(p.get("title") or "High-risk command approval")
+        command = str(p.get("command") if p.get("command") is not None else "")
         detail = str(p.get("detail") or "")
         source = str(p.get("source") or "hermes")
         resolved_at = int(safe_float(p.get("resolvedAt"), 0)) if p.get("resolvedAt") else None
@@ -389,34 +429,55 @@ class RuntimeStateStore:
             self.conn.execute(
                 """
                 INSERT INTO approvals (
-                  id, ts, status, mode, agent, workspace, workspace_path, project,
-                  session_id, provider, model, channel, title, detail, source, resolved_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  id, ts, status, mode, kind, profile, agent, workspace, workspace_path, project,
+                  session_id, provider, model, channel, title, command, detail, source, resolved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                   detail = excluded.detail
                 WHERE approvals.status = 'ASK'
                 """,
                 (
-                    rec_id, ts, status, mode, agent, workspace, workspace_path, project,
-                    session_id, provider, model, channel, title, detail, source, resolved_at,
+                    rec_id, ts, status, mode, kind, profile, agent, workspace, workspace_path, project,
+                    session_id, provider, model, channel, title, command, detail, source, resolved_at,
                 ),
             )
             self._write_gen += 1
             row = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (rec_id,)).fetchone()
-            return self.format_approval_row(row) or {"id": rec_id, "status": status}
+            return self.format_approval_row(row) or {"id": rec_id, "status": status, "kind": kind}
 
-    def decide_approval(self, task_id: str, decision: str, note: str = "") -> Optional[dict[str, Any]]:
+    def decide_approval(
+        self,
+        task_id: str,
+        decision: str,
+        note: str = "",
+        *,
+        expected_profile: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
         normalized = str(decision or "").strip().lower()
         if normalized not in ("approve", "deny"):
             raise ValueError("decision must be 'approve' or 'deny'")
         now = _now_ms()
         next_status = "DONE" if normalized == "approve" else "LOCK"
         next_mode = "APPROVED" if normalized == "approve" else "DENIED"
+        exp_prof = str(expected_profile or "").strip().lower()
         with self._lock:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
+                existing = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
+                if existing is None:
+                    self.conn.execute("COMMIT")
+                    return None
+                row_prof = str(existing["profile"] or self._infer_profile_from_agent(existing["agent"])).strip().lower()
+                if exp_prof and row_prof != exp_prof:
+                    self.conn.execute("COMMIT")
+                    return None
+                if str(existing["kind"] or "gate") != "gate":
+                    self.conn.execute("COMMIT")
+                    mirror_fmt = self.format_approval_row(existing) or {"id": task_id, "status": existing["status"]}
+                    return {**mirror_fmt, "readOnlyMirror": True}
+
                 cur = self.conn.execute(
-                    "UPDATE approvals SET status = ?, mode = ?, resolved_at = ? WHERE id = ? AND status = 'ASK'",
+                    "UPDATE approvals SET status = ?, mode = ?, resolved_at = ? WHERE id = ? AND status = 'ASK' AND kind = 'gate'",
                     (next_status, next_mode, now, task_id),
                 )
                 row = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
@@ -444,6 +505,58 @@ class RuntimeStateStore:
                         trace_msg,
                         "ok" if normalized == "approve" else "warn",
                         "operator",
+                    ),
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
+                raise
+            self._write_gen += 1
+            return self.format_approval_row(row)
+
+    def resolve_native_mirror(
+        self,
+        task_id: str,
+        approved: bool,
+        note: str = "",
+    ) -> Optional[dict[str, Any]]:
+        """Close a notification-only Hermes native approval mirror when Hermes reports the outcome."""
+        now = _now_ms()
+        next_status = "DONE" if approved else "LOCK"
+        next_mode = "NATIVE_APPROVED" if approved else "NATIVE_DENIED"
+        with self._lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self.conn.execute(
+                    "UPDATE approvals SET status = ?, mode = ?, resolved_at = ? WHERE id = ? AND status = 'ASK' AND kind = 'native_mirror'",
+                    (next_status, next_mode, now, task_id),
+                )
+                row = self.conn.execute("SELECT * FROM approvals WHERE id = ?", (task_id,)).fetchone()
+                if row is None:
+                    self.conn.execute("COMMIT")
+                    return None
+                if cur.rowcount == 0:
+                    self.conn.execute("COMMIT")
+                    existing_fmt = self.format_approval_row(row) or {"id": task_id, "status": row["status"]}
+                    return {**existing_fmt, "alreadyResolved": True}
+                trace_id = f"tr-{now}-{uuid.uuid4().hex[:8]}"
+                trace_msg = f"{task_id} native approval {'approved' if approved else 'denied'}{f' ({note})' if note else ''}"
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO traces (id, ts, agent, workspace, session_id, action, message, level, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        trace_id,
+                        now,
+                        row["agent"],
+                        row["workspace"],
+                        row["session_id"] or "",
+                        "ok" if approved else "lock",
+                        trace_msg,
+                        "ok" if approved else "warn",
+                        "hermes",
                     ),
                 )
                 self.conn.execute("COMMIT")
@@ -531,12 +644,17 @@ class RuntimeStateStore:
                 return {"taskId": task_id, "decision": "timeout", "resolvedAt": _now_ms()}
             time.sleep(min(poll_interval, remaining))
 
-    def list_pending_approvals(self, limit: int = 8) -> list[dict[str, Any]]:
+    def list_pending_approvals(self, limit: int = 8, *, profile: str = "") -> list[dict[str, Any]]:
         cutoff = _now_ms() - PENDING_APPROVAL_TTL_MS
+        clauses = ["status = 'ASK'", "ts >= ?"]
+        params: list[Any] = [cutoff]
+        if profile:
+            clauses.append("LOWER(profile) = LOWER(?)")
+            params.append(profile)
         with self._lock:
             rows = self.conn.execute(
-                "SELECT * FROM approvals WHERE status = 'ASK' AND ts >= ? ORDER BY ts DESC LIMIT ?",
-                (cutoff, limit),
+                f"SELECT * FROM approvals WHERE {' AND '.join(clauses)} ORDER BY (CASE WHEN kind = 'gate' THEN 1 ELSE 0 END) DESC, ts DESC LIMIT ?",
+                [*params, limit],
             ).fetchall()
         return [r for r in (self.format_approval_row(row) for row in rows) if r is not None]
 
@@ -547,10 +665,14 @@ class RuntimeStateStore:
         *,
         workspace: str = "",
         agent: str = "",
+        profile: str = "",
         q: str = "",
     ) -> list[dict[str, Any]]:
         clauses = ["ts >= ?", "ts <= ?"]
         params: list[Any] = [from_ms, to_ms]
+        if profile:
+            clauses.append("LOWER(profile) = LOWER(?)")
+            params.append(profile)
         if workspace:
             clauses.append("(LOWER(workspace) = LOWER(?) OR LOWER(project) = LOWER(?))")
             params.extend([workspace, workspace])
@@ -559,8 +681,10 @@ class RuntimeStateStore:
             params.append(agent)
         if q:
             like = f"%{_escape_like(q)}%"
-            clauses.append(r"(title LIKE ? ESCAPE '\' OR detail LIKE ? ESCAPE '\' OR workspace LIKE ? ESCAPE '\')")
-            params.extend([like, like, like])
+            clauses.append(
+                r"(title LIKE ? ESCAPE '\' OR command LIKE ? ESCAPE '\' OR detail LIKE ? ESCAPE '\' OR workspace LIKE ? ESCAPE '\')"
+            )
+            params.extend([like, like, like, like])
         with self._lock:
             rows = self.conn.execute(
                 f"SELECT * FROM approvals WHERE {' AND '.join(clauses)} ORDER BY ts DESC LIMIT 200",
@@ -568,13 +692,18 @@ class RuntimeStateStore:
             ).fetchall()
         return [r for r in (self.format_approval_row(row) for row in rows) if r is not None]
 
-    def pending_counts_by_session(self) -> dict[str, int]:
+    def pending_counts_by_session(self, *, profile: str = "") -> dict[str, int]:
         cutoff = _now_ms() - PENDING_APPROVAL_TTL_MS
+        clauses = ["status = 'ASK'", "ts >= ?", "session_id != ''"]
+        params: list[Any] = [cutoff]
+        if profile:
+            clauses.append("LOWER(profile) = LOWER(?)")
+            params.append(profile)
         out: dict[str, int] = {}
         with self._lock:
             for r in self.conn.execute(
-                "SELECT session_id, COUNT(*) AS cnt FROM approvals WHERE status = 'ASK' AND ts >= ? AND session_id != '' GROUP BY session_id",
-                (cutoff,),
+                f"SELECT session_id, COUNT(*) AS cnt FROM approvals WHERE {' AND '.join(clauses)} GROUP BY session_id",
+                params,
             ).fetchall():
                 out[str(r["session_id"])] = int(r["cnt"] or 0)
         return out

@@ -5,6 +5,8 @@ import sqlite3
 from pathlib import Path
 from typing import Optional
 
+from .paths import detect_active_profile_name, resolve_hermes_root
+
 
 def open_readonly_sqlite(db_path: Path) -> Optional[sqlite3.Connection]:
     """Open a SQLite database strictly in read-only mode (``?mode=ro``)."""
@@ -49,10 +51,24 @@ def stat_sqlite_pair(db_path: Path) -> tuple[int, int, int, int, int]:
     return (db_ino, db_mtime_ns, db_size, wal_mtime_ns, wal_size)
 
 
-def discover_profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
-    """Return ``(profile_name, profile_dir)`` pairs for default + ``profiles/*``."""
-    result: list[tuple[str, Path]] = [("default", hermes_home)]
-    profiles_dir = hermes_home / "profiles"
+def discover_profile_homes(
+    hermes_home: Path,
+    *,
+    include_all_profiles: bool = False,
+) -> list[tuple[str, Path]]:
+    """Return ``(profile_name, profile_dir)`` pairs.
+
+    Defaults strictly to the active profile at *hermes_home*. Only when
+    ``include_all_profiles=True`` (explicit operator opt-in) does discovery
+    expand to root ``~/.hermes`` and sibling ``profiles/*``.
+    """
+    active_home = Path(hermes_home).expanduser()
+    if not include_all_profiles:
+        return [(detect_active_profile_name(active_home), active_home)]
+
+    root = resolve_hermes_root(active_home)
+    result: list[tuple[str, Path]] = [("default", root)]
+    profiles_dir = root / "profiles"
     if profiles_dir.is_dir():
         try:
             for ent in sorted(profiles_dir.iterdir(), key=lambda p: p.name):
@@ -63,28 +79,53 @@ def discover_profile_homes(hermes_home: Path) -> list[tuple[str, Path]]:
     return result
 
 
-def discover_hermes_state_dbs(hermes_home: Path) -> list[tuple[str, Path]]:
-    """Discover all ``state.db`` files across default and named Hermes profiles."""
+def discover_hermes_state_dbs(
+    hermes_home: Path,
+    *,
+    include_all_profiles: bool = False,
+) -> list[tuple[str, Path]]:
+    """Discover ``state.db`` files for the active profile (or all profiles if opted in)."""
     dbs: list[tuple[str, Path]] = []
-    for prof_name, prof_dir in discover_profile_homes(hermes_home):
+    for prof_name, prof_dir in discover_profile_homes(
+        hermes_home,
+        include_all_profiles=include_all_profiles,
+    ):
         state_db = prof_dir / "state.db"
         if state_db.is_file():
             dbs.append((prof_name, state_db))
     return dbs
 
 
-def discover_kanban_boards(hermes_home: Path) -> list[tuple[str, Path]]:
-    """Discover all ``kanban/boards/*/kanban.db`` files under *hermes_home*."""
+def discover_kanban_boards(
+    hermes_home: Path,
+    *,
+    include_all_profiles: bool = False,
+) -> list[tuple[str, Path]]:
+    """Discover ``kanban/boards/*/kanban.db`` files under the active profile (or root if opted in)."""
+    active_home = Path(hermes_home).expanduser()
+    search_roots: list[Path] = [active_home]
+    if include_all_profiles:
+        root = resolve_hermes_root(active_home)
+        if root != active_home:
+            search_roots.insert(0, root)
+
     boards: list[tuple[str, Path]] = []
-    boards_dir = hermes_home / "kanban" / "boards"
-    if boards_dir.is_dir():
+    seen_slugs: set[str] = set()
+    for base in search_roots:
+        boards_dir = base / "kanban" / "boards"
+        if not boards_dir.is_dir():
+            continue
         try:
             for ent in sorted(boards_dir.iterdir(), key=lambda p: p.name):
                 if not ent.is_dir():
                     continue
+                slug = ent.name.lower()
+                if slug in seen_slugs:
+                    continue
                 kb_path = ent / "kanban.db"
                 if kb_path.is_file():
-                    boards.append((ent.name.lower(), kb_path))
+                    seen_slugs.add(slug)
+                    boards.append((slug, kb_path))
         except OSError:
             pass
     return boards

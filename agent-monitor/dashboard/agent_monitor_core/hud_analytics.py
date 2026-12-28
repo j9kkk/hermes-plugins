@@ -30,11 +30,13 @@ def query_hud(
     *,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
+    include_all_profiles: Optional[bool] = None,
 ) -> dict[str, Any]:
     now = now_ms()
     snap = store._get_snapshot(
         project_aliases=project_aliases,
         ignored_workspaces=ignored_workspaces,
+        include_all_profiles=include_all_profiles,
     )
     filters = resolve_filters(raw_filters, "live", snap["bounds"])
     rv = store.runtime.data_version()
@@ -69,14 +71,16 @@ def query_hud(
     bucket_count = SERIES_POINTS
     bucket_ms = max(5_000, math.ceil(span_ms / bucket_count))
 
+    active_profile = getattr(store, "active_profile", "") or ""
     approvals_in_win = store.runtime.list_approvals_in_range(
         filters["from"],
         filters["to"],
         workspace=filters["workspace"],
         agent=filters["agent"],
+        profile=active_profile,
         q=filters["q"],
     )
-    pending_approvals = store.runtime.list_pending_approvals(limit=8)
+    pending_approvals = store.runtime.list_pending_approvals(limit=8, profile=active_profile)
     traces = store.runtime.query_traces(
         filters["from"],
         filters["to"],
@@ -522,6 +526,7 @@ def get_live_pulse(
     tz_offset_min: Optional[int] = None,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
+    include_all_profiles: Optional[bool] = None,
 ) -> dict[str, Any]:
     now = now_ms()
     if tz_offset_min is not None:
@@ -536,6 +541,7 @@ def get_live_pulse(
     snap = store._get_snapshot(
         project_aliases=project_aliases,
         ignored_workspaces=ignored_workspaces,
+        include_all_profiles=include_all_profiles,
     )
     sid = str(session_id or "").strip()
     rv = store.runtime.data_version()
@@ -583,9 +589,10 @@ def get_live_pulse(
                 s_model_cost = r["costUsd"]
                 s_model = r["canonicalModel"] or r["model"]
 
-    recent_approvals = store.runtime.list_approvals_in_range(recent_start_ms, now)
+    active_profile = getattr(store, "active_profile", "") or ""
+    recent_approvals = store.runtime.list_approvals_in_range(recent_start_ms, now, profile=active_profile)
     _, recent_blk, _ = store.runtime.query_sandbox_logs(recent_start_ms, now, limit=1)
-    pending = store.runtime.list_pending_approvals(limit=5)
+    pending = store.runtime.list_pending_approvals(limit=5, profile=active_profile)
 
     t_cache_pct = compute_cache_hit_pct(t_in, t_cr, t_cw)
     r_asked = len(recent_approvals)
@@ -624,6 +631,11 @@ def get_live_pulse(
             {
                 "id": a["id"],
                 "title": a["title"],
+                "command": a.get("command") or "",
+                "kind": a.get("kind") or "gate",
+                "actionable": bool(a.get("actionable")),
+                "readOnlyMirror": bool(a.get("readOnlyMirror")),
+                "profile": a.get("profile") or active_profile or "default",
                 "workspace": a["workspace"],
                 "agent": a["agent"],
                 "model": a["model"],
@@ -645,11 +657,13 @@ def get_session_row_badges(
     *,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
+    include_all_profiles: Optional[bool] = None,
 ) -> dict[str, Any]:
     cap = max(20, min(500, int(limit or 200)))
     snap = store._get_snapshot(
         project_aliases=project_aliases,
         ignored_workspaces=ignored_workspaces,
+        include_all_profiles=include_all_profiles,
     )
     rv = store.runtime.data_version()
     fx = store.pricing.get_fx_rate()
@@ -660,7 +674,8 @@ def get_session_row_badges(
             store._session_badge_cache.move_to_end(cap)
             return cached[1]
 
-    pending_map = store.runtime.pending_counts_by_session()
+    active_profile = getattr(store, "active_profile", "") or ""
+    pending_map = store.runtime.pending_counts_by_session(profile=active_profile)
     agg: dict[str, dict[str, Any]] = {}
     for r in snap["usageRecords"]:
         sid = r["sessionId"]

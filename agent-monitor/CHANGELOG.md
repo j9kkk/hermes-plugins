@@ -2,6 +2,19 @@
 
 All notable changes to the **Agent Monitor** Hermes plugin are documented in this file.
 
+## [1.8.1] - 2026-12-28
+
+### Profile Isolation, Approval Transparency & Desktop Shell Compliance
+- **Per-Profile Storage Isolation & Opt-In Cross-Profile Analytics (`paths.py`, `config.py`, `sqlite_utils.py`, `projects.py`, `raw_reader.py`, `store.py`, `plugin_api.py`)**:
+  - Updated `resolve_data_dir()` to default to `<active_profile_home>/agent-monitor` (instead of unwrapping to shared `~/.hermes/agent-monitor`), isolating `settings.json`, `pricing.json`, and `runtime.db` per active Hermes profile.
+  - Scoped read-only analytics (`state.db`, `projects.db`, `kanban.db`) strictly to the active profile by default; added explicit opt-in `include_all_profiles: false` setting (`plugin.yaml`, `GET/PUT /settings`, and Settings UI) for broader cross-profile read-only analytics while keeping settings and approval decisions strictly isolated to the active profile (`profile`-scoped queries and decision checks in `runtime.db`).
+- **Exact Command Display Before Approval & Notification-Only Native Mirrors (`__init__.py`, `runtime_state.py`, `plugin_api.py`, `hud_analytics.py`, `ui-src/*`)**:
+  - Added schema v3 (`command`, `kind`, `profile` columns with automatic migration) in `runtime.db` so `gate` approvals store and display the **exact, verbatim, untruncated command** in a scrollable monospace block across the 3D Funnel callout, Live Tasks stream, and Statusbar popover before Approve/Deny.
+  - Commands exceeding the exact-display ceiling (`16,384` chars) or containing terminal/bidi control characters automatically defer to Hermes native approval instead of truncating.
+  - Marked Hermes `pre_approval_request` mirrors as `kind = 'native_mirror'` (strictly notification-only): removed dashboard Approve/Deny buttons on native mirrors, enforced HTTP `400` (`readOnlyMirror: true`) on `POST /approvals/{id}/decision` for mirrors, and synchronized mirror closure exclusively via `post_approval_response`.
+- **Standard `windowControlsOverlay` Layout (`ui-src/03-state.js`, `06g-page.js`, `02-styles.js`)**:
+  - Removed all Desktop shell DOM/CSS markup inspection (`[data-window-controls]`, `data-shell`, `data-window-controls-end`, `data-portal-sheet`, `--window-*`, `--portal-*`) in favor of standard `navigator.windowControlsOverlay` and plugin layout.
+
 ## [1.8.0] - 2026-12-25
 
 ### Security, Concurrency & Pricing Accuracy

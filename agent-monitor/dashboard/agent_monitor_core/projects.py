@@ -22,7 +22,7 @@ from .paths import (
     clean_posix_path,
     is_non_project_path,
 )
-from .sqlite_utils import discover_profile_homes, open_readonly_sqlite, table_exists
+from .sqlite_utils import discover_kanban_boards, discover_profile_homes, open_readonly_sqlite, table_exists
 
 
 def _normalize_aliases(aliases: Optional[dict[str, str]]) -> dict[str, str]:
@@ -263,9 +263,10 @@ def load_hermes_project_registry(
     *,
     aliases: Optional[dict[str, str]] = None,
     ignored_names: Optional[set[str] | list[str]] = None,
+    include_all_profiles: bool = False,
 ) -> ProjectRegistry:
     root = Path(hermes_home or os.getenv("HERMES_HOME") or (Path.home() / ".hermes")).expanduser()
-    profile_homes = _discover_profile_homes(root)
+    profile_homes = _discover_profile_homes(root, include_all_profiles=include_all_profiles)
     profile_names = {p.lower() for p, _ in profile_homes}
     alias_map = _normalize_aliases(aliases)
     ignored_set = _normalize_ignored_names(ignored_names)
@@ -407,51 +408,38 @@ def load_hermes_project_registry(
         finally:
             conn.close()
 
-    boards_dir = root / "kanban" / "boards"
-    if boards_dir.is_dir():
-        try:
-            board_ents = sorted(boards_dir.iterdir(), key=lambda p: p.name)
-        except OSError:
-            all_reads_ok = False
-            board_ents = []
-        for ent in board_ents:
-            if not ent.is_dir():
-                continue
-            kb_path = ent / "kanban.db"
-            if not kb_path.is_file():
-                continue
-            board_slug = ent.name.lower()
-            project_key = by_board_slug.get(board_slug) or canonicalize_project_key(board_slug, aliases=alias_map)
-            if (
-                not project_key
-                or project_key in NON_PROJECT_NAMES
-                or project_key in ignored_set
-            ):
-                continue
-            entry = ensure_project(project_key, displayName=project_key)
-            assert entry is not None
-            entry["boardSlugs"].add(board_slug)
-            by_board_slug[board_slug] = project_key
+    for board_slug, kb_path in discover_kanban_boards(root, include_all_profiles=include_all_profiles):
+        project_key = by_board_slug.get(board_slug) or canonicalize_project_key(board_slug, aliases=alias_map)
+        if (
+            not project_key
+            or project_key in NON_PROJECT_NAMES
+            or project_key in ignored_set
+        ):
+            continue
+        entry = ensure_project(project_key, displayName=project_key)
+        assert entry is not None
+        entry["boardSlugs"].add(board_slug)
+        by_board_slug[board_slug] = project_key
 
-            conn = _open_readonly_sqlite(kb_path)
-            if conn is None:
-                all_reads_ok = False
-                continue
-            try:
-                if _table_exists(conn, "tasks"):
-                    cols = {c["name"] for c in conn.execute("PRAGMA table_info(tasks)").fetchall()}
-                    if "project_id" in cols:
-                        for row in conn.execute(
-                            "SELECT DISTINCT project_id FROM tasks WHERE project_id IS NOT NULL AND project_id != ''"
-                        ).fetchall():
-                            pid = str(row["project_id"] or "").strip()
-                            if pid:
-                                pid_candidates.setdefault(pid, set()).add(project_key)
-                                entry["projectIds"].add(pid)
-            except sqlite3.Error:
-                all_reads_ok = False
-            finally:
-                conn.close()
+        conn = _open_readonly_sqlite(kb_path)
+        if conn is None:
+            all_reads_ok = False
+            continue
+        try:
+            if _table_exists(conn, "tasks"):
+                cols = {c["name"] for c in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+                if "project_id" in cols:
+                    for row in conn.execute(
+                        "SELECT DISTINCT project_id FROM tasks WHERE project_id IS NOT NULL AND project_id != ''"
+                    ).fetchall():
+                        pid = str(row["project_id"] or "").strip()
+                        if pid:
+                            pid_candidates.setdefault(pid, set()).add(project_key)
+                            entry["projectIds"].add(pid)
+        except sqlite3.Error:
+            all_reads_ok = False
+        finally:
+            conn.close()
 
     by_project_id: dict[str, str] = {
         pid: next(iter(keys)) for pid, keys in pid_candidates.items() if len(keys) == 1

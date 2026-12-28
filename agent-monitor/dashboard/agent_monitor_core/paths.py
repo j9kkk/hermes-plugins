@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-PLUGIN_VERSION = "1.8.0"
+PLUGIN_VERSION = "1.8.1"
 API_VERSION = 2
 
 NON_PROJECT_NAMES: frozenset[str] = frozenset(
@@ -138,12 +138,37 @@ def safe_int(val: Any, default: int = 0) -> int:
         return default
 
 
+_PROFILE_SUFFIX_RE = re.compile(r"^(.*)/profiles/([^/]+)$")
+
+
+def resolve_active_profile_home(hermes_home: Optional[str | Path] = None) -> Path:
+    """Resolve the active Hermes profile directory WITHOUT unwrapping ``/profiles/<name>``."""
+    raw = str(hermes_home or os.getenv("HERMES_HOME") or "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / ".hermes"
+
+
+def detect_active_profile_name(hermes_home: Optional[str | Path] = None) -> str:
+    """Return the active Hermes profile name (``default`` for root ``~/.hermes``)."""
+    active = resolve_active_profile_home(hermes_home)
+    clean = str(active).replace("\\", "/").rstrip("/")
+    m = _PROFILE_SUFFIX_RE.match(clean)
+    if m and m.group(2):
+        return m.group(2)
+    return "default"
+
+
 def resolve_hermes_root(hermes_home: Optional[str | Path] = None) -> Path:
-    """Resolve the root Hermes directory (~/.hermes), unwrapping /profiles/<name>."""
+    """Resolve the root Hermes directory (``~/.hermes``), unwrapping ``/profiles/<name>``.
+
+    Used ONLY when the operator explicitly opts into cross-profile analytics
+    (``include_all_profiles: true``).
+    """
     raw = str(hermes_home or os.getenv("HERMES_HOME") or "").strip()
     if raw:
         clean = raw.replace("\\", "/").rstrip("/")
-        m = re.match(r"^(.*)/profiles/[^/]+$", clean)
+        m = _PROFILE_SUFFIX_RE.match(clean)
         if m and m.group(1):
             return Path(m.group(1)).expanduser()
         return Path(raw).expanduser()
@@ -154,8 +179,10 @@ def resolve_data_dir(
     data_dir: Optional[str | Path] = None,
     hermes_home: Optional[str | Path] = None,
 ) -> Path:
-    """Resolve persistent storage directory for pricing.json, settings.json & runtime.db.
+    """Resolve per-profile persistent storage for pricing.json, settings.json & runtime.db.
 
+    Defaults to ``<active_profile_home>/agent-monitor`` so settings, pricing,
+    and approval decisions remain strictly isolated to the active profile.
     Priority matches ``config.py``: ``AGENT_MONITOR_DATA_DIR`` env > ``data_dir`` > default.
     """
     env_dir = os.getenv("AGENT_MONITOR_DATA_DIR", "").strip()
@@ -164,7 +191,7 @@ def resolve_data_dir(
     explicit = str(data_dir or "").strip()
     if explicit:
         return Path(explicit).expanduser()
-    return resolve_hermes_root(hermes_home) / "agent-monitor"
+    return resolve_active_profile_home(hermes_home) / "agent-monitor"
 
 
 def clean_posix_path(raw_path: Any = "") -> str:

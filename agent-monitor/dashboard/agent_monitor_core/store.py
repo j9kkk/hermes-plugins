@@ -51,7 +51,7 @@ from .kanban_analytics import (
     get_kanban_card_badges as _get_kanban_card_badges,
     get_kanban_chain_costs as _get_kanban_chain_costs,
 )
-from .paths import resolve_hermes_root
+from .paths import detect_active_profile_name, resolve_active_profile_home
 from .pricing import PricingEngine
 from .raw_reader import RawHermesReader
 from .runtime_state import RuntimeStateStore
@@ -72,10 +72,15 @@ class TelemetryStore:
         data_dir: str | Path,
         *,
         hermes_home: Optional[str | Path] = None,
+        include_all_profiles: bool = False,
     ) -> None:
         self.data_dir = Path(data_dir).expanduser()
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.hermes_home = Path(hermes_home).expanduser() if hermes_home else resolve_hermes_root()
+        self.hermes_home = (
+            Path(hermes_home).expanduser() if hermes_home else resolve_active_profile_home()
+        )
+        self.active_profile = detect_active_profile_name(self.hermes_home)
+        self.include_all_profiles = bool(include_all_profiles)
         self.started_at = _now_ms()
         self._lock = threading.RLock()
         self._query_cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
@@ -165,10 +170,13 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
+        inc_all = self.include_all_profiles if include_all_profiles is None else bool(include_all_profiles)
         return self.reader.get_snapshot(
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=inc_all,
         )
 
     def refresh_sources(
@@ -176,6 +184,7 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
         force_full: bool = True,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -184,6 +193,7 @@ class TelemetryStore:
         snap = self._get_snapshot(
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
         diag = snap["diagnostics"]
         total_api_calls = sum(r["apiCalls"] for r in snap["usageRecords"])
@@ -203,20 +213,31 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         snap = self._get_snapshot(
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
         return {
             "storageMode": "direct-raw-readonly",
+            "activeProfile": self.active_profile,
+            "includeAllProfiles": bool(
+                self.include_all_profiles if include_all_profiles is None else include_all_profiles
+            ),
             "rawSources": snap["diagnostics"],
             "runtimeStore": self.runtime.stats(),
             "pricingPath": str(self.pricing.file_path),
         }
 
     def decide_approval(self, task_id: str, decision: str, note: str = "") -> Optional[dict[str, Any]]:
-        rec = self.runtime.decide_approval(task_id, decision, note)
+        rec = self.runtime.decide_approval(
+            task_id,
+            decision,
+            note,
+            expected_profile=self.active_profile,
+        )
         with self._lock:
             self._query_cache.clear()
             self._analytics_cache.clear()
@@ -233,11 +254,13 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_pricing_usage_stats(
             self,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def recalculate_all_costs(
@@ -245,12 +268,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
         self.clear_cache()
         snap = self._get_snapshot(
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
         records = snap["usageRecords"]
         total_cost = sum(r["costUsd"] for r in records)
@@ -271,12 +296,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_facets(
             self,
             params,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_session_detail(
@@ -285,12 +312,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> Optional[dict[str, Any]]:
         return _get_session_detail(
             self,
             session_id,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_cost_summary(
@@ -299,12 +328,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_cost_summary(
             self,
             raw_filters,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_profile_costs(
@@ -313,12 +344,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_profile_costs(
             self,
             raw_filters,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_kanban_chain_costs(
@@ -327,12 +360,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_kanban_chain_costs(
             self,
             raw_filters,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_project_costs(
@@ -341,12 +376,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_project_costs(
             self,
             raw_filters,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_session_costs(
@@ -355,12 +392,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_session_costs(
             self,
             raw_filters,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def query(
@@ -369,12 +408,14 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _query_hud(
             self,
             raw_filters,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_live_pulse(
@@ -384,6 +425,7 @@ class TelemetryStore:
         tz_offset_min: Optional[int] = None,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_live_pulse(
             self,
@@ -391,6 +433,7 @@ class TelemetryStore:
             tz_offset_min=tz_offset_min,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_kanban_card_badges(
@@ -398,11 +441,13 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_kanban_card_badges(
             self,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )
 
     def get_session_row_badges(
@@ -411,10 +456,12 @@ class TelemetryStore:
         *,
         project_aliases: Optional[dict[str, str]] = None,
         ignored_workspaces: Optional[list[str]] = None,
+        include_all_profiles: Optional[bool] = None,
     ) -> dict[str, Any]:
         return _get_session_row_badges(
             self,
             limit,
             project_aliases=project_aliases,
             ignored_workspaces=ignored_workspaces,
+            include_all_profiles=include_all_profiles,
         )

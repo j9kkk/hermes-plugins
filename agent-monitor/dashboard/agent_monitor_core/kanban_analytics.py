@@ -480,10 +480,12 @@ def get_kanban_chain_costs(
     *,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
+    include_all_profiles: Optional[bool] = None,
 ) -> dict[str, Any]:
     snap = store._get_snapshot(
         project_aliases=project_aliases,
         ignored_workspaces=ignored_workspaces,
+        include_all_profiles=include_all_profiles,
     )
     filters = resolve_filters(raw_filters, "all", snap["bounds"])
     full = compute_kanban_chains_full(store, snap, filters, project_aliases=project_aliases)
@@ -503,10 +505,12 @@ def get_kanban_card_badges(
     *,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
+    include_all_profiles: Optional[bool] = None,
 ) -> dict[str, Any]:
     snap = store._get_snapshot(
         project_aliases=project_aliases,
         ignored_workspaces=ignored_workspaces,
+        include_all_profiles=include_all_profiles,
     )
     fx = store.pricing.get_fx_rate()
     ck = ("kanban_badges", snap["snapshotKey"], fx)

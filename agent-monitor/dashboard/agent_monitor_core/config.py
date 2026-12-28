@@ -40,12 +40,13 @@ DEFAULT_HIGH_RISK_PATTERNS: list[str] = [
 ]
 
 DEFAULT_PLUGIN_CONFIG: dict[str, Any] = {
-    "data_dir": "",  # empty = ~/.hermes/agent-monitor
+    "data_dir": "",  # empty = <active_profile_home>/agent-monitor
     "approval_mode": "observe",  # observe | gate | block
     "approval_timeout_ms": 25000,  # strictly under Hermes 30s pre_tool_call timeout
     "on_timeout": "escalate",  # escalate | allow | block
     "retention_days": 90,  # retention window for live traces / sandbox logs (0 keeps ring-buffer caps)
     "high_risk_patterns": list(DEFAULT_HIGH_RISK_PATTERNS),
+    "include_all_profiles": False,  # opt-in cross-profile read-only analytics (defaults to active profile only)
     "project_aliases": {},
     "ignored_workspaces": [],
     "show_statusbar_chip": True,
@@ -60,6 +61,7 @@ _CONFIG_KEYS: tuple[str, ...] = (
     "on_timeout",
     "retention_days",
     "high_risk_patterns",
+    "include_all_profiles",
     "project_aliases",
     "ignored_workspaces",
     "show_statusbar_chip",
@@ -73,6 +75,7 @@ _EDITABLE_SETTINGS_KEYS: tuple[str, ...] = (
     "on_timeout",
     "retention_days",
     "high_risk_patterns",
+    "include_all_profiles",
     "project_aliases",
     "ignored_workspaces",
     "show_statusbar_chip",
@@ -325,6 +328,7 @@ def _normalize_config_dict(cfg: dict[str, Any]) -> dict[str, Any]:
     else:
         cfg["high_risk_patterns"] = list(DEFAULT_HIGH_RISK_PATTERNS)
 
+    cfg["include_all_profiles"] = _normalize_bool(cfg.get("include_all_profiles"), False)
     cfg["project_aliases"] = _normalize_aliases(cfg.get("project_aliases"))
     cfg["ignored_workspaces"] = _normalize_ignored(cfg.get("ignored_workspaces"))
     for bkey in ("show_statusbar_chip", "show_kanban_badges", "show_session_badges"):
@@ -462,14 +466,19 @@ def save_user_settings(
                 raise ValueError("ignored_workspaces must be a list of strings")
             next_overrides["ignored_workspaces"] = _normalize_ignored(raw_ign)
 
-        for bkey in ("show_statusbar_chip", "show_kanban_badges", "show_session_badges"):
+        for bkey, bdefault in (
+            ("include_all_profiles", False),
+            ("show_statusbar_chip", True),
+            ("show_kanban_badges", True),
+            ("show_session_badges", True),
+        ):
             if bkey in patch and patch[bkey] is not None:
                 val = patch[bkey]
                 if not isinstance(val, (bool, str, int)):
                     raise ValueError(f"{bkey} must be a boolean")
                 if isinstance(val, str) and val.strip().lower() not in ("0", "1", "true", "false", "yes", "no", "on", "off"):
                     raise ValueError(f"{bkey} must be a boolean")
-                next_overrides[bkey] = _normalize_bool(val, True)
+                next_overrides[bkey] = _normalize_bool(val, bdefault)
 
         # Reject empty high_risk_patterns when resulting approval_mode is gate or block
         resulting_mode = next_overrides.get("approval_mode", effective_before.get("approval_mode", "observe"))
