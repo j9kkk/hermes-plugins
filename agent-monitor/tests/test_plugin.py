@@ -1347,6 +1347,12 @@ def test_hot_reload_digest_module_tracking_and_same_second_meta(tmp_path: Path):
         for name in api_module_names("am_hot_test", dash):
             sys.modules.pop(name, None)
 
+    saved_core_modules = {
+        k: sys.modules.pop(k)
+        for k in list(sys.modules)
+        if k == "agent_monitor_core" or k.startswith("agent_monitor_core.")
+    }
+
     try:
         m1 = _mount()
         tracked = api_module_names("am_hot_test", dash)
@@ -1385,6 +1391,7 @@ def test_hot_reload_digest_module_tracking_and_same_second_meta(tmp_path: Path):
         assert m3.SERVER_UI_BUILD == new_ui_build
     finally:
         _evict()
+        sys.modules.update(saved_core_modules)
 
 
 def test_hot_reload_rollback_on_syntax_error(tmp_path: Path):

@@ -1,0 +1,17 @@
+{
+  "name": "hermes-plugins",
+  "private": true,
+  "description": "Hermes Agent multi-plugin repository development and validation scripts.",
+  "scripts": {
+    "build:ui": "node agent-monitor/scripts/build-ui.mjs",
+    "test:ui": "node --test agent-monitor/tests/ui/*.test.mjs",
+    "test:py": "bash scripts/dev/run-pytest.sh",
+    "test": "npm run build:ui && npm run test:ui && npm run test:py",
+    "dev:reload": "bash scripts/dev/dev-reload.sh",
+    "install:hermes": "bash scripts/dev/install-hermes-plugin.sh",
+    "release": "bash scripts/dev/release-plugin.sh"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

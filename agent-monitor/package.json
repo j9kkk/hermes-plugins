@@ -1,0 +1,16 @@
+{
+  "name": "hermes-agent-monitor",
+  "version": "1.9.0",
+  "private": true,
+  "description": "Self-contained real-time AI Agent telemetry HUD & multi-dimensional cost ledger plugin for Hermes Agent, Web Dashboard, and Desktop.",
+  "type": "module",
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "test:ui": "node --test tests/ui/*.test.mjs",
+    "test:py": "pytest tests -q",
+    "test": "npm run build:ui && npm run test:ui && npm run test:py"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

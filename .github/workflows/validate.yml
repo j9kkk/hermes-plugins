@@ -77,3 +77,7 @@ jobs:
           HERMES_AGENT_REPO: ${{ github.workspace }}/hermes-agent
           PYTHONPATH: ${{ github.workspace }}/hermes-agent
         run: python -m pytest -q
+      - name: Run plugin JS UI tests
+        if: hashFiles(format('plugins-repo/{0}/tests/ui/*.test.mjs', matrix.plugin)) != ''
+        working-directory: plugins-repo/${{ matrix.plugin }}
+        run: node --test tests/ui/*.test.mjs
