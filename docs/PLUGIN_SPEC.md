@@ -196,6 +196,21 @@ capabilities:
    该脚本会自动将当前 `HEAD`（或指定 `--sha`）的 40 位 commit SHA 写入 `sha`、`docs_url`、`image` 与所有 `screenshots` 的 `raw.githubusercontent.com` URL 中，并再次校验图片路径存在性。
 4. **向官方仓库提交 PR**：
    将 `/tmp/<plugin-name>.yaml` 复制到 `NousResearch/hermes-agent` 的 `plugin-catalog/<plugin-name>.yaml` 并提交 PR。PR 合并后，Hermes Market（网页端与 Hermes Desktop 客户端）即会自动展示封面图、截图画廊与完整 README 文档。
+5. **官方收录后再打永久 Tag**：
+   仅在官方 Catalog PR **正式合并收录后**，对所钉死的精确 40 位 commit SHA 打附注 tag 并推送远端：
+   ```bash
+   git tag -a <plugin-name>-vX.Y.Z <pinned-sha> -m "<Plugin Title> vX.Y.Z"
+   git push origin <plugin-name>-vX.Y.Z
+   ```
+6. **关联 Tag 发布 GitHub Release（面向用户的更新说明）**：
+   tag 推送完成后，立即基于 `<plugin-name>-vX.Y.Z` 发布对应的 GitHub Release，用于沉淀可追溯的版本更新说明：
+   - **关联已收录 Tag**：Release 必须绑定到刚刚推送的 `<plugin-name>-vX.Y.Z`，不可自动生成未收录版本的临时 tag。
+   - **面向用户撰写变更说明**：按「核心新功能 / 体验优化 / 问题修复 / 升级与安装说明」等结构，用用户可感知的语言描述功能变化与使用场景（避免直接粘贴内部重构或零碎 commit 列表）。
+   - **辅以 UI 截图说明**：对涉及界面或交互变化的版本，嵌入对应的脱敏 UI 截图（优先引用同一 `<pinned-sha>` 下的 `https://raw.githubusercontent.com/j9kkk/hermes-plugins/<pinned-sha>/<plugin-name>/assets/screenshots/...` 或 Release 附件图片）直观展示更新效果。
+
+> **Git Tag、GitHub Release 与分支历史约束**：
+> - **未获官方 Market 收录的版本不打 tag、不发 Release**，确保仓库 Tag / Release 与官方已收录版本一一对应，避免提前打 tag 导致与最终收录 commit 产生偏差。
+> - **保护已收录 SHA 可达性**：官方安装执行 `git fetch --depth 1 origin <sha>`，封面与截图亦通过 `raw.githubusercontent.com/.../<sha>/...` 访问。`main` 分支必须保持纯前向提交（**禁止对已推送历史 `rebase` / `reset --hard` + `force push`**），且**禁止删除或重指已收录版本的 tag**；特性分支在合入 `main` 后删除则不受影响。
 
 ---
 

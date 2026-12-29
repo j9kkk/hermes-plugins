@@ -22,6 +22,10 @@
    - `image`、`screenshots`、`docs_url` 使用 GitHub 原始地址，提交官方 PR 前运行 `scripts/gen-catalog-entry.py` 自动绑定精确 40 位 commit SHA。
 7. **禁止提交敏感数据或运行产物**：禁止提交真实 token、私密路径、SQLite 数据文件、`.env`、`__pycache__/`、`node_modules/`、二进制可执行文件。
 8. **源码与本机运维脚本边界**：对齐官方 `hermes-official-plugins` 范式，带 UI 的插件可将可读源码（如 `ui-src/`）、纯构建脚本（如 `scripts/build-ui.mjs`）和 `package.json` 与构建产物放在插件目录内同 commit 提交，便于官方审计复现；但本机热更新、软链安装、SSH 同步、发版推送等运维脚本必须放在根仓库 `scripts/dev/`，**严禁放入 `<plugin-name>/`**（避免被装入用户目录或触发官方 Admission Rule #3 / #7 / #9 安全扫描告警）。
+9. **Git Tag、GitHub Release 与分支历史约束**：
+   - **仅官方收录后打 Tag**：只有当版本被 **Hermes 官方 Market（`NousResearch/hermes-agent/plugin-catalog`）正式合并收录**后，才对该收录的精确 commit SHA 打永久附注 tag（`<plugin-name>-vX.Y.Z`）并推送远端；**未获官方收录的版本一律不打 tag、不发 Release**。
+   - **打 Tag 后同步发布 GitHub Release**：tag 推送完成后，立即基于该 tag 发布对应的 GitHub Release 以保留版本更新说明——内容需**站在最终用户视角**清晰描述新增能力、交互体验变化、问题修复与升级注意事项（避免直接堆砌内部 commit 记录），并**辅以脱敏 UI 截图**直观展示核心界面与交互变化。
+   - **已收录历史不可变**：`main` 分支保持纯前向追加，**严禁对已推送历史执行 `rebase` / `reset --hard` + `force push`**；已收录版本的 tag **严禁删除或强制移动**，确保官方目录钉死的 40 位 SHA 始终可达、不被 GitHub GC 回收（特性分支在合入前可自由 rebase，合入 `main` 后删除不影响用户安装）。
 
 ## 新增插件检查清单
 
@@ -59,4 +63,12 @@ node --test <plugin-name>/tests/ui/*.test.mjs
 python3 scripts/gen-catalog-entry.py <plugin-name> --out /tmp/<plugin-name>.yaml
 ```
 
-5. GitHub Actions（`.github/workflows/validate.yml`）会在每次 Push / PR 时自动发现所有顶层插件并运行上述全部校验。
+5. **待官方 Catalog PR 正式合并收录后**，再对该收录 commit 打永久附注 tag，并立即关联该 tag 发布 GitHub Release（以用户视角说明功能与体验变化，并附脱敏 UI 截图；未收录前不打 tag、不发 Release）：
+
+```bash
+git tag -a <plugin-name>-vX.Y.Z <pinned-sha> -m "<Plugin Title> vX.Y.Z"
+git push origin <plugin-name>-vX.Y.Z
+# 随后基于 <plugin-name>-vX.Y.Z 发布 GitHub Release（含面向用户的更新说明与 UI 截图）
+```
+
+6. GitHub Actions（`.github/workflows/validate.yml`）会在每次 Push / PR 时自动发现所有顶层插件并运行上述全部校验。
