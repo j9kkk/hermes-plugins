@@ -971,11 +971,13 @@ class PricingEngine:
         fallback_total_tokens: int = 0,
         skip_reload: bool = False,
     ) -> dict[str, Any]:
-        """Compute token cost using Hermes's normalized 5-bucket contract.
+        """Compute token cost using Hermes's canonical 4-bucket contract.
 
-        Hermes stores ``input_tokens``, ``output_tokens``, ``cache_read_tokens``,
-        ``cache_write_tokens``, and ``reasoning_tokens`` as disjoint buckets
-        (``reasoning_tokens`` is billed at the output rate without double-counting).
+        Hermes stores ``input_tokens`` (uncached input), ``output_tokens``
+        (total completion tokens, which already includes ``reasoning_tokens``
+        as an informational subset), ``cache_read_tokens``, and
+        ``cache_write_tokens`` as disjoint buckets. ``reasoning_tokens`` is
+        never added on top of ``output_tokens`` during billing.
         """
         r = self.resolve_rate(
             model,
@@ -1007,16 +1009,15 @@ class PricingEngine:
         outp = max(0.0, safe_float(output_tokens, 0.0))
         cr = max(0.0, safe_float(cache_read_tokens, 0.0))
         cw = max(0.0, safe_float(cache_write_tokens, 0.0))
-        reas = max(0.0, safe_float(reasoning_tokens, 0.0))
         fb = max(0.0, safe_float(fallback_total_tokens, 0.0))
 
-        if inp == 0 and outp == 0 and cr == 0 and cw == 0 and reas == 0 and fb > 0:
+        if inp == 0 and outp == 0 and cr == 0 and cw == 0 and fb > 0:
             inp = round(fb * 0.8)
             outp = max(0.0, fb - inp)
 
         raw_cost = (
             inp * r["input"]
-            + (outp + reas) * r["output"]
+            + outp * r["output"]
             + cr * r["cacheRead"]
             + cw * r["cacheWrite"]
         ) / 1_000_000.0

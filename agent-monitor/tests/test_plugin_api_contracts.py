@@ -238,6 +238,16 @@ def test_split_build_meta_settings_shape_conflict_409_pagination_and_shutdown(
     pg2 = client.get("/costs/sessions?limit=2&offset=2").json()
     assert pg2["total"] == 3 and len(pg2["sessions"]) == 1 and pg2["hasMore"] is False
 
+    # Contract: /sessions/{id} forwards optional filter params (scope='filtered' + allTime + totalConnectorCalls)
+    first_sid = pg1["sessions"][0]["sessionId"]
+    det_all = client.get(f"/sessions/{first_sid}?profile=hermes:default").json()
+    assert det_all["scope"] == "all"
+    assert "totalConnectorCalls" in det_all
+    det_scoped = client.get(f"/sessions/{first_sid}?profile=hermes:default&range=24h").json()
+    assert det_scoped["scope"] == "filtered"
+    assert "allTime" in det_scoped
+    assert det_scoped["totalApiCalls"] == det_all["totalApiCalls"]
+
     # Non-mutating /query: cached dict inside store._hud_cache does not contain response-injected approvalMode
     q1 = client.get("/query").json()
     assert "approvalMode" in q1

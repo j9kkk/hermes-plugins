@@ -20,20 +20,28 @@ def build_session_cost_graph(
     filtered_usage: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Build per-session cost map and O(S+E) memoized delegation subtree collector."""
+    sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
     by_sid_agent: dict[tuple[str, str], dict[str, Any]] = {}
     for r in filtered_usage:
         sid = r["sessionId"]
         if not sid:
             continue
+        prof = str(r.get("profile") or "")
         key = (sid, r["agent"])
         cur = by_sid_agent.get(key)
         if cur is None:
+            srec = sessions_by_prof_sid.get((prof, sid))
+            clean_title = (
+                str(srec.get("title") or "")
+                if srec is not None and srec.get("title")
+                else str(r.get("title") or sid)
+            )
             cur = {
                 "sessionId": sid,
                 "agent": r["agent"],
-                "profile": r["profile"],
+                "profile": prof,
                 "workspace": r["workspace"],
-                "title": r["title"],
+                "title": clean_title,
                 "channel": r["channel"],
                 "firstTs": r["ts"],
                 "lastTs": r["ts"],
@@ -51,6 +59,8 @@ def build_session_cost_graph(
                 "_modelSet": set(),
             }
             by_sid_agent[key] = cur
+        if r.get("recordKind") == "main" and cur["title"].startswith("[aux:"):
+            cur["title"] = str(r.get("title") or cur["title"])
         if r["ts"] < cur["firstTs"]:
             cur["firstTs"] = r["ts"]
         if r["ts"] > cur["lastTs"]:
@@ -72,13 +82,22 @@ def build_session_cost_graph(
                 cur["models"].append(m_name)
 
     by_session_id: dict[str, list[dict[str, Any]]] = {}
+    by_prof_sid: dict[tuple[str, str], dict[str, Any]] = {}
     for entry in by_sid_agent.values():
         entry.pop("_modelSet", None)
         by_session_id.setdefault(entry["sessionId"], []).append(entry)
+        by_prof_sid[(str(entry["profile"]), entry["sessionId"])] = entry
 
     children_by_parent = snap["childrenByParent"]
     sessions_by_sid = snap["sessionsBySid"]
+    children_by_prof_sid: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for (p_name, s_id), srec in sessions_by_prof_sid.items():
+        psid = str(srec.get("parentSessionId") or "")
+        if psid and psid != s_id and (p_name, psid) in sessions_by_prof_sid:
+            children_by_prof_sid.setdefault((p_name, psid), []).append((p_name, s_id))
+
     subtree_cache: dict[str, frozenset[str]] = {}
+    prof_subtree_cache: dict[tuple[str, str], frozenset[tuple[str, str]]] = {}
 
     def _subtree_of_one(node: str, active: set[str]) -> tuple[frozenset[str], bool]:
         hit = subtree_cache.get(node)
@@ -103,6 +122,29 @@ def build_session_cost_graph(
             subtree_cache[node] = frozen
         return frozen, saw_cycle
 
+    def _prof_subtree_of_one(node: tuple[str, str], active: set[tuple[str, str]]) -> tuple[frozenset[tuple[str, str]], bool]:
+        hit = prof_subtree_cache.get(node)
+        if hit is not None:
+            return hit, False
+        if node in active:
+            return frozenset(), True
+        active.add(node)
+        acc: set[tuple[str, str]] = {node}
+        saw_cycle = False
+        for ch in children_by_prof_sid.get(node, ()):
+            if ch in active:
+                saw_cycle = True
+                continue
+            ch_set, ch_cyc = _prof_subtree_of_one(ch, active)
+            acc.update(ch_set)
+            if ch_cyc:
+                saw_cycle = True
+        active.remove(node)
+        frozen = frozenset(acc)
+        if not saw_cycle:
+            prof_subtree_cache[node] = frozen
+        return frozen, saw_cycle
+
     def collect_subtree_sids(seed_sids: Any) -> set[str]:
         visited: set[str] = set()
         for s in seed_sids:
@@ -112,11 +154,24 @@ def build_session_cost_graph(
             visited.update(sub)
         return visited
 
+    def collect_subtree_prof_sids(seed_keys: Any) -> set[tuple[str, str]]:
+        visited: set[tuple[str, str]] = set()
+        for pk in seed_keys:
+            if not pk or not pk[1] or pk in visited:
+                continue
+            sub, _ = _prof_subtree_of_one(pk, set())
+            visited.update(sub)
+        return visited
+
     return {
         "bySessionId": by_session_id,
+        "byProfSid": by_prof_sid,
         "childrenByParent": children_by_parent,
+        "childrenByProfSid": children_by_prof_sid,
         "metaBySid": sessions_by_sid,
+        "metaByProfSid": sessions_by_prof_sid,
         "collectSubtreeSids": collect_subtree_sids,
+        "collectSubtreeProfSids": collect_subtree_prof_sids,
     }
 
 
@@ -174,10 +229,34 @@ def compute_kanban_chains_full(
         store._lru_put(store._query_cache, cache_key, empty_res, MAX_QUERY_CACHE)
         return empty_res
 
+    by_session_id = graph["bySessionId"]
+    by_prof_sid = graph["byProfSid"]
+    meta_by_prof_sid = graph["metaByProfSid"]
+    collect_subtree_prof_sids = graph["collectSubtreeProfSids"]
+    profiles_by_sid: dict[str, list[str]] = {}
+    for prof_k, sid_k in meta_by_prof_sid:
+        profiles_by_sid.setdefault(sid_k, []).append(prof_k)
+    for prof_k, sid_k in by_prof_sid:
+        if prof_k not in profiles_by_sid.get(sid_k, ()):
+            profiles_by_sid.setdefault(sid_k, []).append(prof_k)
+
+    def _resolve_seed_prof_sids(sid: str, prof_hint: str = "") -> set[tuple[str, str]]:
+        if not sid:
+            return set()
+        ph = str(prof_hint or "").strip()
+        if ph and ((ph, sid) in by_prof_sid or (ph, sid) in meta_by_prof_sid):
+            return {(ph, sid)}
+        profs = profiles_by_sid.get(sid) or []
+        if len(profs) == 1:
+            return {(profs[0], sid)}
+        if ph:
+            return {(ph, sid)}
+        return {(p, sid) for p in profs}
+
     task_map: dict[tuple[str, str], dict[str, Any]] = {}
     for t in k_tasks:
         td = dict(t)
-        td["seedSessions"] = {t["session_id"]} if t["session_id"] else set()
+        td["seedSessions"] = _resolve_seed_prof_sids(t["session_id"], t.get("assignee") or "") if t["session_id"] else set()
         td["runs"] = []
         td["children"] = []
         td["parents"] = []
@@ -188,16 +267,16 @@ def compute_kanban_chains_full(
         if t is None:
             continue
         if r["session_id"]:
-            t["seedSessions"].add(r["session_id"])
+            t["seedSessions"].update(_resolve_seed_prof_sids(r["session_id"], r.get("profile") or t.get("assignee") or ""))
         t["runs"].append(r)
 
-    for sid, meta in graph["metaBySid"].items():
+    for (prof_k, sid), meta in meta_by_prof_sid.items():
         wp = str(meta.get("workspacePath") or "").replace("\\", "/")
         m = KANBAN_TASK_WS_RE.search(wp)
         if m:
             t = task_map.get((m.group(1).lower(), m.group(2)))
             if t is not None:
-                t["seedSessions"].add(sid)
+                t["seedSessions"].add((prof_k, sid))
 
     for l in snap["kanbanLinks"]:
         p = task_map.get((l["board"], l["parent_id"]))
@@ -206,54 +285,53 @@ def compute_kanban_chains_full(
             p["children"].append(c)
             c["parents"].append(p)
 
-    by_session_id = graph["bySessionId"]
-    collect_subtree_sids = graph["collectSubtreeSids"]
-
-    def aggregate_sessions(sid_set: set[str], share_counts: Optional[dict[str, int]] = None) -> dict[str, Any]:
+    def aggregate_sessions(
+        prof_sid_set: set[tuple[str, str]],
+        share_counts: Optional[dict[tuple[str, str], int]] = None,
+    ) -> dict[str, Any]:
         cost_usd = 0.0
         cache_savings_usd = 0.0
-        tokens = 0
-        api_calls = 0
+        tokens_f = 0.0
+        api_calls_f = 0.0
         by_role_raw: dict[str, float] = {}
         by_model_raw: dict[str, float] = {}
         session_details: list[dict[str, Any]] = []
 
-        for sid in sid_set:
-            entries = by_session_id.get(sid)
-            if not entries:
+        for pk in prof_sid_set:
+            e = by_prof_sid.get(pk)
+            if e is None:
                 continue
-            div = max(1, share_counts.get(sid, 1)) if share_counts else 1
-            for e in entries:
-                c = e["costUsd"] / div
-                sav = e["cacheSavingsUsd"] / div
-                tok = round(e["tokens"] / div)
-                calls = round(e["apiCalls"] / div) if e["apiCalls"] > 0 else 0
-                cost_usd += c
-                cache_savings_usd += sav
-                tokens += tok
-                api_calls += calls
-                by_role_raw[e["profile"]] = by_role_raw.get(e["profile"], 0.0) + c
-                for m_name, m_cost in e["modelCosts"].items():
-                    by_model_raw[m_name] = by_model_raw.get(m_name, 0.0) + (m_cost / div)
-                session_details.append(
-                    {
-                        "sessionId": e["sessionId"],
-                        "profile": e["profile"],
-                        "costUsd": round(c, 4),
-                        "tokens": tok,
-                        "apiCalls": calls,
-                        "sharedBy": div if div > 1 else 0,
-                        "models": e["models"],
-                        "title": e["title"],
-                    }
-                )
+            div = max(1, share_counts.get(pk, 1)) if share_counts else 1
+            c = e["costUsd"] / div
+            sav = e["cacheSavingsUsd"] / div
+            tok_part = e["tokens"] / div
+            calls_part = e["apiCalls"] / div if e["apiCalls"] > 0 else 0.0
+            cost_usd += c
+            cache_savings_usd += sav
+            tokens_f += tok_part
+            api_calls_f += calls_part
+            by_role_raw[e["profile"]] = by_role_raw.get(e["profile"], 0.0) + c
+            for m_name, m_cost in e["modelCosts"].items():
+                by_model_raw[m_name] = by_model_raw.get(m_name, 0.0) + (m_cost / div)
+            session_details.append(
+                {
+                    "sessionId": e["sessionId"],
+                    "profile": e["profile"],
+                    "costUsd": round(c, 4),
+                    "tokens": round(tok_part),
+                    "apiCalls": round(calls_part) if e["apiCalls"] > 0 else 0,
+                    "sharedBy": div if div > 1 else 0,
+                    "models": e["models"],
+                    "title": e["title"],
+                }
+            )
 
         session_details.sort(key=lambda item: item["costUsd"], reverse=True)
         return {
             "costUsd": round(cost_usd, 4),
             "cacheSavingsUsd": round(cache_savings_usd, 4),
-            "tokens": tokens,
-            "apiCalls": api_calls,
+            "tokens": round(tokens_f),
+            "apiCalls": round(api_calls_f),
             "sessionCount": len(session_details),
             "byRole": {k: round(v, 4) for k, v in by_role_raw.items()},
             "byModel": {k: round(v, 4) for k, v in by_model_raw.items()},
@@ -303,7 +381,7 @@ def compute_kanban_chains_full(
     def _chain_matches_query(
         root_node: dict[str, Any],
         desc_tasks: list[dict[str, Any]],
-        chain_sids: set[str],
+        chain_sids: set[tuple[str, str]],
     ) -> bool:
         if not needle:
             return True
@@ -317,37 +395,38 @@ def compute_kanban_chains_full(
         for d in desc_tasks:
             if needle in str(d["title"]).lower() or needle in str(d["task_id"]).lower():
                 return True
-        for sid in chain_sids:
-            if needle in sid.lower():
+        for pk in chain_sids:
+            if needle in pk[1].lower():
                 return True
-            for e in by_session_id.get(sid, ()):
+            e = by_prof_sid.get(pk)
+            if e is not None:
                 hay = f"{e['title']} {e['workspace']} {e['profile']} {' '.join(e['models'])}".lower()
                 if needle in hay:
                     return True
         return False
 
     matched_items: list[dict[str, Any]] = []
-    sid_share_counts: dict[str, int] = {}
-    global_seen_sids: set[str] = set()
+    sid_share_counts: dict[tuple[str, str], int] = {}
+    global_seen_sids: set[tuple[str, str]] = set()
 
     for root, desc_tasks in root_traversals:
-        root_self_sids = collect_subtree_sids(root["seedSessions"])
+        root_self_sids = collect_subtree_prof_sids(root["seedSessions"])
         chain_sids = set(root_self_sids)
-        child_sids_list: list[tuple[dict[str, Any], set[str]]] = []
+        child_sids_list: list[tuple[dict[str, Any], set[tuple[str, str]]]] = []
         for child in desc_tasks:
-            c_sids = collect_subtree_sids(child["seedSessions"])
+            c_sids = collect_subtree_prof_sids(child["seedSessions"])
             child_sids_list.append((child, c_sids))
             chain_sids.update(c_sids)
 
-        if not any(s in by_session_id for s in chain_sids):
+        if not any(pk in by_prof_sid for pk in chain_sids):
             continue
         if not _chain_matches_query(root, desc_tasks, chain_sids):
             continue
 
-        for s in chain_sids:
-            if s in by_session_id:
-                sid_share_counts[s] = sid_share_counts.get(s, 0) + 1
-                global_seen_sids.add(s)
+        for pk in chain_sids:
+            if pk in by_prof_sid:
+                sid_share_counts[pk] = sid_share_counts.get(pk, 0) + 1
+                global_seen_sids.add(pk)
 
         matched_items.append(
             {
@@ -359,7 +438,7 @@ def compute_kanban_chains_full(
             }
         )
 
-    chains_with_sids: list[tuple[dict[str, Any], set[str]]] = []
+    chains_with_sids: list[tuple[dict[str, Any], set[tuple[str, str]]]] = []
     node_badges: dict[tuple[str, str], dict[str, Any]] = {}
 
     for item in matched_items:
@@ -376,7 +455,7 @@ def compute_kanban_chains_full(
             if c_desc:
                 c_tree_sids = set(c_self_sids)
                 for gd in c_desc:
-                    c_tree_sids.update(collect_subtree_sids(gd["seedSessions"]))
+                    c_tree_sids.update(collect_subtree_prof_sids(gd["seedSessions"]))
                 c_tree_stats = aggregate_sessions(c_tree_sids, sid_share_counts)
             else:
                 c_tree_stats = c_stats

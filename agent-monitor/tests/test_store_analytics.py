@@ -342,3 +342,226 @@ def test_deep_delegation_memoization_tz_offset_and_hud_concurrent_non_mutation(t
         assert errors == []
     finally:
         store.close()
+
+
+def test_t2_hud_session_cards_scoped_detail_aux_title_and_cross_profile_isolation(tmp_path: Path):
+    """T2 AC:
+    1. LIVE TASKS aggregates main + aux rows per (profile, sessionId) into 1 card with clean title.
+    2. get_session_detail with same filter matches LIVE TASKS card exactly, while returning allTime + windowClipped
+       and true totalConnectorCalls (105 total vs 80 capped rows).
+    3. Newest [aux:prompt_suggestion] row never hijacks session title in HUD, Sessions, Traces, or Diagnostics.
+    4. Cross-profile identical sessionId under include_all_profiles=True never merges in Pulse/Badges/HUD/Summary/Projects.
+    5. Narrow HUD model filter scopes tool calls and zero-tool short window does not fabricate from sessions.tool_call_count.
+    """
+    hh = tmp_path / "hermes_root"
+    dd = tmp_path / "am_data"
+    worker_dir = hh / "profiles" / "worker"
+    hh.mkdir(parents=True)
+    worker_dir.mkdir(parents=True)
+    dd.mkdir(parents=True)
+
+    now = time.time()
+    # Root (default) profile DB
+    conn = sqlite3.connect(str(hh / "state.db"))
+    conn.executescript(
+        """
+        CREATE TABLE sessions (
+            id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, model TEXT,
+            billing_provider TEXT, billing_base_url TEXT, title TEXT,
+            started_at REAL, ended_at REAL, last_activity_at REAL,
+            message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            cwd TEXT, git_repo_root TEXT, project_id TEXT,
+            estimated_cost_usd REAL, actual_cost_usd REAL
+        );
+        CREATE TABLE session_model_usage (
+            session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+            billing_mode TEXT, task TEXT, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            estimated_cost_usd REAL, actual_cost_usd REAL,
+            first_seen REAL, last_seen REAL
+        );
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT,
+            tool_name TEXT, timestamp REAL, effect_disposition TEXT
+        );
+        """
+    )
+    # Session 1 (ppt-sess): main loop at now-30, aux:vision at now-20, aux:prompt_suggestion (NEWEST at now-5 -> must NOT hijack title!),
+    # plus aux:title_generation at now-3600 (OUTSIDE 15m live window!). Also 105 tool messages!
+    conn.execute(
+        """INSERT INTO sessions VALUES (
+            'ppt-sess', '', 'local', 'gemini-4-neon', 'custom', 'https://proxy.example/v1',
+            '整理年终总结PPT和汇报素材', ?, NULL, ?, 69, 32, 90,
+            400000, 100000, 1000000, 0, 30000, '/home/user', '', '', 0, 0
+        )""",
+        (now - 3600, now - 5),
+    )
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'ppt-sess', 'gemini-4-neon', 'custom', 'https://proxy.example/v1', '', '',
+            90, 400000, 100000, 1000000, 0, 30000, 0, 0, ?, ?
+        )""",
+        (now - 3600, now - 30),
+    )
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'ppt-sess', 'agy-cli/gemini-4-neon', 'custom', 'https://proxy.example/v1/', '', 'vision',
+            30, 300000, 80000, 0, 0, 40000, 0, 0, ?, ?
+        )""",
+        (now - 200, now - 20),
+    )
+    # Newest row is aux:prompt_suggestion (ts = now - 5) -> would previously hijack title!
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'ppt-sess', 'gemini-4-neon', 'custom', 'https://proxy.example/v1', '', 'prompt_suggestion',
+            5, 10000, 1000, 50000, 0, 900, 0, 0, ?, ?
+        )""",
+        (now - 200, now - 5),
+    )
+    # Old aux row outside 15m live window (now - 3600)
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'ppt-sess', 'deepseek-v4.1-flash', 'sg-cpa', 'https://proxy.example/v1/', '', 'title_generation',
+            1, 100000, 10000, 0, 0, 5000, 0, 0, ?, ?
+        )""",
+        (now - 3600, now - 3600),
+    )
+    for i in range(105):
+        conn.execute(
+            "INSERT INTO messages (session_id, role, tool_name, timestamp, effect_disposition) VALUES (?, 'tool', ?, ?, ?)",
+            ("ppt-sess", "terminal" if i % 2 == 0 else "vision_analyze", now - 3000 + i, "error" if i == 104 else ""),
+        )
+
+    # Session 2 ('dup-sid') in default profile (with 0 tool messages in 15m window despite sessions.tool_call_count=9)
+    conn.execute(
+        """INSERT INTO sessions VALUES (
+            'dup-sid', '', 'cli', 'deepseek-v3', 'deepseek', '',
+            'Default Profile Dup', ?, NULL, ?, 4, 9, 2,
+            100000, 10000, 0, 0, 0, '/work/alpha', '/work/alpha', '', 0, 0
+        )""",
+        (now - 60, now - 10),
+    )
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'dup-sid', 'deepseek-v3', 'deepseek', '', '', '',
+            2, 100000, 10000, 0, 0, 0, 0, 0, ?, ?
+        )""",
+        (now - 60, now - 10),
+    )
+    conn.commit()
+    conn.close()
+
+    # Worker profile DB with IDENTICAL sessionId 'dup-sid'
+    wconn = sqlite3.connect(str(worker_dir / "state.db"))
+    wconn.executescript(
+        """
+        CREATE TABLE sessions (
+            id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, model TEXT,
+            billing_provider TEXT, billing_base_url TEXT, title TEXT,
+            started_at REAL, ended_at REAL, last_activity_at REAL,
+            message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            cwd TEXT, git_repo_root TEXT, project_id TEXT,
+            estimated_cost_usd REAL, actual_cost_usd REAL
+        );
+        CREATE TABLE session_model_usage (
+            session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+            billing_mode TEXT, task TEXT, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            estimated_cost_usd REAL, actual_cost_usd REAL,
+            first_seen REAL, last_seen REAL
+        );
+        """
+    )
+    wconn.execute(
+        """INSERT INTO sessions VALUES (
+            'dup-sid', '', 'cli', 'gpt-5', 'openai', '',
+            'Worker Profile Dup', ?, NULL, ?, 4, 0, 3,
+            200000, 50000, 0, 0, 0, '/work/alpha', '/work/alpha', '', 0, 0
+        )""",
+        (now - 50, now - 8),
+    )
+    wconn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'dup-sid', 'gpt-5', 'openai', '', '', '',
+            3, 200000, 50000, 0, 0, 0, 0, 0, ?, ?
+        )""",
+        (now - 50, now - 8),
+    )
+    wconn.commit()
+    wconn.close()
+
+    store = TelemetryStore(dd, hermes_home=hh, include_all_profiles=True)
+    try:
+        # 1. LIVE TASKS aggregates ppt-sess (3 in-window rows) into 1 session card with clean title
+        hud_live = store.query({"range": "live"})
+        ppt_cards = [t for t in hud_live["tasks"] if t["sessionId"] == "ppt-sess"]
+        assert len(ppt_cards) == 1
+        card = ppt_cards[0]
+        assert card["recordKind"] == "session"
+        assert card["title"] == "整理年终总结PPT和汇报素材"  # NOT [aux:prompt_suggestion]!
+        assert card["apiCalls"] == 90 + 30 + 5
+        assert card["mainCalls"] == 90
+        assert card["auxCalls"] == 35
+        assert card["windowClipped"] is True
+        assert card["allTimeApiCalls"] == 126
+        assert card["allTimeCostUsd"] > card["costUsd"]
+
+        # Fallback trace uses clean session title too (never [aux:...])
+        assert all("[aux:" not in tr_item["message"] for tr_item in hud_live["traces"])
+
+        # 2. Scoped get_session_detail matches LIVE TASKS card EXACTLY, while allTime has full lifecycle & true tool count 105
+        det_live = store.get_session_detail("ppt-sess", profile="hermes:default", raw_filters={"range": "live"})
+        assert det_live is not None
+        assert det_live["scope"] == "filtered"
+        assert det_live["windowClipped"] is True
+        assert det_live["totalApiCalls"] == card["apiCalls"]
+        assert det_live["totalTokens"] == card["tokens"]
+        assert det_live["totalCostUsd"] == round(card["costUsd"], 4)
+        assert det_live["allTime"]["totalApiCalls"] == 126
+        assert det_live["allTime"]["totalCostUsd"] == round(card["allTimeCostUsd"], 4)
+        assert len(det_live["connectorCalls"]) == 80
+        assert det_live["totalConnectorCalls"] == 105
+
+        # Unfiltered get_session_detail defaults to all-time
+        det_all = store.get_session_detail("ppt-sess", profile="hermes:default")
+        assert det_all is not None
+        assert det_all["scope"] == "all"
+        assert det_all["windowClipped"] is False
+        assert det_all["totalApiCalls"] == 126
+        assert det_all["totalConnectorCalls"] == 105
+
+        # 3. Cost -> Sessions & Diagnostics use clean session title (not [aux:prompt_suggestion])
+        sc = store.get_session_costs({"range": "24h"})
+        ppt_sc = next(s for s in sc["sessions"] if s["sessionId"] == "ppt-sess")
+        assert ppt_sc["title"] == "整理年终总结PPT和汇报素材"
+        diag = store.get_cost_diagnostics({"range": "24h"})
+        assert diag["categories"]["longSession"]["worstTarget"]["title"] == "整理年终总结PPT和汇报素材"
+
+        # 4. Cross-profile identical 'dup-sid' never merges in HUD/Summary/Pulse/Badges/Projects
+        assert hud_live["kpis"]["activeSessions"] == 3  # ppt-sess + (default, dup-sid) + (worker, dup-sid)
+        cs = store.get_cost_summary({"range": "24h"})
+        assert cs["totals"]["sessions"] == 3
+        assert cs["filters"]["bucketMs"] >= 10_000
+        pulse = store.get_live_pulse(session_id="dup-sid")
+        assert pulse["today"]["activeSessions"] == 3
+        # Active profile is 'default', so focused status-bar session ONLY counts default's 2 calls (NOT worker's +3 calls!)
+        assert pulse["session"]["apiCalls"] == 2
+        assert pulse["session"]["model"] == "deepseek-v3"
+        badges = store.get_session_row_badges()
+        assert badges["sessions"]["dup-sid"]["apiCalls"] == 2  # active_profile='default' only!
+        proj = store.get_project_costs({"range": "24h"})
+        alpha_p = next(p for p in proj["projects"] if p["project"] == "alpha")
+        assert alpha_p["sessions"] == 2
+
+        # 5. Narrow model filter scopes HUD tool calls & zero-tool short window does NOT fabricate from tool_call_count=9
+        hud_ds = store.query({"range": "live", "model": "deepseek-v3"})
+        assert hud_ds["kpis"]["activeApps"] == 0
+        assert hud_ds["funnel"]["toolsPerCall"] == 0.0
+    finally:
+        store.close()

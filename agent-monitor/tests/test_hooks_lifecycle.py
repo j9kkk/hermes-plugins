@@ -93,6 +93,17 @@ def test_extract_shell_command_and_tool_result_heuristics(hooks_mod: Any) -> Non
 
 
 def test_extract_tokens_avoids_reasoning_double_count(hooks_mod: Any) -> None:
+    # Hermes canonical payload without explicit total_tokens: output_tokens already includes reasoning_tokens
+    tok_canonical = hooks_mod._extract_tokens({
+        "input_tokens": 1000,
+        "output_tokens": 500,
+        "cache_read_tokens": 200,
+        "cache_write_tokens": 50,
+        "reasoning_tokens": 300,
+    })
+    assert tok_canonical["total"] == 1750
+    assert tok_canonical["reasoning"] == 300
+
     # Provider whose output_tokens (500) already includes reasoning_tokens (300), total_tokens = 1500
     tok = hooks_mod._extract_tokens({
         "input_tokens": 1000,
@@ -101,7 +112,8 @@ def test_extract_tokens_avoids_reasoning_double_count(hooks_mod: Any) -> None:
         "total_tokens": 1500,
     })
     assert tok["total"] == 1500
-    # Provider whose output_tokens excludes reasoning_tokens (total = 1800)
+
+    # Legacy provider whose output_tokens excludes reasoning_tokens (explicit total = 1800)
     tok2 = hooks_mod._extract_tokens({
         "input_tokens": 1000,
         "output_tokens": 500,
@@ -109,6 +121,10 @@ def test_extract_tokens_avoids_reasoning_double_count(hooks_mod: Any) -> None:
         "total_tokens": 1800,
     })
     assert tok2["total"] == 1800
+
+    # Total-only fallback payload
+    tok_fb = hooks_mod._extract_tokens({"total_tokens": 900})
+    assert tok_fb["total"] == 900
 
 
 def test_pre_tool_call_observe_and_block_modes(hooks_mod: Any, tmp_path: Path) -> None:

@@ -13,6 +13,7 @@ from .analytics_common import (
 from .projects import canonicalize_project_key
 from .sqlite_utils import discover_kanban_board_sources
 from .workflow_attribution import (
+    COST_UNIT_SCALE,
     build_attribution_ledger,
     summarize_run_cost,
     summarize_task_costs,
@@ -44,7 +45,7 @@ def is_low_cache_session(input_tokens: int, cache_read_tokens: int, cache_write_
 
 
 def _units_to_usd(units: int) -> float:
-    return round(units / 10_000.0, 4)
+    return round(units / float(COST_UNIT_SCALE), 4)
 
 
 def _share_pct(part_units: int, total_units: int) -> Optional[float]:
@@ -119,6 +120,7 @@ def _aggregate_workflow_metrics(
     window_from: Optional[int] = None,
     window_to: Optional[int] = None,
     allowed_usage_ids: Optional[set[str]] = None,
+    has_narrow_filter: bool = False,
 ) -> dict[str, Any]:
     """Aggregate mutually-exclusive breakdown, diagnostics, coverage, and evidence across a workflow's unique tasks."""
     skey = wf["sourceKey"]
@@ -183,17 +185,18 @@ def _aggregate_workflow_metrics(
             window_from=window_from,
             window_to=window_to,
             allowed_usage_ids=allowed_usage_ids,
+            has_narrow_filter=has_narrow_filter,
         )
         if st["inFilterWindow"]:
             any_in_window = True
         window_run_count += int(st.get("windowRunCount") or 0)
         for k, v in st["breakdownUnits"].items():
             bd_units[k] += int(v)
-        post_rej_units += round(float(st["diagnostics"]["postRejectionUsd"]) * 10_000)
-        fail_rework_units += round(float(st["diagnostics"]["failureDuringReworkUsd"]) * 10_000)
+        post_rej_units += int(st["diagnostics"].get("postRejectionUnits", round(float(st["diagnostics"]["postRejectionUsd"]) * COST_UNIT_SCALE)))
+        fail_rework_units += int(st["diagnostics"].get("failureDuringReworkUnits", round(float(st["diagnostics"]["failureDuringReworkUsd"]) * COST_UNIT_SCALE)))
         total_tokens += int(st["tokens"])
         total_calls += int(st["apiCalls"])
-        total_savings_units += round(float(st["cacheSavingsUsd"]) * 10_000)
+        total_savings_units += int(st.get("cacheSavingsUnits", round(float(st["cacheSavingsUsd"]) * COST_UNIT_SCALE)))
         active_duration_ms += int(st["activeDurationMs"])
         cov = st["coverage"]
         total_runs += cov["totalRuns"]
@@ -337,11 +340,12 @@ def get_cost_diagnostics(
     allowed_obj_ids: set[int] = set()
     usage_units_by_oid: dict[int, int] = {}
     session_agg: dict[tuple[str, str], dict[str, Any]] = {}
+    sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
 
     for u in filtered_rows:
         oid = id(u)
         allowed_obj_ids.add(oid)
-        u_units = round(float(u.get("costUsd") or 0.0) * 10_000)
+        u_units = round(float(u.get("costUsd") or 0.0) * COST_UNIT_SCALE)
         usage_units_by_oid[oid] = u_units
         total_cost_units += u_units
 
@@ -350,10 +354,16 @@ def get_cost_diagnostics(
             continue
         sa = session_agg.get(ps_key)
         if sa is None:
+            srec = sessions_by_prof_sid.get(ps_key)
+            clean_title = (
+                str(srec.get("title") or "")
+                if srec is not None and srec.get("title")
+                else str(u.get("title") or ps_key[1])
+            )
             sa = {
                 "profile": ps_key[0],
                 "sessionId": ps_key[1],
-                "title": str(u.get("title") or ps_key[1]),
+                "title": clean_title,
                 "channel": str(u.get("channel") or "cli").lower(),
                 "workspace": str(u.get("workspace") or ""),
                 "apiCalls": 0,
@@ -365,6 +375,8 @@ def get_cost_diagnostics(
                 "usageOids": [],
             }
             session_agg[ps_key] = sa
+        if u.get("recordKind") == "main" and sa["title"].startswith("[aux:"):
+            sa["title"] = str(u.get("title") or sa["title"])
         sa["apiCalls"] += int(u.get("apiCalls") or 0)
         sa["tokens"] += int(u.get("tokens") or 0)
         sa["inputTokens"] += int(u.get("inputTokens") or 0)
@@ -411,6 +423,9 @@ def get_cost_diagnostics(
     cron_excl_sessions: set[tuple[str, str]] = set()
     cron_excl_units_by_oid: dict[int, int] = {}
 
+    has_narrow_filter = bool(
+        filters["agent"] or filters["provider"] or filters["model"] or filters["status"]
+    )
     for rk, rf in run_facts.items():
         if rf["attributionStatus"] == "profile_excluded":
             continue
@@ -429,7 +444,8 @@ def get_cost_diagnostics(
         stage = rf["workStage"]
         wf_keys_for_task = wfs_by_task.get(tkey) or ()
         run_in_window = False
-        for alloc in rf.get("allocations") or ():
+        allocs = rf.get("allocations") or ()
+        for alloc in allocs:
             u_obj = alloc["usage"]
             oid = id(u_obj)
             if oid not in allowed_obj_ids:
@@ -466,6 +482,15 @@ def get_cost_diagnostics(
                 anomaly_task_keys.add(tkey)
                 for wfk in wf_keys_for_task:
                     anomaly_units_by_wf[wfk] = anomaly_units_by_wf.get(wfk, 0) + cu
+
+        # Also count 0-usage failed/blocked/rejection runs whose timestamp falls in window when no narrow usage filter is active
+        if not run_in_window and not allocs and not has_narrow_filter and not filters["q"]:
+            r_start = int(rf.get("startedAt") or 0)
+            r_end = int(rf.get("endedAt") or r_start)
+            if r_start > 0 and r_end >= filters["from"] and r_start <= filters["to"]:
+                run_in_window = True
+                if res_ax in ("failure", "blocked"):
+                    anomaly_task_keys.add(tkey)
 
         if run_in_window:
             if rf["isRejection"]:
@@ -510,8 +535,9 @@ def get_cost_diagnostics(
             window_from=filters["from"],
             window_to=filters["to"],
             allowed_usage_ids=allowed_ids_all_wf,
+            has_narrow_filter=has_narrow_filter,
         )
-        if not m_all["inFilterWindow"] and m_all["totalCostUnits"] == 0 and filters["range"] != "all":
+        if not m_all["inFilterWindow"] and m_all["totalCostUnits"] == 0 and (filters["range"] != "all" or has_narrow_filter):
             continue
         ev = m_all["evidence"]
         if ev == "full":
@@ -829,6 +855,9 @@ def get_workflows(
     usage_filters_no_q = {**filters, "q": ""}
     filtered_no_q = filter_usage(snap["usageRecords"], usage_filters_no_q)
     allowed_ids = {str(r["id"]) for r in filtered_no_q}
+    has_narrow_filter = bool(
+        filters["agent"] or filters["provider"] or filters["model"] or filters["status"]
+    )
     needle = filters["q"].lower()
 
     items: list[dict[str, Any]] = []
@@ -837,6 +866,7 @@ def get_workflows(
     none_chains = 0
     scoped_iso_profiles: set[str] = set()
     scoped_ext_labels: set[str] = set()
+    total_wf_cost_units = 0
 
     for wf in ledger["workflows"]:
         if not _workflow_matches_workspace(wf, filters["workspace"], project_aliases):
@@ -850,8 +880,9 @@ def get_workflows(
             window_from=filters["from"],
             window_to=filters["to"],
             allowed_usage_ids=allowed_ids,
+            has_narrow_filter=has_narrow_filter,
         )
-        if not win_m["inFilterWindow"] and win_m["totalCostUnits"] == 0 and filters["range"] != "all":
+        if not win_m["inFilterWindow"] and win_m["totalCostUnits"] == 0 and (filters["range"] != "all" or has_narrow_filter):
             continue
 
         life_m = (
@@ -870,6 +901,7 @@ def get_workflows(
             none_chains += 1
         scoped_iso_profiles.update(win_m.get("isolationExcludedProfiles") or ())
         scoped_ext_labels.update(win_m.get("externalExcludedLabels") or ())
+        total_wf_cost_units += int(win_m["totalCostUnits"])
 
         comparable_life_runs = max(0, life_m["runCount"] - int(life_m.get("unwindowableExcludedRuns") or 0))
         window_truncated = (
@@ -937,7 +969,6 @@ def get_workflows(
         )
 
     total = len(items)
-    total_wf_cost_units = sum(round(float(x["totalCostUsd"]) * 10_000) for x in items)
     total_wf_tasks = sum(int(x["taskCount"]) for x in items)
     total_wf_rejections = sum(int(x["rejectionCount"]) for x in items)
     bundle = {
@@ -1025,6 +1056,9 @@ def get_workflow_detail(
     usage_filters_no_q = {**filters, "q": ""}
     filtered_no_q = filter_usage(snap["usageRecords"], usage_filters_no_q)
     allowed_ids = {str(r["id"]) for r in filtered_no_q}
+    has_narrow_filter = bool(
+        filters["agent"] or filters["provider"] or filters["model"] or filters["status"]
+    )
 
     life_m = _aggregate_workflow_metrics(target_wf, task_facts)
     win_m = _aggregate_workflow_metrics(
@@ -1033,6 +1067,7 @@ def get_workflow_detail(
         window_from=filters["from"],
         window_to=filters["to"],
         allowed_usage_ids=allowed_ids,
+        has_narrow_filter=has_narrow_filter,
     )
 
     root_tf = task_facts.get((skey, target_wf["rootTaskId"])) or {}
@@ -1058,6 +1093,7 @@ def get_workflow_detail(
             window_from=filters["from"],
             window_to=filters["to"],
             allowed_usage_ids=allowed_ids,
+            has_narrow_filter=has_narrow_filter,
         )
 
         runs_out: list[dict[str, Any]] = []
@@ -1069,6 +1105,7 @@ def get_workflow_detail(
                     window_from=filters["from"],
                     window_to=filters["to"],
                     allowed_usage_ids=allowed_ids,
+                    has_narrow_filter=has_narrow_filter,
                 )
                 is_excl = rf["attributionStatus"] == "profile_excluded"
                 runs_out.append(

@@ -614,3 +614,298 @@ def test_default_fx_is_7_and_builtin_fx_follows_default_across_load_and_import(t
     eng_synced = PricingEngine(synced_dir)
     assert eng_synced.get_fx_rate() == 6.68
     assert eng_synced.get_config()["fxMeta"]["source"] == "frankfurter"
+
+
+def test_four_bucket_reasoning_subset_billing_and_raw_reader_contract(tmp_path: Path):
+    """T1 AC: reasoning_tokens is a subset of output_tokens (no double-billing or total inflation),
+    reasoning > output flags reasoningAnomaly without fabricating tokens, aux rows never inherit
+    main-loop route, and cost_status='included' / confirmed actual / hermes_estimate map cleanly."""
+    import sqlite3
+    import time
+
+    from dashboard.agent_monitor_core.raw_reader import RawHermesReader
+
+    data_dir = tmp_path / "data"
+    hermes_home = tmp_path / "hermes"
+    hermes_home.mkdir()
+    engine = PricingEngine(data_dir)
+
+    # 1. PricingEngine.calculate_cost: reasoning_tokens must NOT be added to output_tokens
+    # gemini-4-neon rates: input=$3, output=$15, cacheRead=$0.15, cacheWrite=$3
+    c1 = engine.calculate_cost(
+        model="gemini-4-neon",
+        input_tokens=400_000,
+        output_tokens=100_000,
+        cache_read_tokens=1_000_000,
+        cache_write_tokens=50_000,
+        reasoning_tokens=60_000,
+    )
+    # Expected: (0.4*3 + 0.1*15 + 1.0*0.15 + 0.05*3) = 1.2 + 1.5 + 0.15 + 0.15 = 3.00 USD
+    assert c1["matched"] is True
+    assert c1["costUsd"] == pytest.approx(3.0, abs=1e-6)
+    # Cache savings: 1.0M * (3.0 - 0.15) = 2.85 USD
+    assert c1["cacheSavingsUsd"] == pytest.approx(2.85, abs=1e-6)
+
+    # reasoning > output still strictly bills stored output_tokens (no fabrication)
+    c_anom = engine.calculate_cost(
+        model="gemini-4-neon",
+        input_tokens=0,
+        output_tokens=10_000,
+        reasoning_tokens=40_000,
+    )
+    assert c_anom["costUsd"] == pytest.approx(0.15, abs=1e-6)
+
+    # Zero 4-bucket fallback_total_tokens still splits 80/20 even if reasoning_tokens is non-zero
+    c_fb = engine.calculate_cost(
+        model="gemini-4-neon",
+        input_tokens=0,
+        output_tokens=0,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+        reasoning_tokens=5_000,
+        fallback_total_tokens=100_000,
+    )
+    # 80k * $3/1M + 20k * $15/1M = 0.24 + 0.30 = 0.54 USD
+    assert c_fb["costUsd"] == pytest.approx(0.54, abs=1e-6)
+
+    # 2. RawHermesReader contract across all pricing sources, aux route isolation, and reasoningAnomaly
+    now_s = time.time()
+    db_path = hermes_home / "state.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE sessions (
+            id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, display_name TEXT,
+            title TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+            billing_mode TEXT, started_at REAL, ended_at REAL, last_activity_at REAL,
+            end_reason TEXT, message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER, cwd TEXT,
+            git_repo_root TEXT, git_branch TEXT, estimated_cost_usd REAL,
+            actual_cost_usd REAL, cost_status TEXT, cost_source TEXT, project_id TEXT
+        );
+        CREATE TABLE session_model_usage (
+            session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+            billing_mode TEXT, task TEXT, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            estimated_cost_usd REAL, actual_cost_usd REAL,
+            cost_status TEXT, cost_source TEXT, first_seen REAL, last_seen REAL
+        );
+        """
+    )
+    conn.execute(
+        """INSERT INTO sessions VALUES (
+            'sess-t1', '', 'local', '', 'Main Session', 'gemini-4-neon', 'custom',
+            'https://proxy.example/v1', '', ?, NULL, ?, '', 10, 2, 10,
+            400000, 100000, 1000000, 50000, 60000, '/home/user', '', '', 0.0, 0.0, 'unknown', 'none', ''
+        )""",
+        (now_s - 60, now_s),
+    )
+    # Main catalog row with cache_write + reasoning
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1', 'gemini-4-neon', 'custom', 'https://proxy.example/v1', '', '', 10,
+            400000, 100000, 1000000, 50000, 60000, 0.0, 0.0, 'unknown', 'none', ?, ?
+        )""",
+        (now_s - 60, now_s),
+    )
+    # Aux row with missing model/route: MUST NOT inherit main loop's gemini-4-neon / custom / proxy url
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1', '', '', '', '', 'vision', 2,
+            10000, 2000, 0, 0, 1000, 0.0, 0.0, '', '', ?, ?
+        )""",
+        (now_s - 50, now_s - 50),
+    )
+    # Subscription-included row: cost_status='included' must be $0 and costPriced=True, pricingSource='included'
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1', 'gemini-4-neon', 'nous', '', 'subscription_included', 'compression', 1,
+            50000, 5000, 0, 0, 2000, 0.0, 0.0, 'included', 'none', ?, ?
+        )""",
+        (now_s - 40, now_s - 40),
+    )
+    # Legacy anomaly row (reasoning > output): strictly bills output, flags reasoningAnomaly=True
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1', 'gemini-4-neon', 'custom', 'https://proxy.example/v1', '', 'approval', 1,
+            1000, 10000, 0, 0, 40000, 0.0, 0.0, 'unknown', 'none', ?, ?
+        )""",
+        (now_s - 30, now_s - 30),
+    )
+    # Uncatalogued model with positive actual_cost_usd: pricingSource='actual', costPriced=True, pricingMatched=False
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1', 'vendor/mystery-paid-model', 'openrouter', '', '', 'title_generation', 1,
+            1000, 500, 0, 0, 100, 0.0, 0.0123, 'actual', 'provider_cost_api', ?, ?
+        )""",
+        (now_s - 20, now_s - 20),
+    )
+    # Uncatalogued model with positive estimated_cost_usd only: pricingSource='hermes_estimate', costPriced=True
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1', 'vendor/mystery-est-model', 'openrouter', '', '', 'side_question', 1,
+            2000, 500, 0, 0, 0, 0.0045, 0.0, 'estimated', 'official_docs_snapshot', ?, ?
+        )""",
+        (now_s - 10, now_s - 10),
+    )
+    # Confirmed $0 actual cost (provider free tier): must NOT fabricate cache savings or catalog price
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1', 'gemini-4-neon', 'openrouter', '', '', 'free_tier_task', 1,
+            10000, 2000, 50000, 0, 500, 0.0, 0.0, 'actual', 'provider_cost_api', ?, ?
+        )""",
+        (now_s - 5, now_s - 5),
+    )
+    # Session-fallback row with billing_mode='subscription_included' (no SMU row)
+    conn.execute(
+        """INSERT INTO sessions VALUES (
+            'sess-t1-fallback-incl', '', 'local', '', 'Included Fallback', 'gemini-4-neon', 'nous',
+            '', 'subscription_included', ?, NULL, ?, '', 2, 0, 2,
+            20000, 5000, 0, 0, 2000, '/home/user', '', '', 0.0, 0.0, '', '', ''
+        )""",
+        (now_s - 15, now_s - 15),
+    )
+    # Mid-session billing-mode switch: session row holds subscription_included + included,
+    # while the same session has BOTH a subscription_included main SMU row AND a pay-as-you-go (billing_mode='')
+    # main SMU row + a local Ollama row + an included row with positive overage actual_cost_usd +
+    # a corrupt NULL actual_cost_usd row with cost_status='actual'.
+    conn.execute(
+        """INSERT INTO sessions VALUES (
+            'sess-t1-switch', '', 'local', '', 'Switched Route Session', 'gemini-4-neon', 'nous',
+            'http://127.0.0.1:11434/v1', 'subscription_included', ?, NULL, ?, '', 8, 0, 8,
+            100000, 20000, 0, 0, 0, '/home/user', '', '', 0.0, 0.0, 'included', 'none', ''
+        )""",
+        (now_s - 25, now_s - 1),
+    )
+    # 1) Included main SMU row
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1-switch', 'gemini-4-neon', 'nous', '', 'subscription_included', '', 3,
+            50000, 10000, 0, 0, 0, 0.0, 0.0, 'included', 'none', ?, ?
+        )""",
+        (now_s - 25, now_s - 20),
+    )
+    # 2) Pay-as-you-go main SMU row (same model & provider, billing_mode='', billing_base_url='', cost_status=''):
+    #    MUST NOT inherit sessions.billing_mode='subscription_included', sessions.cost_status='included',
+    #    or sessions.billing_base_url='http://127.0.0.1:11434/v1', and MUST get a distinct rec_id!
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1-switch', 'gemini-4-neon', 'nous', '', '', '', 2,
+            100000, 10000, 0, 0, 0, 0.0, 0.0, '', '', ?, ?
+        )""",
+        (now_s - 18, now_s - 10),
+    )
+    # 3) Local Ollama row: pricingSource='local', costPriced=True, costUsd=0.0
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1-switch', 'qwen3:32b', 'ollama', 'http://127.0.0.1:11434/v1', '', '', 1,
+            30000, 5000, 0, 0, 0, 0.0, 0.0, 'unknown', 'none', ?, ?
+        )""",
+        (now_s - 9, now_s - 9),
+    )
+    # 4) Included row WITH positive overage actual_cost_usd > 0 -> must take actual
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1-switch', 'gemini-4-neon', 'nous', '', 'subscription_included', 'overage_task', 1,
+            20000, 2000, 0, 0, 0, 0.0, 0.42, 'included', 'provider_cost_api', ?, ?
+        )""",
+        (now_s - 8, now_s - 8),
+    )
+    # 5) Corrupt NULL actual_cost_usd with cost_status='actual': MUST NOT be treated as confirmed $0 actual
+    conn.execute(
+        """INSERT INTO session_model_usage VALUES (
+            'sess-t1-switch', 'gemini-4-neon', 'openrouter', '', '', 'null_actual_task', 1,
+            100000, 0, 0, 0, 0, 0.0, NULL, 'actual', 'provider_cost_api', ?, ?
+        )""",
+        (now_s - 7, now_s - 7),
+    )
+    conn.commit()
+    conn.close()
+
+    reader = RawHermesReader(hermes_home, engine)
+    snap = reader.get_snapshot(include_all_profiles=False)
+    by_key = {(r["sessionId"], r["taskTag"]): r for r in snap["usageRecords"] if r["sessionId"] != "sess-t1-switch"}
+
+    main_r = by_key[("sess-t1", "")]
+    assert main_r["tokens"] == 400_000 + 100_000 + 1_000_000 + 50_000  # 1,550,000 (NO +60,000 reasoning)
+    assert main_r["costUsd"] == pytest.approx(3.0, abs=1e-6)
+    assert main_r["pricingSource"] == "catalog"
+    assert main_r["costPriced"] is True
+    assert main_r["reasoningAnomaly"] is False
+
+    aux_unknown = by_key[("sess-t1", "vision")]
+    assert aux_unknown["model"] == "unknown"
+    assert aux_unknown["billingProvider"] == ""
+    assert aux_unknown["billingBaseUrl"] == ""
+    assert aux_unknown["tokens"] == 12_000
+    assert aux_unknown["costUsd"] == 0.0
+    assert aux_unknown["pricingSource"] == "unpriced"
+    assert aux_unknown["costPriced"] is False
+
+    incl = by_key[("sess-t1", "compression")]
+    assert incl["costUsd"] == 0.0
+    assert incl["pricingSource"] == "included"
+    assert incl["costPriced"] is True
+
+    anom = by_key[("sess-t1", "approval")]
+    assert anom["tokens"] == 11_000  # 1000 + 10000, NOT +40000
+    assert anom["reasoningAnomaly"] is True
+    assert anom["costUsd"] == pytest.approx((1000 * 3.0 + 10000 * 15.0) / 1_000_000.0, abs=1e-6)
+
+    paid = by_key[("sess-t1", "title_generation")]
+    assert paid["costUsd"] == pytest.approx(0.0123, abs=1e-6)
+    assert paid["pricingMatched"] is False
+    assert paid["pricingSource"] == "actual"
+    assert paid["costPriced"] is True
+
+    est = by_key[("sess-t1", "side_question")]
+    assert est["costUsd"] == pytest.approx(0.0045, abs=1e-6)
+    assert est["pricingMatched"] is False
+    assert est["pricingSource"] == "hermes_estimate"
+    assert est["costPriced"] is True
+
+    free_actual = by_key[("sess-t1", "free_tier_task")]
+    assert free_actual["costUsd"] == 0.0
+    assert free_actual["cacheSavingsUsd"] == 0.0
+    assert free_actual["pricingSource"] == "actual"
+    assert free_actual["costPriced"] is True
+
+    fb_incl = by_key[("sess-t1-fallback-incl", "")]
+    assert fb_incl["costUsd"] == 0.0
+    assert fb_incl["pricingSource"] == "included"
+    assert fb_incl["costPriced"] is True
+    assert fb_incl["tokens"] == 25_000
+
+    # Verify switched-route session: all 5 SMU rows kept distinct IDs and accurate pricingSources
+    sw_rows = [r for r in snap["usageRecords"] if r["sessionId"] == "sess-t1-switch"]
+    assert len(sw_rows) == 5
+    assert len({r["id"] for r in sw_rows}) == 5  # zero PK rec_id collisions!
+
+    sw_main_rows = [r for r in sw_rows if r["taskTag"] == "" and r["model"] == "gemini-4-neon"]
+    assert len(sw_main_rows) == 2
+    by_src = {r["pricingSource"]: r for r in sw_main_rows}
+    assert set(by_src.keys()) == {"included", "catalog"}
+    assert by_src["included"]["costUsd"] == 0.0
+    assert by_src["included"]["costPriced"] is True
+    # Pay-as-you-go row: 100k*$3 + 10k*$15 = $0.45 (not zeroed by sessions.billing_mode or localhost URL!)
+    assert by_src["catalog"]["costUsd"] == pytest.approx(0.45, abs=1e-6)
+    assert by_src["catalog"]["billingBaseUrl"] == ""
+    assert by_src["catalog"]["costPriced"] is True
+
+    sw_local = next(r for r in sw_rows if r["model"] == "qwen3:32b")
+    assert sw_local["provider"] == "LOCAL"
+    assert sw_local["pricingSource"] == "local"
+    assert sw_local["costPriced"] is True
+    assert sw_local["costUsd"] == 0.0
+
+    sw_overage = next(r for r in sw_rows if r["taskTag"] == "overage_task")
+    assert sw_overage["pricingSource"] == "actual"
+    assert sw_overage["costUsd"] == pytest.approx(0.42, abs=1e-6)
+    assert sw_overage["costPriced"] is True
+
+    sw_null_actual = next(r for r in sw_rows if r["taskTag"] == "null_actual_task")
+    # NULL actual_cost_usd must NOT trigger confirmed $0 actual; falls through to catalog ($0.30)
+    assert sw_null_actual["pricingSource"] == "catalog"
+    assert sw_null_actual["costUsd"] == pytest.approx(0.30, abs=1e-6)

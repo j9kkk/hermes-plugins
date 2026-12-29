@@ -20,6 +20,7 @@ from .diagnostics_analytics import (
 )
 from .kanban_analytics import build_session_cost_graph, compute_kanban_chains_full
 from .projects import canonicalize_project_key
+from .workflow_attribution import COST_UNIT_SCALE
 
 
 def get_pricing_usage_stats(
@@ -72,7 +73,7 @@ def get_pricing_usage_stats(
             if ts > entry["lastUsedTs"]:
                 entry["lastUsedTs"] = ts
 
-            if not r.get("pricingMatched", True):
+            if not r.get("pricingMatched", True) and r.get("pricingSource") not in ("local", "included"):
                 um = unmatched_map.get(canonical)
                 if um is None:
                     um = {
@@ -80,6 +81,8 @@ def get_pricing_usage_stats(
                         "rawModels": set(),
                         "provider": provider,
                         "billingProviders": set(),
+                        "pricingSources": set(),
+                        "costPriced": False,
                         "calls": 0,
                         "tokens": 0,
                         "lastUsedTs": 0,
@@ -89,6 +92,10 @@ def get_pricing_usage_stats(
                     um["rawModels"].add(raw_model)
                 if bp:
                     um["billingProviders"].add(bp)
+                ps = str(r.get("pricingSource") or "unpriced")
+                um["pricingSources"].add(ps)
+                if r.get("costPriced", False):
+                    um["costPriced"] = True
                 um["calls"] += calls
                 um["tokens"] += tokens
                 if ts > um["lastUsedTs"]:
@@ -103,6 +110,8 @@ def get_pricing_usage_stats(
             "rawModels": sorted(v["rawModels"])[:5],
             "provider": v["provider"],
             "billingProviders": sorted(v["billingProviders"]),
+            "pricingSources": sorted(v["pricingSources"]),
+            "costPriced": bool(v["costPriced"]),
             "calls": v["calls"],
             "tokens": v["tokens"],
             "lastUsedTs": v["lastUsedTs"],
@@ -242,11 +251,32 @@ def _resolve_strict_profile(requested: str, available_profiles: set[str]) -> Opt
     return None
 
 
+def _summarize_session_detail_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    ordered = sorted(rows, key=lambda r: r["ts"], reverse=True)
+    pricing_sources = sorted({str(r.get("pricingSource") or "catalog") for r in ordered})
+    return {
+        "totalTaskRows": len(ordered),
+        "totalApiCalls": sum(r["apiCalls"] for r in ordered),
+        "totalTokens": sum(r["tokens"] for r in ordered),
+        "totalInputTokens": sum(r["inputTokens"] for r in ordered),
+        "totalOutputTokens": sum(r["outputTokens"] for r in ordered),
+        "totalCacheReadTokens": sum(r["cacheReadTokens"] for r in ordered),
+        "totalCacheWriteTokens": sum(r["cacheWriteTokens"] for r in ordered),
+        "totalReasoningTokens": sum(r["reasoningTokens"] for r in ordered),
+        "reasoningAnomalyCount": sum(1 for r in ordered if r.get("reasoningAnomaly")),
+        "pricingSources": pricing_sources,
+        "totalCostUsd": round(sum(r["costUsd"] for r in ordered), 4),
+        "totalCacheSavingsUsd": round(sum(r["cacheSavingsUsd"] for r in ordered), 4),
+        "tasks": ordered[:60],
+    }
+
+
 def get_session_detail(
     store: Any,
     session_id: str,
     *,
     profile: Optional[str] = None,
+    raw_filters: Optional[dict[str, Any]] = None,
     project_aliases: Optional[dict[str, str]] = None,
     ignored_workspaces: Optional[list[str]] = None,
     include_all_profiles: Optional[bool] = None,
@@ -269,56 +299,81 @@ def get_session_detail(
         if not resolved_prof:
             return None
 
-        rows = [
+        all_rows = [
             r
             for r in snap["usageRecords"]
             if r["sessionId"] == session_id and str(r.get("profile") or "") == resolved_prof
         ]
         srec = sessions_by_prof_sid.get((resolved_prof, session_id))
-        if not rows and srec is None:
+        if not all_rows and srec is None:
             return None
         resolved_profile = resolved_prof
-        conn_calls = store.reader.query_session_tools(
+        conn_calls, total_conn_calls = store.reader.query_session_tools(
             snap,
             session_id,
             limit=80,
             profile=resolved_prof,
             exact_profile=True,
+            return_total=True,
         )
     else:
-        rows = [r for r in snap["usageRecords"] if r["sessionId"] == session_id]
+        all_rows = [r for r in snap["usageRecords"] if r["sessionId"] == session_id]
         srec = snap["sessionsBySid"].get(session_id)
-        if not rows and srec is None:
+        if not all_rows and srec is None:
             return None
         resolved_profile = (
             str(srec.get("profile") or "")
             if srec is not None
-            else (str(rows[0].get("profile") or "") if rows else "")
+            else (str(all_rows[0].get("profile") or "") if all_rows else "")
         )
-        conn_calls = store.reader.query_session_tools(
+        conn_calls, total_conn_calls = store.reader.query_session_tools(
             snap,
             session_id,
             limit=80,
             profile=None,
+            return_total=True,
         )
 
-    rows.sort(key=lambda r: r["ts"], reverse=True)
-    return {
+    all_summary = _summarize_session_detail_rows(all_rows)
+    has_scope = bool(
+        raw_filters
+        and any(
+            str(raw_filters.get(k) or "").strip()
+            for k in ("range", "from", "to", "workspace", "agent", "provider", "model", "status", "q")
+        )
+    )
+    applied_filters: Optional[dict[str, Any]] = None
+    if has_scope:
+        applied_filters = resolve_filters(raw_filters, "all", snap["bounds"])
+        scoped_rows = filter_usage(all_rows, applied_filters)
+        primary_summary = _summarize_session_detail_rows(scoped_rows)
+        scope_kind = "filtered"
+        window_clipped = len(scoped_rows) < len(all_rows)
+    else:
+        primary_summary = all_summary
+        scope_kind = "all"
+        window_clipped = False
+
+    clean_title = (
+        str(srec.get("title") or "")
+        if srec is not None and srec.get("title")
+        else (str(all_rows[0].get("title") or session_id) if all_rows else session_id)
+    )
+
+    out: dict[str, Any] = {
         "sessionId": session_id,
         "profile": resolved_profile,
-        "totalTaskRows": len(rows),
-        "totalApiCalls": sum(r["apiCalls"] for r in rows),
-        "totalTokens": sum(r["tokens"] for r in rows),
-        "totalInputTokens": sum(r["inputTokens"] for r in rows),
-        "totalOutputTokens": sum(r["outputTokens"] for r in rows),
-        "totalCacheReadTokens": sum(r["cacheReadTokens"] for r in rows),
-        "totalCacheWriteTokens": sum(r["cacheWriteTokens"] for r in rows),
-        "totalReasoningTokens": sum(r["reasoningTokens"] for r in rows),
-        "totalCostUsd": round(sum(r["costUsd"] for r in rows), 4),
-        "totalCacheSavingsUsd": round(sum(r["cacheSavingsUsd"] for r in rows), 4),
-        "tasks": rows[:60],
+        "title": clean_title,
+        "scope": scope_kind,
+        "windowClipped": window_clipped,
+        **primary_summary,
+        "allTime": all_summary,
         "connectorCalls": conn_calls,
+        "totalConnectorCalls": total_conn_calls,
     }
+    if applied_filters is not None:
+        out["appliedFilters"] = applied_filters
+    return out
 
 
 def build_profile_rows(
@@ -378,7 +433,13 @@ def build_profile_rows(
 
         m_key = r["canonicalModel"] or r["model"]
         mc = model_cost_by_agent.setdefault(ag, {})
-        mc[m_key] = mc.get(m_key, 0.0) + r["costUsd"]
+        prev_m = mc.get(m_key)
+        if prev_m is None:
+            mc[m_key] = [r["costUsd"], r["tokens"], r["apiCalls"]]
+        else:
+            prev_m[0] += r["costUsd"]
+            prev_m[1] += r["tokens"]
+            prev_m[2] += r["apiCalls"]
 
     total_cost_usd = sum(v["costUsd"] for v in by_agent.values())
     out: list[dict[str, Any]] = []
@@ -388,7 +449,7 @@ def build_profile_rows(
         tokens = v["tokens"]
         sess_cnt = len(v["sessions"])
         mc = model_cost_by_agent.get(ag) or {}
-        top_model = max(mc.items(), key=lambda kv: kv[1])[0] if mc else "-"
+        top_model = max(mc.items(), key=lambda kv: (kv[1][0], kv[1][1], kv[1][2]))[0] if mc else "-"
         p_list = list((proj_stats_by_agent.get(ag) or {}).values())
         p_list.sort(key=lambda x: (x["costUsd"], x["calls"]), reverse=True)
         top_projects = [
@@ -466,7 +527,7 @@ def get_cost_summary(
         for i in range(actual_bucket_count)
     ]
 
-    sessions_set: set[str] = set()
+    sessions_set: set[tuple[str, str]] = set()
     total_api_calls = 0
     total_tokens = 0
     inp_tok = out_tok = cr_tok = cw_tok = reas_tok = 0
@@ -474,10 +535,11 @@ def get_cost_summary(
     total_sav = 0.0
     priced_tokens = 0
     by_model_map: dict[tuple[str, str], dict[str, Any]] = {}
+    pricing_sources_seen: set[str] = set()
 
     for r in rows:
         if r["sessionId"]:
-            sessions_set.add(r["sessionId"])
+            sessions_set.add((str(r.get("profile") or ""), r["sessionId"]))
         total_api_calls += r["apiCalls"]
         total_tokens += r["tokens"]
         inp_tok += r["inputTokens"]
@@ -487,7 +549,9 @@ def get_cost_summary(
         reas_tok += r["reasoningTokens"]
         total_cost += r["costUsd"]
         total_sav += r["cacheSavingsUsd"]
-        if r.get("pricingMatched") or r["costUsd"] > 0:
+        if r.get("pricingSource"):
+            pricing_sources_seen.add(str(r["pricingSource"]))
+        if r.get("costPriced", bool(r.get("pricingMatched") or r["costUsd"] > 0)):
             priced_tokens += r["tokens"]
 
         bidx = max(0, min(actual_bucket_count - 1, int((r["ts"] - filters["from"]) / bucket_ms)))
@@ -537,10 +601,10 @@ def get_cost_summary(
     total_cache_savings_usd = round(total_sav, 4)
     sess_cnt = len(sessions_set)
     days = max(1.0 / 24.0, span_ms / 86_400_000.0)
-    priced_coverage_pct = round((priced_tokens / total_tokens) * 100.0, 1) if total_tokens > 0 else 100.0
+    priced_coverage_pct = round((priced_tokens / total_tokens) * 100.0, 1) if total_tokens > 0 else None
 
     result = {
-        "filters": filters,
+        "filters": {**filters, "bucketMs": bucket_ms},
         "usdToCny": store.pricing.get_fx_rate(),
         "totals": {
             "totalCostUsd": total_cost_usd,
@@ -556,6 +620,7 @@ def get_cost_summary(
             "cacheWriteTokens": cw_tok,
             "reasoningTokens": reas_tok,
             "pricedCoveragePct": priced_coverage_pct,
+            "pricingSources": sorted(pricing_sources_seen),
         },
         "series": series,
         "byModel": by_model,
@@ -640,18 +705,19 @@ def get_project_costs(
     proj_meta = snap["projectMetaMap"]
 
     by_proj: dict[str, dict[str, Any]] = {}
-    proj_sid_cost: dict[str, dict[str, float]] = {}
-    model_cost_by_proj: dict[str, dict[str, float]] = {}
-    unassigned_sids: set[str] = set()
+    proj_sid_cost: dict[str, dict[tuple[str, str], float]] = {}
+    model_cost_by_proj: dict[str, dict[str, list[Any]]] = {}
+    unassigned_sids: set[tuple[str, str]] = set()
     unassigned_calls = 0
     unassigned_tokens = 0
     unassigned_cost = 0.0
 
     for r in rows:
         proj = r["project"]
+        ps_key = (str(r.get("profile") or ""), str(r.get("sessionId") or ""))
         if not proj:
-            if r["sessionId"]:
-                unassigned_sids.add(r["sessionId"])
+            if ps_key[1]:
+                unassigned_sids.add(ps_key)
             unassigned_calls += r["apiCalls"]
             unassigned_tokens += r["tokens"]
             unassigned_cost += r["costUsd"]
@@ -674,10 +740,10 @@ def get_project_costs(
                 "lastTs": r["ts"],
             },
         )
-        if r["sessionId"]:
-            cur["sessions"].add(r["sessionId"])
+        if ps_key[1]:
+            cur["sessions"].add(ps_key)
             sc = proj_sid_cost.setdefault(proj, {})
-            sc[r["sessionId"]] = sc.get(r["sessionId"], 0.0) + r["costUsd"]
+            sc[ps_key] = sc.get(ps_key, 0.0) + r["costUsd"]
         cur["profiles"].add(r["profile"])
         cur["apiCalls"] += r["apiCalls"]
         cur["tokens"] += r["tokens"]
@@ -693,7 +759,13 @@ def get_project_costs(
 
         m_key = r["canonicalModel"] or r["model"]
         mc = model_cost_by_proj.setdefault(proj, {})
-        mc[m_key] = mc.get(m_key, 0.0) + r["costUsd"]
+        prev_m = mc.get(m_key)
+        if prev_m is None:
+            mc[m_key] = [r["costUsd"], r["tokens"], r["apiCalls"]]
+        else:
+            prev_m[0] += r["costUsd"]
+            prev_m[1] += r["tokens"]
+            prev_m[2] += r["apiCalls"]
 
     kanban_data = compute_kanban_chains_full(
         store,
@@ -723,14 +795,14 @@ def get_project_costs(
         cost_usd = round(raw_proj_cost, 4)
         kb = kb_by_proj.get(p_key) or {"taskCount": 0, "chainCount": 0, "totalChainCostUsd": 0.0, "sids": set()}
         sc_map = proj_sid_cost.get(p_key) or {}
-        kanban_in_proj = sum(sc_map.get(sid, 0.0) for sid in kb["sids"] if sid in sc_map)
+        kanban_in_proj = sum(sc_map.get(pk, 0.0) for pk in kb["sids"] if pk in sc_map)
         kanban_cost_usd = round(kanban_in_proj, 4)
         kanban_ext_usd = round(max(0.0, float(kb["totalChainCostUsd"]) - kanban_in_proj), 4)
         direct_cost_usd = round(max(0.0, raw_proj_cost - kanban_in_proj), 4)
         profiles = sorted(v["profiles"])
         tokens = v["tokens"]
         mc = model_cost_by_proj.get(p_key) or {}
-        top_model = max(mc.items(), key=lambda kv: kv[1])[0] if mc else "-"
+        top_model = max(mc.items(), key=lambda kv: (kv[1][0], kv[1][1], kv[1][2]))[0] if mc else "-"
         projects.append(
             {
                 "project": p_key,
@@ -899,7 +971,7 @@ def get_session_costs(
         for r in rows:
             pk = (str(r.get("profile") or ""), str(r.get("sessionId") or ""))
             if pk[1]:
-                cost_units_by_prof_sid[pk] = cost_units_by_prof_sid.get(pk, 0) + round(float(r.get("costUsd") or 0.0) * 10_000)
+                cost_units_by_prof_sid[pk] = cost_units_by_prof_sid.get(pk, 0) + round(float(r.get("costUsd") or 0.0) * COST_UNIT_SCALE)
 
         def _collect_prof_subtree(prof_name: str, root_sid: str) -> list[tuple[str, str]]:
             start = (prof_name, root_sid)
@@ -927,7 +999,7 @@ def get_session_costs(
                 by_prof_sid[(str(e["profile"]), sid)] = e
 
         for (prof, sid), e in by_prof_sid.items():
-            direct_cost_units = cost_units_by_prof_sid.get((prof, sid), round(float(e["costUsd"]) * 10_000))
+            direct_cost_units = cost_units_by_prof_sid.get((prof, sid), round(float(e["costUsd"]) * COST_UNIT_SCALE))
             direct_savings_usd = e["cacheSavingsUsd"]
             direct_tokens = e["tokens"]
             direct_input = e["inputTokens"]
@@ -965,7 +1037,7 @@ def get_session_costs(
                     continue
                 if sub_key != (prof, sid):
                     active_subagents += 1
-                tree_cost_units += cost_units_by_prof_sid.get(sub_key, round(float(se["costUsd"]) * 10_000))
+                tree_cost_units += cost_units_by_prof_sid.get(sub_key, round(float(se["costUsd"]) * COST_UNIT_SCALE))
 
             sessions.append(
                 {
@@ -987,8 +1059,8 @@ def get_session_costs(
                         else None
                     ),
                     "hints": hints,
-                    "directCostUsd": round(direct_cost_units / 10_000.0, 4),
-                    "treeCostUsd": round(tree_cost_units / 10_000.0, 4),
+                    "directCostUsd": round(direct_cost_units / float(COST_UNIT_SCALE), 4),
+                    "treeCostUsd": round(tree_cost_units / float(COST_UNIT_SCALE), 4),
                     "cacheSavingsUsd": round(direct_savings_usd, 4),
                     "subagentCount": active_subagents,
                     "models": model_set,

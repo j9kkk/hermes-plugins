@@ -792,11 +792,15 @@ def _extract_tokens(usage: Any) -> dict[str, int]:
     cache_total = cache_r + cache_w
     base_sum = uncached_input + output + cache_total
     explicit_total = max(0, safe_int(usage.get("total_tokens"), 0))
-    if explicit_total > 0 and base_sum <= explicit_total < (base_sum + reasoning):
-        # Provider's output_tokens already includes reasoning_tokens; avoid double-counting.
+    if explicit_total > 0 and reasoning > 0 and explicit_total >= (base_sum + reasoning):
+        # Legacy provider/hook payload whose output_tokens excluded reasoning_tokens
+        # (proved by explicit total_tokens >= base_sum + reasoning).
         total = explicit_total
+    elif explicit_total > 0:
+        total = max(explicit_total, base_sum)
     else:
-        total = max(explicit_total, base_sum + reasoning)
+        # Hermes canonical contract: output_tokens already includes reasoning_tokens.
+        total = base_sum
     return {
         "total": total,
         "input": uncached_input,

@@ -104,28 +104,7 @@ def query_hud(
         agent=filters["agent"],
     )
 
-    if not traces and rows:
-        seen_tr: set[str] = set()
-        for r in rows:
-            sid = r["sessionId"]
-            if not sid or sid in seen_tr:
-                continue
-            seen_tr.add(sid)
-            traces.append(
-                {
-                    "id": f"raw-tr-{sid[:18]}",
-                    "ts": r["ts"],
-                    "agent": r["agent"],
-                    "workspace": r["workspace"],
-                    "session_id": sid,
-                    "action": "done",
-                    "message": f"[{r['profile']}/{r['workspace']}] {r['title'][:52]} · {r['apiCalls']} calls",
-                    "level": "info",
-                    "source": "hermes-raw",
-                }
-            )
-            if len(traces) >= 24:
-                break
+    # Fallback traces are built below from deduplicated clean session cards (avoids [aux:*] hijacking).
 
     series: list[dict[str, Any]] = [
         {
@@ -139,8 +118,8 @@ def query_hud(
         for i in range(bucket_count)
     ]
 
+    sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
     active_session_keys: set[tuple[str, str]] = set()
-    active_sids: set[str] = set()
     total_tasks = 0
     completed_tasks = 0
     total_tokens = 0
@@ -153,11 +132,13 @@ def query_hud(
     channel_map: dict[str, dict[str, Any]] = {}
     proj_map: dict[str, dict[str, Any]] = {}
     model_map: dict[tuple[str, str], dict[str, Any]] = {}
+    session_cards_map: dict[tuple[str, str], dict[str, Any]] = {}
 
     for r in rows:
-        if r["sessionId"]:
-            active_sids.add(r["sessionId"])
-            active_session_keys.add((r["profile"], r["sessionId"]))
+        prof = str(r.get("profile") or "")
+        sid = str(r.get("sessionId") or "")
+        if sid:
+            active_session_keys.add((prof, sid))
         calls = r["apiCalls"]
         tok = r["tokens"]
         cost = r["costUsd"]
@@ -195,8 +176,8 @@ def query_hud(
                 r["project"],
                 {"name": r["project"], "sessions": set(), "calls": 0, "tokens": 0, "costUsd": 0.0},
             )
-            if r["sessionId"]:
-                p_ent["sessions"].add(r["sessionId"])
+            if sid:
+                p_ent["sessions"].add((prof, sid))
             p_ent["calls"] += calls
             p_ent["tokens"] += tok
             p_ent["costUsd"] += cost
@@ -206,6 +187,166 @@ def query_hud(
         m_ent["calls"] += calls
         m_ent["tokens"] += tok
         m_ent["costUsd"] += cost
+
+        # Aggregate LIVE TASKS usage rows by composite (profile, sessionId) so 1 session = 1 card
+        card_key = (prof, sid) if sid else (prof, str(r["id"]))
+        card = session_cards_map.get(card_key)
+        if card is None:
+            srec = sessions_by_prof_sid.get((prof, sid)) if sid else None
+            clean_title = (
+                str(srec.get("title") or "")
+                if srec is not None and srec.get("title")
+                else str(r.get("title") or sid or r["id"])
+            )
+            card = {
+                "id": f"sess-{prof}-{sid}" if sid else r["id"],
+                "ts": r["ts"],
+                "status": "DONE",
+                "mode": "AUTO",
+                "recordKind": "session",
+                "agent": r["agent"],
+                "profile": prof,
+                "workspace": r["workspace"],
+                "workspacePath": r["workspacePath"],
+                "project": r["project"],
+                "sessionId": sid,
+                "parentSessionId": r["parentSessionId"],
+                "provider": p_name,
+                "model": r["model"],
+                "canonicalModel": r["canonicalModel"],
+                "channel": ch,
+                "connector": r["connector"],
+                "title": clean_title,
+                "detail": "",
+                "latencyMs": 0,
+                "toolsCount": 0,
+                "apiCalls": 0,
+                "mainCalls": 0,
+                "auxCalls": 0,
+                "modelRows": 0,
+                "tokens": 0,
+                "inputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadTokens": 0,
+                "cacheWriteTokens": 0,
+                "reasoningTokens": 0,
+                "cacheTokens": 0,
+                "costUsd": 0.0,
+                "cacheSavingsUsd": 0.0,
+                "reasoningAnomaly": False,
+                "source": "hermes-raw",
+                "resolvedAt": None,
+                "_models": [],
+                "_modelSet": set(),
+                "_modelCost": {},
+                "_auxTasks": set(),
+                "_topProviderCost": -1.0,
+            }
+            session_cards_map[card_key] = card
+        if r["ts"] > card["ts"]:
+            card["ts"] = r["ts"]
+        if r.get("recordKind") == "main" and card["title"].startswith("[aux:"):
+            card["title"] = str(r.get("title") or card["title"])
+        card["apiCalls"] += calls
+        if r.get("recordKind") == "aux":
+            card["auxCalls"] += calls
+            t_tag = str(r.get("taskTag") or "").strip()
+            if t_tag:
+                card["_auxTasks"].add(t_tag)
+        else:
+            card["mainCalls"] += calls
+        card["modelRows"] += 1
+        card["tokens"] += tok
+        card["inputTokens"] += r["inputTokens"]
+        card["outputTokens"] += r["outputTokens"]
+        card["cacheReadTokens"] += r["cacheReadTokens"]
+        card["cacheWriteTokens"] += r["cacheWriteTokens"]
+        card["reasoningTokens"] += r["reasoningTokens"]
+        card["cacheTokens"] += r["cacheTokens"]
+        card["costUsd"] += cost
+        card["cacheSavingsUsd"] += r["cacheSavingsUsd"]
+        if r.get("reasoningAnomaly"):
+            card["reasoningAnomaly"] = True
+        cm_name = r["canonicalModel"] or r["model"]
+        if cm_name:
+            card["_modelCost"][cm_name] = card["_modelCost"].get(cm_name, 0.0) + cost
+            if cm_name not in card["_modelSet"]:
+                card["_modelSet"].add(cm_name)
+                card["_models"].append(cm_name)
+        if cost > card["_topProviderCost"]:
+            card["_topProviderCost"] = cost
+            card["provider"] = p_name
+            card["model"] = r["model"]
+            card["canonicalModel"] = cm_name
+
+    # Compute full-session all-time totals for active session cards so UI can show window vs all-time delta cleanly
+    all_time_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    if active_session_keys:
+        for r in snap["usageRecords"]:
+            k = (str(r.get("profile") or ""), str(r.get("sessionId") or ""))
+            if k not in active_session_keys:
+                continue
+            at = all_time_by_key.get(k)
+            if at is None:
+                at = {"costUsd": 0.0, "tokens": 0, "apiCalls": 0, "rows": 0}
+                all_time_by_key[k] = at
+            at["costUsd"] += r["costUsd"]
+            at["tokens"] += r["tokens"]
+            at["apiCalls"] += r["apiCalls"]
+            at["rows"] += 1
+
+    session_task_cards: list[dict[str, Any]] = []
+    for ck_pair, card in session_cards_map.items():
+        top_m = (
+            max(card["_modelCost"].items(), key=lambda kv: kv[1])[0]
+            if card["_modelCost"]
+            else (card["canonicalModel"] or card["model"])
+        )
+        aux_tasks = sorted(card["_auxTasks"])
+        detail_parts = [top_m, f"{card['apiCalls']} calls"]
+        if aux_tasks:
+            detail_parts.append(f"+{len(aux_tasks)} aux")
+        card["detail"] = " · ".join(detail_parts)
+        card["costUsd"] = round(card["costUsd"], 6)
+        card["cacheSavingsUsd"] = round(card["cacheSavingsUsd"], 6)
+        card["models"] = card["_models"]
+        card["auxTasks"] = aux_tasks
+        at = all_time_by_key.get(ck_pair)
+        if at is not None:
+            card["allTimeCostUsd"] = round(at["costUsd"], 6)
+            card["allTimeTokens"] = at["tokens"]
+            card["allTimeApiCalls"] = at["apiCalls"]
+            card["windowClipped"] = at["rows"] > card["modelRows"]
+        else:
+            card["allTimeCostUsd"] = card["costUsd"]
+            card["allTimeTokens"] = card["tokens"]
+            card["allTimeApiCalls"] = card["apiCalls"]
+            card["windowClipped"] = False
+        card.pop("_models", None)
+        card.pop("_modelSet", None)
+        card.pop("_modelCost", None)
+        card.pop("_auxTasks", None)
+        card.pop("_topProviderCost", None)
+        session_task_cards.append(card)
+
+    if not traces and session_task_cards:
+        for sc in sorted(session_task_cards, key=lambda x: x["ts"], reverse=True)[:24]:
+            sid = sc["sessionId"]
+            if not sid:
+                continue
+            traces.append(
+                {
+                    "id": f"raw-tr-{sc['profile']}-{sid[:18]}",
+                    "ts": sc["ts"],
+                    "agent": sc["agent"],
+                    "workspace": sc["workspace"],
+                    "session_id": sid,
+                    "action": "done",
+                    "message": f"[{sc['profile']}/{sc['workspace']}] {sc['title'][:52]} · {sc['apiCalls']} calls",
+                    "level": "info",
+                    "source": "hermes-raw",
+                }
+            )
 
     asked_count = 0
     denied_or_locked = 0
@@ -241,12 +382,16 @@ def query_hud(
     total_session_tools = sum(sess_tool_lookup.get(k, 0) for k in active_session_keys)
     active_wall_sec = sum(sess_span_lookup.get(k, 0.0) for k in active_session_keys)
 
+    has_narrow_filter = bool(
+        filters["provider"] or filters["model"] or filters["status"] or filters["q"]
+    )
     tool_buckets = store.reader.query_tool_buckets(
         snap,
         from_ms=filters["from"],
         to_ms=filters["to"],
         workspace=filters["workspace"],
         agent=filters["agent"],
+        session_keys=active_session_keys if has_narrow_filter else None,
     )
     conn_totals: dict[str, int] = {}
     total_conn_calls = 0
@@ -308,7 +453,7 @@ def query_hud(
     ]
 
     combined_tasks = sorted(
-        [*approvals_in_win, *rows],
+        [*approvals_in_win, *session_task_cards],
         key=lambda x: (1 if x.get("status") == "ASK" else 0, x.get("ts") or 0),
         reverse=True,
     )
@@ -316,8 +461,14 @@ def query_hud(
 
     total_cost_usd = round(total_cost, 4)
     total_cache_savings_usd = round(total_sav, 4)
-    active_sessions = len(active_sids)
-    effective_tools = total_conn_calls if total_conn_calls > 0 else total_session_tools
+    active_sessions = len(active_session_keys)
+    # Only fall back to session-level tool_call_count on range='all' without narrow filters
+    # (for legacy/synthetic DBs lacking a messages table); never fabricate tools in an empty time window.
+    effective_tools = (
+        total_conn_calls
+        if total_conn_calls > 0
+        else (total_session_tools if (filters["range"] == "all" and not has_narrow_filter) else 0)
+    )
 
     span_hours = max(1.0 / 60.0, span_ms / 3_600_000.0)
     tasks_per_hour = round(total_tasks / span_hours)
@@ -499,6 +650,7 @@ def query_hud(
         "funnel": funnel,
         "pendingApprovals": pending_approvals,
         "tasks": paged_tasks,
+        "tasksTotal": len(combined_tasks),
         "traces": traces,
         "sandboxLogs": sandbox_logs,
         "providerMix": provider_mix,
@@ -550,22 +702,24 @@ def get_live_pulse(
     if cached is not None:
         return {**cached, "ts": now, "usdToCny": store.pricing.get_fx_rate()}
 
-    today_sids: set[str] = set()
+    active_profile = getattr(store, "active_profile", "") or ""
+    today_sids: set[tuple[str, str]] = set()
     t_calls = t_tok = t_in = t_cr = t_cw = 0
     t_cost = t_sav = 0.0
-    today_model_cost: dict[str, float] = {}
+    today_model_stats: dict[str, list[Any]] = {}
     r_calls = 0
 
     s_calls = s_tok = s_in = s_cr = s_cw = 0
     s_cost = s_sav = 0.0
     s_model = ""
-    s_model_cost = -1.0
+    s_model_rank: tuple[float, int, int] = (-1.0, -1, -1)
 
     for r in snap["usageRecords"]:
         ts = r["ts"]
+        prof = str(r.get("profile") or "")
         if ts >= day_start_ms:
             if r["sessionId"]:
-                today_sids.add(r["sessionId"])
+                today_sids.add((prof, r["sessionId"]))
             t_calls += r["apiCalls"]
             t_tok += r["tokens"]
             t_in += r["inputTokens"]
@@ -574,10 +728,17 @@ def get_live_pulse(
             t_cost += r["costUsd"]
             t_sav += r["cacheSavingsUsd"]
             mk = r["canonicalModel"] or r["model"]
-            today_model_cost[mk] = today_model_cost.get(mk, 0.0) + r["costUsd"]
+            ms = today_model_stats.get(mk)
+            if ms is None:
+                today_model_stats[mk] = [r["costUsd"], r["tokens"], r["apiCalls"]]
+            else:
+                ms[0] += r["costUsd"]
+                ms[1] += r["tokens"]
+                ms[2] += r["apiCalls"]
         if ts >= recent_start_ms:
             r_calls += r["apiCalls"]
-        if sid and r["sessionId"] == sid:
+        # Focused status-bar session belongs to the active profile (prevents cross-profile SID collision)
+        if sid and r["sessionId"] == sid and (not active_profile or prof == active_profile):
             s_calls += r["apiCalls"]
             s_tok += r["tokens"]
             s_in += r["inputTokens"]
@@ -585,11 +746,11 @@ def get_live_pulse(
             s_cw += r["cacheWriteTokens"]
             s_cost += r["costUsd"]
             s_sav += r["cacheSavingsUsd"]
-            if r["costUsd"] >= s_model_cost:
-                s_model_cost = r["costUsd"]
+            rank = (float(r["costUsd"]), int(r["tokens"]), int(r["apiCalls"]))
+            if rank >= s_model_rank:
+                s_model_rank = rank
                 s_model = r["canonicalModel"] or r["model"]
 
-    active_profile = getattr(store, "active_profile", "") or ""
     recent_approvals = store.runtime.list_approvals_in_range(recent_start_ms, now, profile=active_profile)
     _, recent_blk, _ = store.runtime.query_sandbox_logs(recent_start_ms, now, limit=1)
     pending = store.runtime.list_pending_approvals(limit=5, profile=active_profile)
@@ -610,7 +771,11 @@ def get_live_pulse(
             "model": s_model,
         }
 
-    top_model = max(today_model_cost.items(), key=lambda kv: kv[1])[0] if today_model_cost else ""
+    top_model = (
+        max(today_model_stats.items(), key=lambda kv: (kv[1][0], kv[1][1], kv[1][2]))[0]
+        if today_model_stats
+        else ""
+    )
 
     result = {
         "ok": True,
@@ -681,6 +846,9 @@ def get_session_row_badges(
     for r in snap["usageRecords"]:
         sid = r["sessionId"]
         if not sid:
+            continue
+        # Desktop session sidebar belongs to the active profile; isolate even when include_all_profiles=True
+        if active_profile and str(r.get("profile") or "") != active_profile:
             continue
         cur = agg.setdefault(
             sid,

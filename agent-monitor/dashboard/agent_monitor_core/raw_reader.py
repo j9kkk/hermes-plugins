@@ -210,6 +210,7 @@ class RawHermesReader:
         ts: int,
         pricing_models: Any,
         is_smu: bool,
+        smu_cols: Optional[set[str]] = None,
     ) -> Optional[dict[str, Any]]:
         """Unified Stage-1 vendor/pricing record builder for both SMU and session-fallback rows."""
         api_calls = max(0, safe_int(row.get("api_call_count"), 0))
@@ -218,18 +219,73 @@ class RawHermesReader:
         cache_r = max(0, safe_int(row.get("cache_read_tokens"), 0))
         cache_w = max(0, safe_int(row.get("cache_write_tokens"), 0))
         reas = max(0, safe_int(row.get("reasoning_tokens"), 0))
-        total_tokens = inp + outp + cache_r + cache_w + reas
+        # Hermes CanonicalUsage contract: output_tokens already includes reasoning_tokens as a subset.
+        total_tokens = inp + outp + cache_r + cache_w
         cache_tokens = cache_r + cache_w
+        reasoning_anomaly = bool(reas > outp)
 
-        model = str(row.get("model") or session_row.get("model") or "unknown")
-        bp = str(row.get("billing_provider") or session_row.get("billing_provider") or "")
-        base_url = str(row.get("billing_base_url") or session_row.get("billing_base_url") or "")
-        bmode = str(row.get("billing_mode") or session_row.get("billing_mode") or "") if is_smu else ""
         task_tag = str(row.get("task") or "").strip() if is_smu else ""
         is_aux = bool(task_tag)
+        if is_smu and is_aux:
+            # Hermes intentionally keeps missing aux model/route blank/unknown; never inherit main-loop route.
+            model = str(row.get("model") or "unknown").strip() or "unknown"
+            bp = str(row.get("billing_provider") or "").strip()
+            base_url = str(row.get("billing_base_url") or "").strip()
+            bmode = str(row.get("billing_mode") or "").strip()
+            cost_status = str(row.get("cost_status") or "").strip().lower()
+            cost_source = str(row.get("cost_source") or "").strip().lower()
+        elif is_smu:
+            # Main-loop SMU row: preserve stored empty-string PK/cost values strictly when columns exist
+            # so mid-session model/billing-mode switches never leak session_row attributes across SMU rows.
+            model = str(row.get("model") or session_row.get("model") or "unknown").strip() or "unknown"
+            sess_model = str(session_row.get("model") or "").strip()
+            sess_bp = str(session_row.get("billing_provider") or "").strip()
+            has_col = (lambda c: True) if smu_cols is None else (lambda c: c in smu_cols)
 
-        raw_actual = max(0.0, safe_float(row.get("actual_cost_usd"), 0.0))
+            if has_col("billing_provider"):
+                bp = str(row.get("billing_provider") or "").strip()
+            else:
+                bp = sess_bp if (not sess_model or model == sess_model) else ""
+
+            can_inherit_legacy = (not sess_model or model == sess_model) and (not sess_bp or bp == sess_bp)
+            base_url = (
+                str(row.get("billing_base_url") or "").strip()
+                if has_col("billing_base_url")
+                else (str(session_row.get("billing_base_url") or "").strip() if can_inherit_legacy else "")
+            )
+            bmode = (
+                str(row.get("billing_mode") or "").strip()
+                if has_col("billing_mode")
+                else (str(session_row.get("billing_mode") or "").strip() if can_inherit_legacy else "")
+            )
+            cost_status = (
+                str(row.get("cost_status") or "").strip().lower()
+                if has_col("cost_status")
+                else (str(session_row.get("cost_status") or "").strip().lower() if can_inherit_legacy else "")
+            )
+            cost_source = (
+                str(row.get("cost_source") or "").strip().lower()
+                if has_col("cost_source")
+                else (str(session_row.get("cost_source") or "").strip().lower() if can_inherit_legacy else "")
+            )
+        else:
+            model = str(row.get("model") or session_row.get("model") or "unknown").strip() or "unknown"
+            bp = str(row.get("billing_provider") or session_row.get("billing_provider") or "").strip()
+            base_url = str(row.get("billing_base_url") or session_row.get("billing_base_url") or "").strip()
+            bmode = str(row.get("billing_mode") or session_row.get("billing_mode") or "").strip()
+            cost_status = str(row.get("cost_status") or session_row.get("cost_status") or "").strip().lower()
+            cost_source = str(row.get("cost_source") or session_row.get("cost_source") or "").strip().lower()
+
+        raw_actual_val = row.get("actual_cost_usd")
+        raw_actual_parsed = safe_float(raw_actual_val, -1.0) if raw_actual_val is not None else -1.0
+        raw_actual = max(0.0, raw_actual_parsed)
         raw_est = max(0.0, safe_float(row.get("estimated_cost_usd"), 0.0))
+        is_included = (cost_status == "included") or (bmode.lower() == "subscription_included")
+        is_confirmed_actual = (
+            cost_status == "actual"
+            and cost_source not in ("", "none")
+            and raw_actual_parsed >= 0.0
+        )
         provider = resolve_vendor(model, bp, base_url, pricing_models, actual_cost_usd=raw_actual)
 
         calc = self.pricing.calculate_cost(
@@ -250,15 +306,33 @@ class RawHermesReader:
         if provider == "LOCAL":
             cost_usd = 0.0
             cache_savings_usd = 0.0
-        elif raw_actual > 0:
+            pricing_source = "local"
+            cost_priced = True
+        elif is_included and raw_actual <= 0.0:
+            cost_usd = 0.0
+            cache_savings_usd = 0.0
+            pricing_source = "included"
+            cost_priced = True
+        elif raw_actual > 0.0 or is_confirmed_actual:
             cost_usd = round(raw_actual, 6)
-            cache_savings_usd = calc["cacheSavingsUsd"]
+            cache_savings_usd = calc["cacheSavingsUsd"] if raw_actual > 0.0 else 0.0
+            pricing_source = "actual"
+            cost_priced = True
         elif calc["matched"]:
             cost_usd = calc["costUsd"]
             cache_savings_usd = calc["cacheSavingsUsd"]
-        else:
+            pricing_source = "catalog"
+            cost_priced = True
+        elif raw_est > 0.0:
             cost_usd = round(raw_est, 6)
             cache_savings_usd = 0.0
+            pricing_source = "hermes_estimate"
+            cost_priced = True
+        else:
+            cost_usd = 0.0
+            cache_savings_usd = 0.0
+            pricing_source = "unpriced"
+            cost_priced = False
 
         if api_calls == 0 and total_tokens == 0 and cost_usd <= 0.0:
             return None
@@ -294,6 +368,10 @@ class RawHermesReader:
             "model": model,
             "canonicalModel": calc["canonicalModel"],
             "pricingMatched": bool(calc["matched"]),
+            "pricingSource": pricing_source,
+            "costPriced": cost_priced,
+            "costStatus": cost_status,
+            "reasoningAnomaly": reasoning_anomaly,
             "detail": " · ".join(detail_parts),
             "apiCalls": api_calls,
             "tokens": total_tokens,
@@ -345,6 +423,7 @@ class RawHermesReader:
 
             raw_sessions: list[dict[str, Any]] = []
             raw_usage_rows: list[dict[str, Any]] = []
+            u_cols: set[str] = set()
             read_ok = False
             conn = _open_readonly_sqlite(db_path)
             if conn is not None:
@@ -389,6 +468,8 @@ class RawHermesReader:
                                        {_col('git_branch', "''")},
                                        {_col('estimated_cost_usd', '0')},
                                        {_col('actual_cost_usd', '0')},
+                                       {_col('cost_status', "''")},
+                                       {_col('cost_source', "''")},
                                        {_col('project_id', "''")}
                                 FROM sessions
                                 """
@@ -419,6 +500,8 @@ class RawHermesReader:
                                        {_ucol('reasoning_tokens', '0')},
                                        {_ucol('estimated_cost_usd', '0')},
                                        {_ucol('actual_cost_usd', '0')},
+                                       {_ucol('cost_status', "''")},
+                                       {_ucol('cost_source', "''")},
                                        {_ucol('first_seen', '0')},
                                        {_ucol('last_seen', '0')}
                                 FROM session_model_usage
@@ -499,6 +582,7 @@ class RawHermesReader:
                     ts=ts,
                     pricing_models=pricing_models,
                     is_smu=True,
+                    smu_cols=u_cols,
                 )
                 if built is None:
                     continue
@@ -1104,6 +1188,7 @@ class RawHermesReader:
                         "status": "DONE",
                         "mode": "AUTO",
                         "recordKind": ue["recordKind"],
+                        "taskTag": task_tag,
                         "agent": agent_tag,
                         "profile": profile,
                         "workspace": srec["workspace"],
@@ -1117,6 +1202,10 @@ class RawHermesReader:
                         "model": ue["model"],
                         "canonicalModel": ue["canonicalModel"],
                         "pricingMatched": ue["pricingMatched"],
+                        "pricingSource": ue["pricingSource"],
+                        "costPriced": ue["costPriced"],
+                        "costStatus": ue["costStatus"],
+                        "reasoningAnomaly": ue["reasoningAnomaly"],
                         "channel": srec["channel"],
                         "connector": classify_connector("", srec["channel"]),
                         "title": title,
@@ -1195,6 +1284,7 @@ class RawHermesReader:
         to_ms: int,
         workspace: str = "",
         agent: str = "",
+        session_keys: Optional[set[tuple[str, str]]] = None,
     ) -> list[dict[str, Any]]:
         """Read aggregated tool calls from raw ``messages`` tables without full-scanning on short windows.
 
@@ -1207,6 +1297,9 @@ class RawHermesReader:
         from_sec = from_ms / 1000.0
         to_sec = to_ms / 1000.0
         sessions_by_sid = snap["sessionsBySid"]
+        session_keys_set = set(session_keys) if session_keys is not None else None
+        if session_keys_set is not None and not session_keys_set:
+            return []
 
         def _matches_session(srec: Optional[dict[str, Any]], agent_tag: str) -> bool:
             if agent and agent_tag != agent:
@@ -1216,13 +1309,19 @@ class RawHermesReader:
                     return False
                 if srec["workspace"] != workspace and srec["project"] != workspace:
                     return False
+            if session_keys_set is not None:
+                if srec is None:
+                    return False
+                if (str(srec.get("profile") or ""), str(srec.get("sessionId") or "")) not in session_keys_set:
+                    return False
             return True
 
         # Fast path for windows <= 14d: indexed session-scoped lookup
         if span_ms <= 14 * 86_400_000:
             state_stamps = tuple((prof, stamp) for prof, _, stamp in snap["stateDbs"])
             # Bucket time key to 5s granularity for live polling cache hits
-            q_key = (state_stamps, from_ms // 5000, to_ms // 5000, workspace, agent)
+            sk_sig = frozenset(session_keys_set) if session_keys_set is not None else None
+            q_key = (state_stamps, from_ms // 5000, to_ms // 5000, workspace, agent, sk_sig)
             with self._lock:
                 cached = self._short_tool_cache.get(q_key)
                 if cached is not None:
@@ -1395,7 +1494,7 @@ class RawHermesReader:
 
             sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
             rollup_cutoff = int(entry.get("rollupCutoffSec") or 0)
-            if not workspace:
+            if not workspace and session_keys_set is None:
                 for (c_name, b_sec), cnt in entry["connBuckets"].items():
                     bucket_span = 86_400 if (rollup_cutoff > 0 and b_sec < rollup_cutoff) else 600
                     bucket_start_ms = b_sec * 1000
@@ -1418,6 +1517,8 @@ class RawHermesReader:
                     bucket_start_ms = b_sec * 1000
                     bucket_end_ms = (b_sec + bucket_span) * 1000
                     if bucket_end_ms <= from_ms or bucket_start_ms > to_ms:
+                        continue
+                    if session_keys_set is not None and (prof, sid) not in session_keys_set:
                         continue
                     srec_match = sessions_by_prof_sid.get((prof, sid)) or sessions_by_sid.get(sid)
                     if not _matches_session(srec_match, agent_tag):
@@ -1442,7 +1543,8 @@ class RawHermesReader:
         profile: Optional[str] = None,
         *,
         exact_profile: bool = False,
-    ) -> list[dict[str, Any]]:
+        return_total: bool = False,
+    ) -> Any:
         """Fast indexed lookup of a single session's tool calls from raw ``messages`` across matching profiles."""
         sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
         candidates: list[str] = []
@@ -1456,7 +1558,7 @@ class RawHermesReader:
         if profile is not None:
             raw_prof = str(profile)
             if not raw_prof.strip():
-                return []
+                return ([], 0) if return_total else []
 
             available_profiles: set[str] = {str(p_name) for p_name, _, _ in (snap.get("stateDbs") or ())}
             available_profiles.update(str(p_name) for p_name, _ in sessions_by_prof_sid)
@@ -1473,7 +1575,7 @@ class RawHermesReader:
                     if stripped.strip() and stripped in available_profiles:
                         resolved_prof = stripped
             if not resolved_prof:
-                return []
+                return ([], 0) if return_total else []
 
             hit = sessions_by_prof_sid.get((resolved_prof, session_id))
             if hit and hit.get("dbPath"):
@@ -1483,7 +1585,7 @@ class RawHermesReader:
                     if str(p_name) == resolved_prof:
                         _add_candidate(p_path)
             if not candidates:
-                return []
+                return ([], 0) if return_total else []
         else:
             for (prof, sid), rec in sessions_by_prof_sid.items():
                 if sid == session_id and rec.get("dbPath"):
@@ -1497,6 +1599,7 @@ class RawHermesReader:
                         _add_candidate(p)
 
         out: list[dict[str, Any]] = []
+        total_count = 0
         multi_db = len(candidates) > 1
         for path_str in candidates:
             conn = _open_readonly_sqlite(Path(path_str))
@@ -1512,6 +1615,16 @@ class RawHermesReader:
                 m_cols = {c["name"] for c in conn.execute("PRAGMA table_info(messages)").fetchall()}
                 if "session_id" not in m_cols or "tool_name" not in m_cols or "timestamp" not in m_cols:
                     continue
+                if return_total:
+                    cnt_row = conn.execute(
+                        """
+                        SELECT COUNT(*) AS cnt
+                        FROM messages
+                        WHERE session_id = ? AND tool_name IS NOT NULL AND tool_name != ''
+                        """,
+                        (session_id,),
+                    ).fetchone()
+                    total_count += safe_int(cnt_row["cnt"] if cnt_row else 0, 0)
                 id_expr = "id" if "id" in m_cols else "rowid AS id"
                 eff_expr = "effect_disposition" if "effect_disposition" in m_cols else "'' AS effect_disposition"
                 db_tag = _stable_hash(path_str)[:6] if multi_db else ""
@@ -1543,4 +1656,6 @@ class RawHermesReader:
         if multi_db and len(out) > 1:
             out.sort(key=lambda item: item["ts"], reverse=True)
             out = out[:limit]
+        if return_total:
+            return out, max(total_count, len(out))
         return out

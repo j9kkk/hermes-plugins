@@ -616,11 +616,19 @@ async def get_session(session_id: str, request: Request) -> JSONResponse:
             return JSONResponse(content={"ok": False, "error": "profile must not be empty"}, status_code=400)
         profile_arg = raw_profile
 
+    qp = request.query_params
+    has_filter_params = any(
+        (qp.get(k) or "").strip()
+        for k in ("range", "from", "to", "workspace", "agent", "provider", "model", "status", "q")
+    )
+    raw_filters = _extract_filters(request) if has_filter_params else None
+
     def _run() -> tuple[int, Any]:
         store, cfg = _get_store()
         detail = store.get_session_detail(
             session_id,
             profile=profile_arg,
+            raw_filters=raw_filters,
             **_store_kwargs(cfg),
         )
         if detail is None:

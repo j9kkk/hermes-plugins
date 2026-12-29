@@ -29,11 +29,12 @@ from .analytics_common import KANBAN_TASK_WS_RE, compute_cache_hit_pct
 from .paths import canonical_profile_name_for_dir, resolve_hermes_root
 
 FAILURE_OUTCOMES = frozenset(
-    {"crashed", "timed_out", "rate_limited", "spawn_failed", "reclaimed", "gave_up", "failed"}
+    {"crashed", "timed_out", "rate_limited", "spawn_failed", "reclaimed", "gave_up", "failed", "cancelled", "canceled"}
 )
 BLOCKED_OUTCOMES = frozenset({"blocked", "block_loop_detected"})
 NORMAL_OUTCOMES = frozenset({"completed", "review_requested", "changes_requested", "done", "ready"})
 REJECTION_EVENTS = frozenset({"changes_requested", "review_reopened", "descendant_invalidated"})
+COST_UNIT_SCALE = 1_000_000
 
 
 def _normalize_real_path_str(raw: str) -> str:
@@ -295,7 +296,7 @@ def _zero_breakdown_units() -> dict[str, int]:
 
 
 def _units_to_usd(units: int) -> float:
-    return round(units / 10_000.0, 4)
+    return round(units / float(COST_UNIT_SCALE), 4)
 
 
 def _split_int_conserved(total: int, parts: int) -> list[int]:
@@ -595,18 +596,33 @@ def build_attribution_ledger(
         mode = "shared" if share_n > 1 else base_mode
         session_attribution_mode[ps_key] = mode
 
-        cost_units_shares = _split_int_conserved(round(float(u.get("costUsd") or 0.0) * 10_000), share_n)
-        sav_units_shares = _split_int_conserved(round(float(u.get("cacheSavingsUsd") or 0.0) * 10_000), share_n)
-        tok_shares = _split_int_conserved(int(u.get("tokens") or 0), share_n)
+        cost_units_shares = _split_int_conserved(round(float(u.get("costUsd") or 0.0) * COST_UNIT_SCALE), share_n)
+        sav_units_shares = _split_int_conserved(round(float(u.get("cacheSavingsUsd") or 0.0) * COST_UNIT_SCALE), share_n)
         inp_shares = _split_int_conserved(int(u.get("inputTokens") or 0), share_n)
         cr_shares = _split_int_conserved(int(u.get("cacheReadTokens") or 0), share_n)
         cw_shares = _split_int_conserved(int(u.get("cacheWriteTokens") or 0), share_n)
+        out_shares = _split_int_conserved(int(u.get("outputTokens") or 0), share_n)
+        raw_total_tok = int(u.get("tokens") or 0)
+        bucket_sum_tok = (
+            int(u.get("inputTokens") or 0)
+            + int(u.get("cacheReadTokens") or 0)
+            + int(u.get("cacheWriteTokens") or 0)
+            + int(u.get("outputTokens") or 0)
+        )
+        # Preserve strict per-Run 4-bucket conservation: when u["tokens"] matches the 4 buckets,
+        # derive each share's total directly from its 4 bucket shares; only split residual fallback if any.
+        extra_shares = (
+            _split_int_conserved(raw_total_tok - bucket_sum_tok, share_n)
+            if raw_total_tok > bucket_sum_tok
+            else [0] * share_n
+        )
         call_shares = _split_int_conserved(int(u.get("apiCalls") or 0), share_n)
 
         allocs: list[tuple[tuple[str, str, int], float, str]] = []
         for idx, rk in enumerate(uniq_owners):
             w = weights[idx]
             allocs.append((rk, w, mode))
+            share_tokens = inp_shares[idx] + cr_shares[idx] + cw_shares[idx] + out_shares[idx] + extra_shares[idx]
             run_alloc_records[rk].append(
                 {
                     "usage": u,
@@ -614,10 +630,11 @@ def build_attribution_ledger(
                     "mode": mode,
                     "costUnits": cost_units_shares[idx],
                     "savingsUnits": sav_units_shares[idx],
-                    "tokens": tok_shares[idx],
+                    "tokens": share_tokens,
                     "inputTokens": inp_shares[idx],
                     "cacheReadTokens": cr_shares[idx],
                     "cacheWriteTokens": cw_shares[idx],
+                    "outputTokens": out_shares[idx],
                     "apiCalls": call_shares[idx],
                 }
             )
@@ -735,9 +752,19 @@ def build_attribution_ledger(
             elif allocs:
                 exclusion_kind = "none"
                 modes = {a["mode"] for a in allocs}
-                has_local_only = all(a["usage"].get("provider") == "LOCAL" for a in allocs)
+                has_local_only = all(
+                    a["usage"].get("pricingSource") == "local" or a["usage"].get("provider") == "LOCAL"
+                    for a in allocs
+                )
                 has_unpriced = any(
-                    not a["usage"].get("pricingMatched", True) and a["usage"].get("provider") != "LOCAL"
+                    not a["usage"].get(
+                        "costPriced",
+                        bool(
+                            a["usage"].get("pricingMatched", True)
+                            or a["usage"].get("provider") == "LOCAL"
+                            or float(a["usage"].get("costUsd") or 0.0) > 0.0
+                        ),
+                    )
                     for a in allocs
                 )
                 if "shared" in modes:
@@ -1043,11 +1070,12 @@ def summarize_run_cost(
     window_from: Optional[int] = None,
     window_to: Optional[int] = None,
     allowed_usage_ids: Optional[set[str]] = None,
+    has_narrow_filter: bool = False,
 ) -> dict[str, Any]:
     """Evaluate a single Run's conserved cost/tokens under full-lifecycle or filtered window."""
     if rf["attributionStatus"] == "profile_excluded":
         in_window = False
-        if window_from is not None and window_to is not None:
+        if not has_narrow_filter and window_from is not None and window_to is not None:
             r_start = int(rf.get("startedAt") or 0)
             r_end = int(rf.get("endedAt") or r_start)
             if r_start > 0 and r_end >= window_from and r_start <= window_to:
@@ -1056,7 +1084,12 @@ def summarize_run_cost(
             "costUsd": None,
             "costUnits": None,
             "cacheSavingsUsd": None,
+            "savingsUnits": None,
             "tokens": None,
+            "inputTokens": None,
+            "cacheReadTokens": None,
+            "cacheWriteTokens": None,
+            "outputTokens": None,
             "apiCalls": None,
             "cacheHitPct": None,
             "models": [],
@@ -1069,6 +1102,7 @@ def summarize_run_cost(
     inp = 0
     cr = 0
     cw = 0
+    outp = 0
     calls = 0
     models: list[str] = []
     seen_m: set[str] = set()
@@ -1093,13 +1127,14 @@ def summarize_run_cost(
         inp += int(alloc["inputTokens"])
         cr += int(alloc["cacheReadTokens"])
         cw += int(alloc["cacheWriteTokens"])
+        outp += int(alloc.get("outputTokens") or 0)
         calls += int(alloc["apiCalls"])
         m = str(u.get("canonicalModel") or u.get("model") or "")
         if m and m not in seen_m:
             seen_m.add(m)
             models.append(m)
 
-    if not in_window and window_from is not None and window_to is not None:
+    if not in_window and not has_narrow_filter and window_from is not None and window_to is not None:
         r_start = int(rf.get("startedAt") or 0)
         r_end = int(rf.get("endedAt") or r_start)
         if r_start > 0 and r_end >= window_from and r_start <= window_to:
@@ -1109,7 +1144,12 @@ def summarize_run_cost(
         "costUsd": _units_to_usd(cost_units),
         "costUnits": cost_units,
         "cacheSavingsUsd": _units_to_usd(sav_units),
+        "savingsUnits": sav_units,
         "tokens": tokens,
+        "inputTokens": inp,
+        "cacheReadTokens": cr,
+        "cacheWriteTokens": cw,
+        "outputTokens": outp,
         "apiCalls": calls,
         "cacheHitPct": compute_cache_hit_pct(inp, cr, cw) if (inp + cr + cw) > 0 else None,
         "models": models,
@@ -1123,6 +1163,7 @@ def summarize_task_costs(
     window_from: Optional[int] = None,
     window_to: Optional[int] = None,
     allowed_usage_ids: Optional[set[str]] = None,
+    has_narrow_filter: bool = False,
 ) -> dict[str, Any]:
     """Compute mutually-exclusive dual-axis breakdown, overlapping diagnostics, and coverage for a single task."""
     bd_units = _zero_breakdown_units()
@@ -1180,6 +1221,7 @@ def summarize_task_costs(
             window_from=window_from,
             window_to=window_to,
             allowed_usage_ids=allowed_usage_ids,
+            has_narrow_filter=has_narrow_filter,
         )
         if rc["inFilterWindow"]:
             any_in_window = True
@@ -1188,7 +1230,7 @@ def summarize_task_costs(
             continue
 
         cu = int(rc["costUnits"])
-        total_sav_units += round(float(rc["cacheSavingsUsd"] or 0.0) * 10_000)
+        total_sav_units += int(rc["savingsUnits"] or 0)
         total_tokens += int(rc["tokens"] or 0)
         total_calls += int(rc["apiCalls"] or 0)
 
@@ -1226,6 +1268,7 @@ def summarize_task_costs(
         "attributedCostUsd": attributed_cost,
         "attributedCostUnits": total_units,
         "cacheSavingsUsd": _units_to_usd(total_sav_units),
+        "cacheSavingsUnits": total_sav_units,
         "tokens": total_tokens,
         "apiCalls": total_calls,
         "activeDurationMs": active_duration_ms,
@@ -1236,6 +1279,8 @@ def summarize_task_costs(
         "diagnostics": {
             "postRejectionUsd": _units_to_usd(post_rejection_units),
             "failureDuringReworkUsd": _units_to_usd(failure_during_rework_units),
+            "postRejectionUnits": post_rejection_units,
+            "failureDuringReworkUnits": failure_during_rework_units,
         },
         "coverage": {
             "totalRuns": total_runs,

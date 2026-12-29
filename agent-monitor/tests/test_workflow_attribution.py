@@ -685,10 +685,10 @@ def test_t2_round2_conservation_unauthorized_db_missing_cols_task_level_rejectio
         b_conv = next(b for b in boards if b["board"] == "conv")
         skey = b_conv["sourceKey"]
 
-        # Three tasks sharing $1.00 sum to EXACTLY $1.0000 (10_000 units)
+        # Three tasks sharing $1.00 sum to EXACTLY $1.0000 (1_000_000 micro-dollar units)
         units_3 = [summarize_task_costs(ledger["taskFacts"][(skey, tid)])["attributedCostUnits"] for tid in ("t_s1", "t_s2", "t_s3")]
-        assert sum(units_3) == 10_000
-        assert round(sum(u / 10_000.0 for u in units_3), 4) == 1.0
+        assert sum(units_3) == 1_000_000
+        assert round(sum(u / 1_000_000.0 for u in units_3), 4) == 1.0
 
         # Unauthorized previous/state.db MUST NOT fall back to metadata -> profile_excluded, costUsd=None, canOpenSession=False
         r_unauth = ledger["runFacts"][(skey, "t_unauth", 4)]
@@ -872,5 +872,145 @@ def test_exclusion_semantics_isolation_vs_external_and_zero_sibling_probing(tmp_
         r_wsprof = ledger_edge["runFacts"][(sk_e, "t_wsprof", 3)]
         assert r_wsprof["attributionStatus"] == "unresolved"
         assert r_wsprof["exclusionKind"] == "none"
+    finally:
+        store.close()
+
+
+def test_t2_micro_dollar_four_bucket_split_cancelled_and_narrow_filter(tmp_path: Path):
+    """T2 AC:
+    1. Micro-dollar conservation prevents 500x $0.00004 rows from truncating to $0.00.
+    2. Odd 4-bucket token split across shared runs preserves per-Run sum(4 buckets) == run.tokens
+       AND cross-Run sum == original record.
+    3. cancelled/canceled outcomes map to failure.
+    4. Uncatalogued model with positive actual_cost_usd is NOT falsely downgraded to unpriced.
+    5. Narrow provider/model filter excludes unrelated $0 workflows instead of leaking by timestamp.
+    """
+    import time
+
+    root = tmp_path / "micro_root"
+    data_dir = tmp_path / "micro_data"
+    t0 = int(time.time()) - 120
+
+    state_db = root / "state.db"
+    state_db.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(state_db))
+    conn.executescript(
+        """
+        CREATE TABLE sessions (
+            id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, model TEXT,
+            billing_provider TEXT, billing_base_url TEXT, title TEXT,
+            started_at REAL, ended_at REAL, last_activity_at REAL,
+            message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            cwd TEXT, git_repo_root TEXT, project_id TEXT,
+            estimated_cost_usd REAL, actual_cost_usd REAL
+        );
+        CREATE TABLE session_model_usage (
+            session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+            billing_mode TEXT, task TEXT, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            estimated_cost_usd REAL, actual_cost_usd REAL,
+            first_seen REAL, last_seen REAL
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO sessions VALUES ('s_odd','','kanban','claude-sonnet-4-5','anthropic','','Odd Split',?,?,?,2,0,1,1,1,1,0,0,'','','',0,0.01)",
+        (t0, t0 + 10, t0 + 10),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES ('s_odd','claude-sonnet-4-5','anthropic','','','',1,1,1,1,0,0,0,0.01,?,?)",
+        (t0, t0 + 10),
+    )
+    conn.execute(
+        "INSERT INTO sessions VALUES ('s_micro','','kanban','deepseek-v3','deepseek','','Micro Rows',?,?,?,500,0,500,500,500,0,0,0,'','','',0,0.02)",
+        (t0, t0 + 10, t0 + 10),
+    )
+    for idx in range(500):
+        conn.execute(
+            "INSERT INTO session_model_usage VALUES ('s_micro','deepseek-v3','deepseek','',?, '',1,1,1,0,0,0,0,0.00004,?,?)",
+            (f"m{idx}", t0, t0 + 10),
+        )
+    conn.execute(
+        "INSERT INTO sessions VALUES ('s_paid_unk','','kanban','vendor/custom-unknown-x','openrouter','','Paid Unknown',?,?,?,2,0,1,1000,200,0,0,0,'','','',0,1.25)",
+        (t0, t0 + 10, t0 + 10),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES ('s_paid_unk','vendor/custom-unknown-x','openrouter','','','',1,1000,200,0,0,0,0,1.25,?,?)",
+        (t0, t0 + 10),
+    )
+    conn.execute(
+        "INSERT INTO sessions VALUES ('s_cancel','','kanban','gpt-5','openai','','Cancelled Run',?,?,?,2,0,1,1000,200,0,0,0,'','','',0,0.50)",
+        (t0, t0 + 10, t0 + 10),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES ('s_cancel','gpt-5','openai','','','',1,1000,200,0,0,0,0,0.50,?,?)",
+        (t0, t0 + 10),
+    )
+    conn.commit()
+    conn.close()
+
+    kb = root / "kanban" / "boards" / "micro" / "kanban.db"
+    _init_kanban_full(
+        kb,
+        tasks=[
+            ("t_odd1", "Odd 1", "done", "default", "pm", "", t0, t0, t0 + 10),
+            ("t_odd2", "Odd 2", "done", "default", "pm", "", t0, t0, t0 + 10),
+            ("t_micro", "Micro Task", "done", "default", "pm", "", t0, t0, t0 + 10),
+            ("t_paid", "Paid Unknown Task", "done", "default", "pm", "", t0, t0, t0 + 10),
+            ("t_cancel", "Cancelled Task", "failed", "default", "pm", "", t0, t0, t0 + 10),
+        ],
+        runs=[
+            (1, "t_odd1", "default", "done", "completed", t0, t0 + 10, "", None, ""),
+            (2, "t_odd2", "default", "done", "completed", t0, t0 + 10, "", None, ""),
+            (3, "t_micro", "default", "done", "completed", t0, t0 + 10, "", None, ""),
+            (4, "t_paid", "default", "done", "completed", t0, t0 + 10, "", None, ""),
+            (5, "t_cancel", "default", "cancelled", "cancelled", t0, t0 + 10, "", None, ""),
+        ],
+        events=[
+            ("t_odd1", 1, "owner_admitted", json.dumps({"db": str(state_db), "session_id": "s_odd"}), t0),
+            ("t_odd2", 2, "owner_admitted", json.dumps({"db": str(state_db), "session_id": "s_odd"}), t0),
+            ("t_micro", 3, "owner_admitted", json.dumps({"db": str(state_db), "session_id": "s_micro"}), t0),
+            ("t_paid", 4, "owner_admitted", json.dumps({"db": str(state_db), "session_id": "s_paid_unk"}), t0),
+            ("t_cancel", 5, "owner_admitted", json.dumps({"db": str(state_db), "session_id": "s_cancel"}), t0),
+        ],
+    )
+
+    store = TelemetryStore(data_dir, hermes_home=root, include_all_profiles=False)
+    try:
+        # 1. Micro-dollar precision: $0.0200 conserved identically across Summary, Sessions, Diagnostics & Workflows
+        summary = store.get_cost_summary({"range": "24h", "model": "deepseek-v3"})
+        sess_c = store.get_session_costs({"range": "24h", "model": "deepseek-v3"})
+        diag = store.get_cost_diagnostics({"range": "24h", "model": "deepseek-v3"})
+        wfs = store.get_workflows({"range": "24h", "model": "deepseek-v3"})
+        assert summary["totals"]["totalCostUsd"] == 0.02
+        assert sess_c["sessions"][0]["directCostUsd"] == 0.02
+        assert diag["totalCostUsd"] == 0.02
+        # Narrow filter (model=deepseek-v3) MUST return ONLY t_micro (not unrelated $0 workflows!)
+        assert wfs["total"] == 1
+        assert wfs["workflows"][0]["rootTaskId"] == "t_micro"
+        assert wfs["workflows"][0]["totalCostUsd"] == 0.02
+        assert diag["evidenceSummary"]["totalChains"] == 1
+
+        # 2. Odd 4-bucket token split conservation per Run AND across Runs
+        snap = store._get_snapshot(include_all_profiles=False)
+        boards = KanbanEvidenceReader(root).load_all_boards(include_all_profiles=False)
+        ledger = build_attribution_ledger(snap, boards)
+        sk = boards[0]["sourceKey"]
+        r1 = summarize_run_cost(ledger["runFacts"][(sk, "t_odd1", 1)])
+        r2 = summarize_run_cost(ledger["runFacts"][(sk, "t_odd2", 2)])
+        assert r1["inputTokens"] + r1["cacheReadTokens"] + r1["cacheWriteTokens"] + r1["outputTokens"] == r1["tokens"]
+        assert r2["inputTokens"] + r2["cacheReadTokens"] + r2["cacheWriteTokens"] + r2["outputTokens"] == r2["tokens"]
+        assert r1["tokens"] + r2["tokens"] == 3
+
+        # 3. Cancelled outcome classified as failure
+        rf_cancel = ledger["runFacts"][(sk, "t_cancel", 5)]
+        assert rf_cancel["resultAxis"] == "failure"
+
+        # 4. Paid uncatalogued model NOT falsely downgraded to unpriced
+        rf_paid = ledger["runFacts"][(sk, "t_paid", 4)]
+        assert rf_paid["attributionStatus"] == "direct"
     finally:
         store.close()
