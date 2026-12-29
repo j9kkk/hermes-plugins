@@ -11,11 +11,14 @@
   .hermes-package.json so Electron's file watcher hot-reloads in 1-2s.
 
 .EXAMPLE
-  pwsh scripts/dev/dev-sync-windows.ps1 -RemoteHost user@hermes-server
+  powershell -ExecutionPolicy Bypass -File .\scripts\dev\dev-sync-windows.ps1 -RemoteHost user@hermes-server
 
 .EXAMPLE
   $env:AGENT_MONITOR_REMOTE_HOST = "user@hermes-server"
-  pwsh scripts/dev/dev-sync-windows.ps1 -Watch
+  powershell -ExecutionPolicy Bypass -File .\scripts\dev\dev-sync-windows.ps1 -Watch
+
+.NOTES
+  Works with both Windows built-in PowerShell 5.1 (powershell) and PowerShell 7+ (pwsh).
 #>
 [CmdletBinding()]
 param(

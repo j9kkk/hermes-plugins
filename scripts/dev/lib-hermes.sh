@@ -113,6 +113,159 @@ print(
 PY
 }
 
+resolve_profile_home() {
+  local profile="$1"
+  if [ -z "$profile" ] || [ "$profile" = "default" ]; then
+    printf '%s\n' "$HERMES_HOME_DIR"
+    return 0
+  fi
+  if [[ "$profile" == */* ]] || [[ "$profile" == *".."* ]] || [ "$profile" = "." ]; then
+    echo "ERROR: Invalid profile name '$profile'." >&2
+    return 1
+  fi
+  local pdir="$HERMES_HOME_DIR/profiles/$profile"
+  if [ ! -d "$pdir" ]; then
+    echo "ERROR: Hermes profile '$profile' not found at $pdir." >&2
+    if [ -d "$HERMES_HOME_DIR/profiles" ]; then
+      echo "Available profiles:" >&2
+      find "$HERMES_HOME_DIR/profiles" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '  - %f\n' | sort >&2
+    fi
+    return 1
+  fi
+  printf '%s\n' "$pdir"
+}
+
+list_all_profile_names() {
+  printf '%s\n' "default"
+  if [ -d "$HERMES_HOME_DIR/profiles" ]; then
+    local pdir pname
+    for pdir in "$HERMES_HOME_DIR/profiles"/*; do
+      [ -d "$pdir" ] || continue
+      pname="$(basename "$pdir")"
+      [[ "$pname" == .* ]] && continue
+      printf '%s\n' "$pname"
+    done
+  fi
+}
+
+sync_plugin_dir() {
+  local src_dir="$1"
+  local dst_dir="$2"
+  local py_bin="${3:-$(resolve_hermes_python)}"
+  "$py_bin" -I -B - "$src_dir" "$dst_dir" <<'PY'
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+src = Path(sys.argv[1]).resolve()
+dst = Path(sys.argv[2])
+
+if not src.is_dir():
+    raise SystemExit(f"ERROR: plugin source directory not found: {src}")
+
+# Exclude repo/dev-only files so the synced copy matches a published install
+# and stays a real directory inside ~/.hermes/plugins/ (never an external symlink).
+TOP_EXCLUDES = {
+    ".git",
+    ".gitignore",
+    ".pytest_cache",
+    "__pycache__",
+    "node_modules",
+    "ui-src",
+    "tests",
+    "scripts",
+    "package.json",
+    "package-lock.json",
+}
+ANY_DIR_EXCLUDES = {"__pycache__", ".pytest_cache", ".git", "node_modules"}
+ANY_FILE_SUFFIX_EXCLUDES = (".pyc", ".pyo")
+
+dst.parent.mkdir(parents=True, exist_ok=True)
+stage_parent = Path(tempfile.mkdtemp(prefix=f".{dst.name}.devsync-", dir=dst.parent))
+stage_dir = stage_parent / dst.name
+stage_dir.mkdir(parents=True, exist_ok=True)
+
+try:
+    copied = 0
+    for item in sorted(src.iterdir(), key=lambda p: p.name):
+        if item.name in TOP_EXCLUDES or item.name.startswith("."):
+            continue
+        if item.is_file():
+            if item.name.endswith(ANY_FILE_SUFFIX_EXCLUDES):
+                continue
+            shutil.copy2(item, stage_dir / item.name)
+            copied += 1
+        elif item.is_dir():
+            def _ignore(_dirpath, names):
+                ignored = []
+                for n in names:
+                    if n in ANY_DIR_EXCLUDES or n.endswith(ANY_FILE_SUFFIX_EXCLUDES):
+                        ignored.append(n)
+                return ignored
+            shutil.copytree(item, stage_dir / item.name, ignore=_ignore, symlinks=False)
+            for _root, _dirs, files in os.walk(stage_dir / item.name):
+                copied += len(files)
+
+    # Replace legacy symlink or existing directory cleanly without ever modifying the repo.
+    if dst.is_symlink():
+        dst.unlink()
+        os.replace(stage_dir, dst)
+    elif dst.exists():
+        backup = stage_parent / "old"
+        os.replace(dst, backup)
+        try:
+            os.replace(stage_dir, dst)
+        except Exception:
+            os.replace(backup, dst)
+            raise
+    else:
+        os.replace(stage_dir, dst)
+finally:
+    shutil.rmtree(stage_parent, ignore_errors=True)
+
+print(f"Synced real directory ({copied} files) -> {dst}")
+PY
+}
+
+remove_plugin_from_profile() {
+  local target_home="$1"
+  local label="$2"
+  local py_bin="${3:-$(resolve_hermes_python)}"
+  local dst="$target_home/plugins/agent-monitor"
+  local removed=0
+  if [ -L "$dst" ]; then
+    rm -f "$dst"
+    removed=1
+  elif [ -d "$dst" ]; then
+    rm -rf "$dst"
+    removed=1
+  fi
+
+  if [ -d "$HERMES_AGENT_DIR" ]; then
+    HERMES_HOME="$target_home" "$py_bin" -I -B - "$HERMES_AGENT_DIR" "$label" "$removed" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+label = sys.argv[2]
+removed = sys.argv[3] == "1"
+import hermes_bootstrap  # noqa: F401
+from hermes_cli import plugins_cmd as pc
+
+meta_cleared = False
+if "agent-monitor" in pc._read_install_metadata():
+    pc._update_install_record("agent-monitor", lambda _cur: None)
+    meta_cleared = True
+pc._forget_plugin_config({"agent-monitor"})
+print(f"  [{label}] removed_plugin={removed} meta_cleared={meta_cleared}")
+PY
+  else
+    echo "  [$label] removed_plugin=$removed"
+  fi
+}
+
 activate_single_profile() {
   local target_home="$1"
   local label="$2"

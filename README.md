@@ -83,8 +83,12 @@ node agent-monitor/scripts/build-ui.mjs
 node --test agent-monitor/tests/ui/*.test.mjs
 bash scripts/dev/run-pytest.sh
 
-# 本机零重启热更新（构建 + 校验 + 全 Profile 软链热激活）
+# 本机零重启热更新（默认真实目录增量同步到 default，不建外部软链；可加 --profile dev 隔离联调或 --clean 还原）
 bash scripts/dev/dev-reload.sh
+bash scripts/dev/dev-reload.sh --profile dev
+
+# 跨机 Windows Hermes Desktop 自动热同步（兼容 Windows 自带 PowerShell 5.1 与 pwsh）
+# powershell -ExecutionPolicy Bypass -File .\scripts\dev\dev-sync-windows.ps1 -RemoteHost <user@host> -Watch
 
 # 一键发版前全套门禁校验（加 --push "msg" 自动提交并推送 agent-monitor/）
 bash scripts/dev/release-plugin.sh

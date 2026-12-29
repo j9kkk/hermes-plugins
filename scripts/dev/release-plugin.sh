@@ -113,8 +113,9 @@ if [ "$DO_PUSH" = "1" ]; then
   else
     git -C "$REPO_ROOT" commit -m "$COMMIT_MSG"
     git -C "$REPO_ROOT" push
-    echo "Tip: generate pinned catalog entry with:"
+    echo "Tip: generate pinned catalog entry for official Hermes Market PR with:"
     echo "  python3 $REPO_ROOT/scripts/gen-catalog-entry.py agent-monitor --out /tmp/agent-monitor.yaml"
+    echo "Note: only create a git tag and GitHub Release AFTER the official catalog PR is merged."
   fi
 else
   echo "Ready in $REPO_ROOT (pass --push \"msg\" to commit & push agent-monitor/):"
