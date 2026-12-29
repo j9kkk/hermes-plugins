@@ -4,7 +4,7 @@ Real-time AI Agent telemetry HUD and multi-dimensional cost ledger for **Hermes 
 
 ![Agent Monitor cover banner](assets/banner.webp)
 
-[Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+[Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md) · [MIT License](LICENSE)
 
 ---
 
@@ -148,7 +148,8 @@ When editing `ui-src/*.js`, regenerate both Desktop ESM and Web Dashboard IIFE b
 
 ```bash
 node scripts/build-ui.mjs
+node --test tests/ui/*.test.mjs
 python3 ../scripts/check-plugin-spec.py agent-monitor
-hermes plugins validate .
+hermes plugins validate . --install-deps
 pytest tests -q
 ```

@@ -1,6 +1,6 @@
-# Hermes Agent Monitor (`v1.8.4`, `apiVersion: 2`) 架构设计文档
+# Hermes Agent Monitor (`v1.9.0`, `apiVersion: 2`) 架构设计文档
 
-> 本文档系统梳理 **Agent Monitor** 插件的模块划分、只读源数据架构、轻量运行时控制面、跨进程交互契约与构建发布链路。
+> 本文档系统梳理 **Agent Monitor** 插件的模块划分、只读源数据架构、轻量运行时控制面、跨进程交互契约与单仓构建发布链路。
 
 ---
 
@@ -36,14 +36,14 @@ flowchart TB
         GATE["高危命令策略引擎 (引用计数防关库)<br/>observe / gate / block<br/>+ 跨进程 WAL 轮询 + 超时 expire"]
     end
 
-    subgraph CORE["模块域 B：共享嵌入式核心引擎 (dashboard/agent_monitor_core/)"]
-        PATHS["paths.py<br/>PLUGIN_VERSION / API_VERSION · 路径解析<br/>安全数值转换 · 工作区规范化 · 标题清洗"]
+    subgraph CORE["模块域 B：共享嵌入式核心引擎 (dashboard/agent_monitor_core/ · 20 模块)"]
+        PATHS["paths.py · sqlite_utils.py · analytics_common.py<br/>PLUGIN_VERSION / API_VERSION · 路径与 Profile 隔离<br/>只读 SQLite 连接与公共聚合原语"]
         CFG["config.py<br/>统一配置合并 + settings.json 原子写校验"]
-        RAW["raw_reader.py (RawHermesReader)<br/>只读 stat 缓存 · 6 列主键 SMU 过滤<br/>分片索引/增量水印 messages 扫描"]
+        RAW["raw_reader.py · kanban_evidence.py<br/>只读 stat/contentStamp 缓存 · 去心跳抖动<br/>分片索引/增量水印 messages 与看板证据扫描"]
         RT["runtime_state.py (RuntimeStateStore)<br/>runtime.db 控制面 · 18 项有界连接器分类<br/>P50 抗异常延迟 · 审批严格状态机"]
-        STORE["store.py (TelemetryStore)<br/>weakref.finalize 安全释放 · 多维成本/HUD 聚合"]
+        STORE["store.py · hud_analytics.py · cost_analytics.py<br/>kanban_analytics.py · diagnostics_analytics.py<br/>workflow_attribution.py<br/>多维成本/HUD/工作流归因/效能诊断与缓存引擎"]
         PROJ["projects.py (ProjectRegistry)<br/>跨 Profile 项目注册表 & Git Root 归因"]
-        PRICE["pricing.py (PricingEngine)<br/>v2 三层覆盖原子写 · 动态原厂商归因 · LOCAL 零计费"]
+        PRICE["pricing.py · pricing_catalog.py · pricing_normalize.py<br/>v2 三层覆盖原子写 · 动态原厂商归因 · LOCAL 零计费"]
         PSYNC["pricing_sync.py<br/>Hermes 本地缓存直读 · 显式在线同步 · SSRF 防护与 Diff 引擎"]
         EVT["events.py<br/>事件节流广播器 (400ms 节流 / 审批与设置直发)"]
     end
@@ -58,9 +58,9 @@ flowchart TB
         ROUTER["FastAPI APIRouter<br/>/api/plugins/agent-monitor/*<br/>(24 个 REST 端点 + 双端构建指纹四态握手)"]
     end
 
-    subgraph UI_SIDE["模块域 D：多端 UI 渲染层 (ui-src/01..07 → build-ui.mjs)"]
-        DESKTOP["desktop/plugin.js (ESM)<br/>@hermes/plugin-sdk + React"]
-        WEB["dashboard/dist/index.js (IIFE)<br/>window.__HERMES_PLUGIN_SDK__"]
+    subgraph UI_SIDE["模块域 D：多端 UI 渲染层 (ui-src/ 17 模块 → scripts/build-ui.mjs)"]
+        DESKTOP["desktop/plugin.js (ESM)<br/>@hermes/plugin-sdk + React (含 07-surfaces.js)"]
+        WEB["dashboard/dist/index.js (IIFE)<br/>window.__HERMES_PLUGIN_SDK__ (不含 07-surfaces.js)"]
     end
 
     H_AGENT --> HOOKS
@@ -89,14 +89,15 @@ flowchart TB
 
 | 模块文件 | 核心职责 | 关键设计 |
 | --- | --- | --- |
-| `dashboard/agent_monitor_core/paths.py` | 公共基础原语 | 单一 `PLUGIN_VERSION`/`API_VERSION`、`resolve_active_profile_home`/`detect_active_profile_name`/`resolve_data_dir`（默认按当前激活 Profile 独立隔离）、`resolve_hermes_root`（仅在显式开启 `include_all_profiles` 跨 Profile 分析时使用）、`safe_float`/`safe_int`、`normalize_workspace`、`sanitize_session_title` |
+| `dashboard/agent_monitor_core/paths.py`、`sqlite_utils.py`、`analytics_common.py` | 公共基础原语与只读 SQLite 工具 | 单一 `PLUGIN_VERSION`/`API_VERSION`、`resolve_active_profile_home`/`detect_active_profile_name`/`resolve_data_dir`（默认按当前激活 Profile 独立隔离）、`resolve_hermes_root`（仅在显式开启 `include_all_profiles` 时使用）、只读 SQLite 打开/无心跳 `contentStamp` 计算、安全数值转换、工作区规范化与标题清洗 |
 | `dashboard/agent_monitor_core/config.py` | 统一配置与设置持久化 | 优先级 `ENV > settings.json > Hermes settings > DEFAULT`；`save_user_settings` 加锁、严格校验、尊重显式 `data_dir` 并使用 PID+UUID 原子替换写 |
-| `dashboard/agent_monitor_core/raw_reader.py` | 只读源库快照与工具聚合 | 按 `(mtime_ns, size)` 缓存单个 DB；瞬态 `sqlite3.Error` 不写空缓存；过滤 0-call/0-token/0-cost 及 `ts<=0` 记录；`<=14d` 走索引查询，`>14d` 走 per-profile 锁保护的 `last_msg_id` 增量水印（支持 DB 重建回退重置与首桶边界对齐） |
-| `dashboard/agent_monitor_core/pricing.py` | 动态厂商归因与 v2 分层计价 | `RLock` + 原子写；v2 三层覆盖（`defaults < syncedCatalog < userOverrides/customModels`）与 v1 无损自动迁移；支持单行/全局重置与自定义模型/渠道增删；`resolve_vendor` 动态识别原厂商；`LOCAL` 强制零计费；`tiers` 按 `effectiveFrom` 排序；`PUT /pricing` 严格校验非有限/负值返 400 |
-| `dashboard/agent_monitor_core/pricing_sync.py` | 价目与汇率显式同步引擎 | 零第三方依赖（纯标准库）、零后台静默网络；Layer 0 零网络直读 `~/.hermes/cache/openrouter_model_metadata.json`；Layer 1 汇率三源容灾（Frankfurter / jsDelivr / ExchangeRate-API）与多源价目（Models.dev / OpenRouter / LiteLLM / 自定义 HTTPS URL）；严格 SSRF 与重定向循环/次数/15 MiB 体积防护及 Diff 预览引擎 |
+| `dashboard/agent_monitor_core/raw_reader.py`、`kanban_evidence.py` | 只读源库快照与看板证据扫描 | 按 `(mtime_ns, size)` 与去心跳 `contentStamp` 缓存 DB；瞬态 `sqlite3.Error` 不写空缓存；`idx_events_non_heartbeat` 索引查询非心跳看板事件；`<=14d` 走索引、`>14d` 走增量水印扫描 `messages` |
+| `dashboard/agent_monitor_core/pricing.py`、`pricing_catalog.py`、`pricing_normalize.py` | 动态厂商归因与 v2 分层计价 | `RLock` + 原子写；v2 三层覆盖（`defaults < syncedCatalog < userOverrides/customModels`）与 v1 无损自动迁移；内置官方价目表与模型名规范化；`resolve_vendor` 动态识别原厂商；`LOCAL` 强制零计费；`PUT /pricing` 严格校验非有限/负值返 400 |
+| `dashboard/agent_monitor_core/pricing_sync.py` | 价目与汇率显式同步引擎 | 零第三方依赖（纯标准库）、零后台静默网络；Layer 0 零网络直读 `<active_profile_home>/cache/openrouter_model_metadata.json`；Layer 1 汇率三源容灾（Frankfurter / jsDelivr / ExchangeRate-API）与多源价目（Models.dev / OpenRouter / LiteLLM / 自定义 HTTPS URL）；严格 SSRF 与重定向/15 MiB 体积防护及 Diff 预览引擎 |
 | `dashboard/agent_monitor_core/runtime_state.py` | 轻量控制面与连接器分类 | `runtime.db` 仅存 `approvals`/`traces`/`sandbox_logs`/`live_latencies`；`classify_connector` 严格收敛到 18 项有界 `CANONICAL_CONNECTORS`；`decide_approval` 仅接受 `approve`/`deny`；`wait_for_approval` 区分 `DONE`/`LOCK`/`TIMEOUT`；延迟统计采用抗长尾 P50 中位数 + 5 分钟上限过滤 |
-| `dashboard/agent_monitor_core/store.py` | HUD 与多维成本查询引擎 | `weakref.finalize` 延迟安全关库（避免热切换竞态）；渠道漏斗返回 `totalChannels` + Top4/Other 聚合；`zRisk` 空态归零且高风险可准确触达 `ASK ZONE`；`activeApps`/`totalConnectors` 以有界规范目录为分母；`query()` 与 `session_badges` 有界 LRU 缓存；`get_project_costs` 复用未截断看板链全集；`get_pricing_usage_stats` 提供价目页用量与未定价模型发现 |
+| `dashboard/agent_monitor_core/store.py`、`hud_analytics.py`、`cost_analytics.py`、`kanban_analytics.py`、`diagnostics_analytics.py`、`workflow_attribution.py` | HUD、多维成本、工作流归因与效能诊断引擎 | `weakref.finalize` 延迟安全关库；独立 `_ledger_cache` 免疫分析缓存驱逐；`hud_analytics` 负责实时漏斗/吞吐/连接器；`cost_analytics` & `kanban_analytics` 负责多维账本与共享会话去重；`workflow_attribution` & `diagnostics_analytics` 负责工作流返工归因、时间窗隔离语义（`isolation` vs `external`）与分页列表缓存 |
 | `dashboard/plugin_api.py` & `dashboard/_build_meta.py` | FastAPI 24 路由桥接与热重载契约 | 将 `agent_monitor_core` 置于 `dashboard/` 并以 `<__name__>_core` 挂载，100% 接入 Hermes 原生 `source_digest` / `api_module_names` 分阶段热重载与失败回滚；AST 直读 `_build_meta.py` 免疫同秒 `.pyc` 缓存；`/health`、`/query`、`/live-pulse`、`GET/PUT /settings` 统一返回 `pluginVersion`、`apiVersion`、`backendBuild`、`serverUiBuild`、`loadedAt` 支撑前端四态握手 |
+| `ui-src/`（17 个模块化文件） | 前端多端共享源码 | `01-i18n.js` ~ `05-funnel3d.js`、`06a-shared-ui.js` ~ `06g-page.js`（含 `06c1-cost-tabs.js`、`06c2-waste.js`、`06c3-workflow.js`、`06c4-workflow-swimlane.js`）及 Desktop 专属 `07-surfaces.js` |
 
 ---
 
@@ -109,10 +110,12 @@ flowchart TB
 
 ---
 
-## 5. 构建、零重启热更新与跨机开发链路
+## 5. 单仓构建、零重启热更新与跨机开发链路
 
-- `npm run build:ui`（`scripts/build-ui.mjs`）：以 `plugin.yaml` 为唯一版本源校验五处版本声明，零时间戳确定性生成 `desktop/plugin.js`、`dashboard/dist/index.js` 与 `dashboard/_build_meta.py`（12 位 LF 归一化 `UI_BUILD`）。
-- `npm run dev:reload`（`scripts/dev-reload.sh`）：构建 + 语法/准入校验 + 清理 `__pycache__` + 调用 Hermes 原生 `reconcile_desktop_halves`（写入 `.hermes-package.json`）+ 遍历所有 Profile 调用 `activate_plugin_now(in_process=False)` 实现零重启热生效。
-- `scripts/dev-sync-windows.ps1`（仅驻留开发仓 `scripts/`，永不进入发布插件目录）：在 Windows Hermes Desktop 端通过 SSH 拉取 `desktop/plugin.js`，SHA-256 变化时原地覆写触发 Electron 1–2 秒自动热重载。
-- `npm run install:hermes`（`scripts/install-hermes-plugin.sh`）：构建 UI、软链并启用全部 profiles、通过 Hermes 官方 `reconcile_desktop_halves` 与 `activate_plugin_now` 免重启激活。
-- `npm run release`（`scripts/release-plugin.sh`）：构建 UI → Desktop 准入 lint → JS/Python 语法校验 → 本地官方 reconcile 与热激活 → 同步发布仓（清理旧根目录 `agent_monitor_core/` 并同步 `dashboard/agent_monitor_core/` 与 `pyproject.toml`）→ 执行 `check-plugin-spec.py`、`hermes plugins validate` 与完整 `pytest` 门禁。
+本插件以单仓模式维护在 `hermes-plugins` 仓库中：纯构建源码与测试位于插件目录 `agent-monitor/` 内（对齐 `NousResearch/hermes-official-plugins` 范式），本机运维/热更新/SSH 同步/发版脚本严格位于根仓库 `scripts/dev/`（不进入插件安装目录与安全扫描范围）。
+
+- **前端构建**（`node agent-monitor/scripts/build-ui.mjs` 或根/插件目录 `npm run build:ui`）：以 `agent-monitor/plugin.yaml` 为唯一版本源校验五处版本声明（`dashboard/manifest.json`、`catalog.yaml`、`pyproject.toml`、`package.json`、`dashboard/agent_monitor_core/paths.py`），零时间戳确定性生成 `desktop/plugin.js`、`dashboard/dist/index.js` 与 `dashboard/_build_meta.py`（12 位 LF 归一化 `UI_BUILD`）。
+- **零重启热更新**（`bash scripts/dev/dev-reload.sh` 或根目录 `npm run dev:reload`）：原地构建 + 语法/Desktop 准入校验 + 清理 `__pycache__` + 确认全部 Profile 软链指向 `hermes-plugins/agent-monitor` + 调用 Hermes 原生 `reconcile_desktop_halves`（写入 `.hermes-package.json`）+ 遍历所有 Profile 调用 `activate_plugin_now(in_process=False)` 实现零重启热生效。
+- **跨机 Windows Desktop 热同步**（`pwsh scripts/dev/dev-sync-windows.ps1 -RemoteHost <user@host> -Watch`，仅驻留根仓库 `scripts/dev/`）：在 Windows Hermes Desktop 端通过 SSH 拉取远端 `project/hermes-plugins/agent-monitor/desktop/plugin.js`，SHA-256 变化时原地覆写触发 Electron 1–2 秒自动热重载。
+- **本机全 Profile 软链安装**（`bash scripts/dev/install-hermes-plugin.sh` 或根目录 `npm run install:hermes`）：构建 UI、软链并启用 `default` + 全部 profiles，通过 Hermes 官方 `reconcile_desktop_halves` 与 `activate_plugin_now` 免重启激活。
+- **单仓全量发版门禁**（`bash scripts/dev/release-plugin.sh [--push "msg"]` 或根目录 `npm run release`）：构建 UI → Desktop 准入 lint → JS/Python 语法校验 → 全量 `pytest`（`scripts/dev/run-pytest.sh`）与 JS UI 单测（`node --test agent-monitor/tests/ui/*.test.mjs`）→ 本地官方 reconcile 与热激活 → 执行 `scripts/check-plugin-spec.py agent-monitor` 与 `hermes plugins validate ./agent-monitor` → 可选 `--push` 提交并推送 `agent-monitor/`，随后运行 `python3 scripts/gen-catalog-entry.py agent-monitor --out /tmp/agent-monitor.yaml` 生成精确 40 位 SHA 官方 Catalog 条目。

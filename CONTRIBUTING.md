@@ -20,7 +20,8 @@
    - 与官方 `NousResearch/hermes-agent/plugin-catalog/README.md` Schema 100% 对齐；
    - `description` 必须包含 `Disclosure — ...`；
    - `image`、`screenshots`、`docs_url` 使用 GitHub 原始地址，提交官方 PR 前运行 `scripts/gen-catalog-entry.py` 自动绑定精确 40 位 commit SHA。
-7. **禁止提交敏感数据或运行产物**：禁止提交真实 token、私密路径、SQLite 数据文件、`.env`、`__pycache__/`、二进制可执行文件。
+7. **禁止提交敏感数据或运行产物**：禁止提交真实 token、私密路径、SQLite 数据文件、`.env`、`__pycache__/`、`node_modules/`、二进制可执行文件。
+8. **源码与本机运维脚本边界**：对齐官方 `hermes-official-plugins` 范式，带 UI 的插件可将可读源码（如 `ui-src/`）、纯构建脚本（如 `scripts/build-ui.mjs`）和 `package.json` 与构建产物放在插件目录内同 commit 提交，便于官方审计复现；但本机热更新、软链安装、SSH 同步、发版推送等运维脚本必须放在根仓库 `scripts/dev/`，**严禁放入 `<plugin-name>/`**（避免被装入用户目录或触发官方 Admission Rule #3 / #7 / #9 安全扫描告警）。
 
 ## 新增插件检查清单
 
@@ -40,15 +41,16 @@
 # 1. 仓库规范校验（目录、Manifest v2、2:1 封面、截图、README 披露、catalog.yaml）
 python3 scripts/check-plugin-spec.py <plugin-name>
 
-# 2. 官方插件校验（manifest、capability probe、desktop surface、security scan）
-hermes plugins validate ./<plugin-name>
+# 2. 官方插件校验（manifest、capability probe、desktop surface、security scan、isolation audit）
+hermes plugins validate ./<plugin-name> --install-deps
 
-# 3. 单元测试
+# 3. Python 单元测试
 pytest <plugin-name>/tests -q
 
-# 4. JS 前端语法校验（如有）
+# 4. JS 前端语法与 UI 单测（如有）
 node --check <plugin-name>/desktop/plugin.js
 node --check <plugin-name>/dashboard/dist/index.js
+node --test <plugin-name>/tests/ui/*.test.mjs
 ```
 
 4. 推送至 `main` 后，生成精确 SHA 绑定的官方目录 YAML 以提交到 `NousResearch/hermes-agent/plugin-catalog/<plugin-name>.yaml`：

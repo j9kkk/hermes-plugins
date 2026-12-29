@@ -40,15 +40,22 @@
 │       └── 02-details.png
 ├── __init__.py                 # [可选] Agent 侧 hooks / tools 入口（提供 register(ctx)）
 ├── config.json                 # [可选] 默认配置模板（禁止包含任何真实密钥/私密路径）
+├── package.json                # [可选] UI 插件构建与前端单测入口（无运行时外部依赖）
+├── ui-src/                     # [可选] 前端模块化源码（与产物同 commit 提交便于审计与复现构建）
+├── scripts/                    # [可选] 仅限纯本地无副作用的构建脚本（如 build-ui.mjs）
+├── docs/                       # [可选] 架构设计或扩展文档
 ├── desktop/                    # [可选] Hermes Desktop 原生扩展
 │   └── plugin.js               #        ESM 单文件，仅使用 @hermes/plugin-sdk 与 react
 ├── dashboard/                  # [可选] Hermes Web Dashboard 扩展
 │   ├── manifest.json
 │   ├── plugin_api.py           #        FastAPI APIRouter 后端桥接
 │   └── dist/index.js           #        Web Dashboard IIFE 包
-└── tests/                      # [必需] 独立单元测试（pytest）
-    └── test_plugin.py
+└── tests/                      # [必需] 独立单元测试（pytest，及可选 tests/ui/*.test.mjs）
+    ├── test_*.py
+    └── ui/                     # [可选] Node 原生前端单测
 ```
+
+> **开发运维脚本隔离**：本机热更新、软链安装、SSH 远程同步、发版推送等脚本统一放在仓库根目录 `scripts/dev/`，**不要放进 `<plugin-name>/`**，以避免随 `sparse-checkout` 安装到用户目录或触发官方 Admission Rule #3 / #7 / #9 扫描告警。
 
 ---
 
@@ -171,8 +178,10 @@ capabilities:
 1. **本地开发与校验**：
    ```bash
    python3 scripts/check-plugin-spec.py <plugin-name>
-   hermes plugins validate ./<plugin-name>
+   hermes plugins validate ./<plugin-name> --install-deps
    pytest <plugin-name>/tests -q
+   # 如有前端单测：
+   node --test <plugin-name>/tests/ui/*.test.mjs
    ```
 2. **提交并推送 `hermes-plugins` 仓库**：
    ```bash
