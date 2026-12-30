@@ -151,18 +151,18 @@ def test_strict_booleans_and_path_note_validation_and_sanitized_errors(
 
     # Strict bool rejects string "false" / "0"
     assert client.post("/pricing/sync/fx", json={"apply": "false"}).status_code == 400
-    assert client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "apply": "0"}).status_code == 400
-    assert client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "overwriteLocked": "true"}).status_code == 400
+    assert client.post("/pricing/sync/catalog", json={"source": "models_dev", "apply": "0"}).status_code == 400
+    assert client.post("/pricing/sync/catalog", json={"source": "models_dev", "overwriteLocked": "true"}).status_code == 400
 
     # Control chars / excessive length on path IDs and note rejected with 400
     assert client.get(f"/sessions/{'a' * 260}").status_code == 400
     assert client.post("/approvals/ask-1/decision", json={"decision": "approve", "note": "bad\nline"}).status_code == 400
     assert client.post("/approvals/ask-1/decision", json={"decision": "approve", "note": "x" * 505}).status_code == 400
 
-    # Missing local cache 404 does NOT leak host filesystem path
-    r404 = client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "apply": False})
-    assert r404.status_code == 404
-    assert "/hermes" not in r404.json()["error"]
+    # Removed hermes_cache source is rejected with 400 without leaking host paths
+    r400 = client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "apply": False})
+    assert r400.status_code == 400
+    assert "/hermes" not in r400.json()["error"]
 
     # Unexpected internal error returns sanitized 500 without traceback/path leakage
     def _boom(*args: Any, **kwargs: Any) -> Any:
@@ -239,14 +239,17 @@ def test_split_build_meta_settings_shape_conflict_409_pagination_and_shutdown(
     assert pg2["total"] == 3 and len(pg2["sessions"]) == 1 and pg2["hasMore"] is False
 
     # Contract: /sessions/{id} forwards optional filter params (scope='filtered' + allTime + totalConnectorCalls)
+    # Supports primary `sessionProfile` (avoids Hermes gateway-reserved `?profile=`) and legacy `profile` fallback
     first_sid = pg1["sessions"][0]["sessionId"]
-    det_all = client.get(f"/sessions/{first_sid}?profile=hermes:default").json()
+    det_all = client.get(f"/sessions/{first_sid}?sessionProfile=hermes:default").json()
     assert det_all["scope"] == "all"
     assert "totalConnectorCalls" in det_all
-    det_scoped = client.get(f"/sessions/{first_sid}?profile=hermes:default&range=24h").json()
+    det_scoped = client.get(f"/sessions/{first_sid}?sessionProfile=hermes:default&range=24h").json()
     assert det_scoped["scope"] == "filtered"
     assert "allTime" in det_scoped
     assert det_scoped["totalApiCalls"] == det_all["totalApiCalls"]
+    det_legacy = client.get(f"/sessions/{first_sid}?profile=hermes:default").json()
+    assert det_legacy["scope"] == "all" and det_legacy["totalApiCalls"] == det_all["totalApiCalls"]
 
     # Non-mutating /query: cached dict inside store._hud_cache does not contain response-injected approvalMode
     q1 = client.get("/query").json()

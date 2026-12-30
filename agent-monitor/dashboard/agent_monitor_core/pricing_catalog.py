@@ -84,11 +84,7 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "output": 20.00,
             "cacheRead": 0.20,
             "cacheWrite": 4.00,
-            "tiers": [
-                {"effectiveFrom": "2026-01-01", "input": 2.00, "output": 10.00, "cacheRead": 0.10, "cacheWrite": 2.00},
-                {"effectiveFrom": "2026-12-01", "input": 4.00, "output": 20.00, "cacheRead": 0.20, "cacheWrite": 4.00},
-            ],
-            "note": "Gemini 4 Argon ($2/$10 intro thru Nov 2026, $4/$20 from Dec 1)",
+            "note": "Gemini 4 Argon official list",
             "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
         },
         "gemini-4-carbon": {
@@ -97,11 +93,7 @@ DEFAULT_PRICING_CONFIG: dict[str, Any] = {
             "output": 20.00,
             "cacheRead": 0.20,
             "cacheWrite": 4.00,
-            "tiers": [
-                {"effectiveFrom": "2026-01-01", "input": 2.00, "output": 10.00, "cacheRead": 0.10, "cacheWrite": 2.00},
-                {"effectiveFrom": "2026-12-01", "input": 4.00, "output": 20.00, "cacheRead": 0.20, "cacheWrite": 4.00},
-            ],
-            "note": "Gemini 4 Carbon ($2/$10 intro thru Nov 2026, $4/$20 from Dec 1)",
+            "note": "Gemini 4 Carbon official list",
             "sourceUrl": "https://ai.google.dev/gemini-api/docs/pricing",
         },
         "gemini-3.8-flash": {

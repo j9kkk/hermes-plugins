@@ -204,7 +204,7 @@ def classify_connector(tool_name: Any = "", platform: Any = "") -> str:
     return "SHELL"
 
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _ABANDONED_ASK_TTL_MS = 24 * 3600_000
 _VALID_APPROVAL_KINDS = frozenset({"gate", "native_mirror"})
 
@@ -290,7 +290,8 @@ class RuntimeStateStore:
                   command TEXT NOT NULL,
                   verdict TEXT NOT NULL,
                   reason TEXT DEFAULT '',
-                  source TEXT NOT NULL DEFAULT 'hermes'
+                  source TEXT NOT NULL DEFAULT 'hermes',
+                  approval_id TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS live_latencies (
@@ -314,7 +315,7 @@ class RuntimeStateStore:
                 CREATE INDEX IF NOT EXISTS idx_lat_kind_ts ON live_latencies (kind, ts DESC);
                 """
             )
-            # Safe additive migration for pre-v3 runtime.db tables
+            # Safe additive migration for pre-v4 runtime.db tables
             ap_cols = {c["name"] for c in self.conn.execute("PRAGMA table_info(approvals)").fetchall()}
             if "kind" not in ap_cols:
                 self.conn.execute("ALTER TABLE approvals ADD COLUMN kind TEXT NOT NULL DEFAULT 'gate'")
@@ -322,6 +323,9 @@ class RuntimeStateStore:
                 self.conn.execute("ALTER TABLE approvals ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'")
             if "command" not in ap_cols:
                 self.conn.execute("ALTER TABLE approvals ADD COLUMN command TEXT NOT NULL DEFAULT ''")
+            sb_cols = {c["name"] for c in self.conn.execute("PRAGMA table_info(sandbox_logs)").fetchall()}
+            if "approval_id" not in sb_cols:
+                self.conn.execute("ALTER TABLE sandbox_logs ADD COLUMN approval_id TEXT NOT NULL DEFAULT ''")
             self.conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_approvals_profile_status_ts ON approvals (profile, status, ts DESC)"
             )
@@ -754,14 +758,15 @@ class RuntimeStateStore:
         verdict = str(p.get("verdict") or p.get("status") or "OK").upper()
         reason = str(p.get("reason") or "")
         source = str(p.get("source") or "hermes")
+        approval_id = str(p.get("approvalId") or p.get("approval_id") or "").strip()[:128]
 
         with self._lock:
             self.conn.execute(
                 """
-                INSERT OR REPLACE INTO sandbox_logs (id, ts, agent, workspace, session_id, command, verdict, reason, source)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO sandbox_logs (id, ts, agent, workspace, session_id, command, verdict, reason, source, approval_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (rec_id, ts, agent, workspace, session_id, command, verdict, reason, source),
+                (rec_id, ts, agent, workspace, session_id, command, verdict, reason, source, approval_id),
             )
             self._write_gen += 1
         return {
@@ -774,6 +779,7 @@ class RuntimeStateStore:
             "verdict": verdict,
             "reason": reason,
             "source": source,
+            "approvalId": approval_id,
         }
 
     def record_latency(self, payload: Optional[dict[str, Any]] = None) -> None:
@@ -863,6 +869,43 @@ class RuntimeStateStore:
                 params,
             ).fetchall()
         return [dict(r) for r in rows], len(blk_rows), [(int(r["ts"]), 1) for r in blk_rows]
+
+    def query_sandbox_blocked_entries(
+        self,
+        from_ms: int,
+        to_ms: int,
+        *,
+        workspace: str = "",
+        agent: str = "",
+        q: str = "",
+    ) -> list[dict[str, Any]]:
+        """Return blocked sandbox log entries with approval_id and reason for deduplicated gate accounting."""
+        clauses = ["ts >= ?", "ts <= ?", "verdict = 'BLOCKED'"]
+        params: list[Any] = [from_ms, to_ms]
+        if workspace:
+            clauses.append("LOWER(workspace) = LOWER(?)")
+            params.append(workspace)
+        if agent:
+            clauses.append("agent = ?")
+            params.append(agent)
+        if q:
+            like = f"%{_escape_like(q)}%"
+            clauses.append(r"(command LIKE ? ESCAPE '\' OR verdict LIKE ? ESCAPE '\' OR workspace LIKE ? ESCAPE '\')")
+            params.extend([like, like, like])
+        where_sql = " AND ".join(clauses)
+        with self._lock:
+            rows = self.conn.execute(
+                f"SELECT ts, approval_id, reason FROM sandbox_logs WHERE {where_sql} ORDER BY ts DESC LIMIT 2000",
+                params,
+            ).fetchall()
+        return [
+            {
+                "ts": int(r["ts"] or 0),
+                "approvalId": str(r["approval_id"] or ""),
+                "reason": str(r["reason"] or ""),
+            }
+            for r in rows
+        ]
 
     def query_observed_latencies(
         self,

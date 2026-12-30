@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+
+_REASON_APPROVAL_ID_RE = re.compile(r"\(([^()\s]+)\)\s*$")
+_RUNNING_SESSION_IDLE_MS = 15 * 60_000
 
 from .analytics_common import (
     DEFAULT_CONNECTORS,
@@ -89,13 +93,20 @@ def query_hud(
         q=filters["q"],
         limit=30,
     )
-    sandbox_logs, blocked_sandbox, blocked_sb_ts = store.runtime.query_sandbox_logs(
+    sandbox_logs, _raw_blocked_sandbox, _raw_blocked_sb_ts = store.runtime.query_sandbox_logs(
         filters["from"],
         filters["to"],
         workspace=filters["workspace"],
         agent=filters["agent"],
         q=filters["q"],
         limit=20,
+    )
+    sandbox_blocked_entries = store.runtime.query_sandbox_blocked_entries(
+        filters["from"],
+        filters["to"],
+        workspace=filters["workspace"],
+        agent=filters["agent"],
+        q=filters["q"],
     )
     observed_lat = store.runtime.query_observed_latencies(
         filters["from"],
@@ -121,6 +132,8 @@ def query_hud(
     sessions_by_prof_sid = snap.get("sessionsByProfSid") or {}
     active_session_keys: set[tuple[str, str]] = set()
     total_tasks = 0
+    main_calls = 0
+    aux_calls = 0
     completed_tasks = 0
     total_tokens = 0
     inp_tok = out_tok = cr_tok = cw_tok = reas_tok = cache_tok = 0
@@ -144,6 +157,10 @@ def query_hud(
         cost = r["costUsd"]
 
         total_tasks += calls
+        if r.get("recordKind") == "aux":
+            aux_calls += calls
+        else:
+            main_calls += calls
         completed_tasks += calls
         total_tokens += tok
         inp_tok += r["inputTokens"]
@@ -354,19 +371,43 @@ def query_hud(
             )
 
     asked_count = 0
-    denied_or_locked = 0
+    approval_denied = 0
+    approval_approved = 0
+    pending_ask_count = 0
+    denied_approval_ids: set[str] = set()
     for a in approvals_in_win:
         asked_count += 1
-        if a["status"] == "LOCK" or a["mode"] in ("DENIED", "TIMEOUT_BLOCK"):
-            denied_or_locked += 1
+        st = str(a.get("status") or "").upper()
+        md = str(a.get("mode") or "").upper()
+        if st == "ASK":
+            pending_ask_count += 1
+        elif st == "LOCK" or md in ("DENIED", "TIMEOUT_BLOCK", "NATIVE_DENIED"):
+            approval_denied += 1
+            aid = str(a.get("id") or "").strip()
+            if aid:
+                denied_approval_ids.add(aid)
+        elif st in ("DONE", "APPROVED") or md in ("APPROVED", "NATIVE_APPROVED", "TIMEOUT_ALLOW"):
+            approval_approved += 1
         bidx = max(0, min(bucket_count - 1, int((a["ts"] - filters["from"]) / bucket_ms)))
         series[bidx]["asked"] += 1
-        if a["status"] == "LOCK":
+        if st == "LOCK" or md in ("DENIED", "TIMEOUT_BLOCK", "NATIVE_DENIED"):
             series[bidx]["blocked"] += 1
 
-    for ts_blk, cnt_blk in blocked_sb_ts:
-        bidx = max(0, min(bucket_count - 1, int((ts_blk - filters["from"]) / bucket_ms)))
-        series[bidx]["blocked"] += cnt_blk
+    policy_blocked = 0
+    for sb_blk in sandbox_blocked_entries:
+        sb_aid = str(sb_blk.get("approvalId") or "").strip()
+        if not sb_aid:
+            m_aid = _REASON_APPROVAL_ID_RE.search(str(sb_blk.get("reason") or ""))
+            if m_aid and m_aid.group(1) in denied_approval_ids:
+                sb_aid = m_aid.group(1)
+        if sb_aid and sb_aid in denied_approval_ids:
+            continue
+        policy_blocked += 1
+        bidx = max(0, min(bucket_count - 1, int((sb_blk["ts"] - filters["from"]) / bucket_ms)))
+        series[bidx]["blocked"] += 1
+
+    blocked_total = approval_denied + policy_blocked
+    blocked_sandbox = blocked_total
 
     for b in series:
         b["costUsd"] = round(b["costUsd"], 4)
@@ -467,6 +508,31 @@ def query_hud(
     total_cost_usd = round(total_cost, 4)
     total_cache_savings_usd = round(total_sav, 4)
     active_sessions = len(active_session_keys)
+    ended_sessions = 0
+    running_sessions = 0
+    root_sessions = 0
+    sub_sessions = 0
+    for sk in active_session_keys:
+        srec = sessions_by_prof_sid.get(sk)
+        if srec is None:
+            ended_sessions += 1
+            root_sessions += 1
+            continue
+        if srec.get("parentSessionId"):
+            sub_sessions += 1
+        else:
+            root_sessions += 1
+        s_ended_at = int(srec.get("endedAt") or 0)
+        s_end_reason = str(srec.get("endReason") or "").strip()
+        s_last_act = int(srec.get("lastActivityAt") or 0)
+        if s_ended_at > 0 or s_end_reason:
+            ended_sessions += 1
+        elif s_last_act > 0 and (now - s_last_act) <= _RUNNING_SESSION_IDLE_MS:
+            running_sessions += 1
+        else:
+            ended_sessions += 1
+    window_clipped_sessions = sum(1 for sc in session_task_cards if sc.get("windowClipped"))
+
     # Only fall back to session-level tool_call_count on range='all' without narrow filters
     # (for legacy/synthetic DBs lacking a messages table); never fabricate tools in an empty time window.
     effective_tools = (
@@ -478,22 +544,36 @@ def query_hud(
     span_hours = max(1.0 / 60.0, span_ms / 3_600_000.0)
     tasks_per_hour = round(total_tasks / span_hours)
     recent_tasks_per_min = round(total_tasks / span_minutes, 1)
-    gate_base = effective_tools if effective_tools > 0 else total_tasks
-    denom = max(1, gate_base + asked_count)
-    auto_rate = 100.0 if (gate_base + asked_count) == 0 else round(((denom - asked_count) / denom) * 100.0, 1)
-    ask_rate = 0.0 if (gate_base + asked_count) == 0 else round((asked_count / denom) * 100.0, 1)
+
+    # Deduplicated command-guard accounting:
+    # executed_actions covers auto-passed + approval-approved tool calls;
+    # blocked_total and pending_ask_count were NOT executed so adding them yields exact total evaluated actions.
+    executed_actions = max(effective_tools, approval_approved)
+    total_guard_actions = executed_actions + blocked_total + pending_ask_count
+    auto_passed = max(0, executed_actions - approval_approved)
+    if total_guard_actions > 0:
+        guard_auto_rate: Optional[float] = round((auto_passed / total_guard_actions) * 100.0, 1)
+        guard_pass_rate: Optional[float] = round((executed_actions / total_guard_actions) * 100.0, 1)
+        auto_rate = guard_auto_rate
+        ask_rate = round((asked_count / total_guard_actions) * 100.0, 1)
+    else:
+        guard_auto_rate = None
+        guard_pass_rate = None
+        auto_rate = 100.0
+        ask_rate = 0.0
+
     if asked_count > 0:
         approved_pct = max(
-            0.0, min(100.0, round((max(0, asked_count - denied_or_locked) / asked_count) * 100.0, 1))
+            0.0, min(100.0, round((max(0, asked_count - approval_denied) / asked_count) * 100.0, 1))
         )
-    elif blocked_sandbox > 0:
-        sb_denom = max(blocked_sandbox, effective_tools + blocked_sandbox)
+    elif blocked_total > 0:
+        sb_denom = max(blocked_total, effective_tools + blocked_total)
         approved_pct = max(
-            0.0, min(100.0, round((max(0, sb_denom - blocked_sandbox) / sb_denom) * 100.0, 1))
+            0.0, min(100.0, round((max(0, sb_denom - blocked_total) / sb_denom) * 100.0, 1))
         )
     else:
         approved_pct = 100.0
-    z_risk = compute_z_risk(total_tasks, asked_count, denied_or_locked + blocked_sandbox)
+    z_risk = compute_z_risk(total_tasks, asked_count, blocked_total)
     est_sec = active_wall_sec if active_wall_sec > 0 else (completed_tasks * 3.0 + effective_tools * 1.5)
     hours_saved = round(est_sec / 3600.0, 2)
     active_hours = round(active_wall_sec / 3600.0, 2)
@@ -501,14 +581,31 @@ def query_hud(
     cache_hit_pct = compute_cache_hit_pct(inp_tok, cr_tok, cw_tok)
 
     tools_per_call = round(effective_tools / total_tasks, 1) if total_tasks > 0 else 0.0
+    calls_per_session = round(total_tasks / active_sessions, 1) if active_sessions > 0 else 0.0
     avg_cost_per_call_usd = round(total_cost_usd / total_tasks, 4) if total_tasks > 0 else 0.0
     avg_cost_per_session_usd = round(total_cost_usd / active_sessions, 4) if active_sessions > 0 else 0.0
     effective_usd_per_mtok = round((total_cost_usd / total_tokens) * 1_000_000.0, 3) if total_tokens > 0 else 0.0
-    auto_passed = (
-        max(0, effective_tools - asked_count - blocked_sandbox)
-        if effective_tools > 0
-        else total_tasks
-    )
+
+    top_tool_connectors: list[dict[str, Any]] = []
+    if total_conn_calls > 0 and sorted_conns:
+        for c_name, cnt in sorted_conns[:2]:
+            top_tool_connectors.append(
+                {
+                    "name": c_name,
+                    "calls": cnt,
+                    "pct": round((cnt / total_conn_calls) * 100.0, 1),
+                }
+            )
+        rest_conn_calls = sum(cnt for _, cnt in sorted_conns[2:])
+        if rest_conn_calls > 0:
+            top_tool_connectors.append(
+                {
+                    "name": "OTHER",
+                    "isOther": True,
+                    "calls": rest_conn_calls,
+                    "pct": round((rest_conn_calls / total_conn_calls) * 100.0, 1),
+                }
+            )
 
     all_channels_sorted = sorted(channel_map.values(), key=lambda x: (x["calls"], x["costUsd"]), reverse=True)
     total_channels = len(all_channels_sorted)
@@ -592,12 +689,31 @@ def query_hud(
             for m in top_model_rows
         ],
         "stages": {
-            "signals": total_tasks + effective_tools,
+            "sessions": active_sessions,
+            "endedSessions": ended_sessions,
+            "runningSessions": running_sessions,
+            "rootSessions": root_sessions,
+            "subSessions": sub_sessions,
+            "windowClippedSessions": window_clipped_sessions,
             "apiCalls": total_tasks,
+            "mainCalls": main_calls,
+            "auxCalls": aux_calls,
+            "callsPerSession": calls_per_session,
+            "toolCalls": effective_tools,
+            "topConnectors": top_tool_connectors,
+            "guardActions": total_guard_actions,
+            "guardAutoRate": guard_auto_rate,
+            "guardPassRate": guard_pass_rate,
             "autoPassed": auto_passed,
             "asked": asked_count,
-            "blocked": denied_or_locked + blocked_sandbox,
-            "delivered": completed_tasks,
+            "approvalApproved": approval_approved,
+            "approvalDenied": approval_denied,
+            "pendingAsk": pending_ask_count,
+            "policyBlocked": policy_blocked,
+            "blocked": blocked_total,
+            # Legacy compatibility fields
+            "signals": total_tasks + effective_tools,
+            "delivered": active_sessions,
         },
         "tokens": {
             "total": total_tokens,

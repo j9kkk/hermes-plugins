@@ -34,6 +34,9 @@ function Funnel3D({
   onToggleModel,
   onOpenSession,
   onOpenDetail,
+  onNavigateSessions,
+  onFocusConnectors,
+  onFocusGuard,
   themeMode,
 }) {
   const lang = useValue($lang)
@@ -462,14 +465,44 @@ function Funnel3D({
 
   const topWs = funnel?.topWorkspaces || []
   const topModels = funnel?.topModels || []
-  const stages = funnel?.stages || {
-    signals: kpis?.inboundItems || 0,
-    apiCalls: kpis?.totalTasks || 0,
-    autoPassed: Math.max(0, (kpis?.totalTasks || 0) - (kpis?.askedCount || 0)),
-    asked: kpis?.askedCount || 0,
-    blocked: kpis?.blockedSandbox || 0,
-    delivered: kpis?.outboundDeliverables || 0,
-  }
+  const rawStages = funnel?.stages || {}
+  const sessionsCount = Number(rawStages.sessions ?? funnel?.activeSessions ?? kpis?.activeSessions ?? 0)
+  const endedSessions = Number(rawStages.endedSessions ?? sessionsCount)
+  const runningSessions = Number(rawStages.runningSessions ?? Math.max(0, sessionsCount - endedSessions))
+  const rootSessions = Number(rawStages.rootSessions ?? sessionsCount)
+  const subSessions = Number(rawStages.subSessions ?? Math.max(0, sessionsCount - rootSessions))
+  const windowClippedSessions = Number(rawStages.windowClippedSessions ?? 0)
+
+  const apiCallsCount = Number(rawStages.apiCalls ?? kpis?.totalTasks ?? 0)
+  const auxCallsCount = Number(rawStages.auxCalls ?? 0)
+  const mainCallsCount = Number(rawStages.mainCalls ?? Math.max(0, apiCallsCount - auxCallsCount))
+  const callsPerSession = rawStages.callsPerSession != null
+    ? Number(rawStages.callsPerSession)
+    : (sessionsCount > 0 ? Math.round((apiCallsCount / sessionsCount) * 10) / 10 : 0)
+
+  const toolCallsCount = Number(
+    rawStages.toolCalls ?? Math.max(0, Number(rawStages.signals ?? kpis?.inboundItems ?? 0) - apiCallsCount)
+  )
+  const topToolConnectors = Array.isArray(rawStages.topConnectors) ? rawStages.topConnectors : []
+  const toolsPerCallVal = Number(funnel?.toolsPerCall ?? (apiCallsCount > 0 ? toolCallsCount / apiCallsCount : 0))
+
+  const askedCount = Number(rawStages.asked ?? kpis?.askedCount ?? 0)
+  const blockedCount = Number(rawStages.blocked ?? kpis?.blockedSandbox ?? 0)
+  const approvalApproved = Number(rawStages.approvalApproved ?? 0)
+  const approvalDenied = Number(rawStages.approvalDenied ?? 0)
+  const pendingAskCount = Number(rawStages.pendingAsk ?? 0)
+  const policyBlocked = Number(rawStages.policyBlocked ?? Math.max(0, blockedCount - approvalDenied))
+  const hasGuardActionsField = rawStages.guardActions !== undefined && rawStages.guardActions !== null
+  const guardActions = hasGuardActionsField
+    ? Number(rawStages.guardActions)
+    : (Math.max(toolCallsCount, approvalApproved) + blockedCount + pendingAskCount)
+  const autoPassedCount = Number(
+    rawStages.autoPassed ?? Math.max(0, Math.max(toolCallsCount, approvalApproved) - approvalApproved)
+  )
+  const guardAutoRate = rawStages.guardAutoRate !== undefined
+    ? rawStages.guardAutoRate
+    : (guardActions > 0 ? Math.round((autoPassedCount / guardActions) * 1000) / 10 : null)
+
   const tok = funnel?.tokens || {
     total: kpis?.totalTokens || 0,
     input: 0,
@@ -494,11 +527,92 @@ function Funnel3D({
   const inputShare = hasTokens ? Math.round(((Number(tok.input || 0) + Number(tok.cacheWrite || 0)) / tokSum) * 100) : 0
   const outputShare = hasTokens ? Math.max(0, 100 - cacheShare - inputShare) : 0
 
-  const sigBase = Math.max(1, stages.signals)
-  const callBarPct = stages.apiCalls > 0 ? Math.max(22, Math.min(86, Math.round((stages.apiCalls / sigBase) * 100))) : 0
-  const autoRateRatio = Math.max(0, Math.min(1, Number(kpis?.autoRate ?? 100) / 100))
-  const gateBarPct = (stages.apiCalls > 0 && autoRateRatio > 0) ? Math.min(100, Math.max(12, Math.round(autoRateRatio * callBarPct))) : 0
-  const delivBarPct = stages.delivered > 0 ? Math.min(100, Math.max(16, Math.round((stages.delivered / Math.max(1, stages.apiCalls)) * callBarPct))) : 0
+  // Exact proportional stack helper (strictly [0, 100], sum <= 100, zero artificial clamping)
+  const toStackPcts = (vals) => {
+    const clean = vals.map(v => Math.max(0, Number(v || 0)))
+    const sum = clean.reduce((a, b) => a + b, 0)
+    if (sum <= 0) return clean.map(() => 0)
+    const out = clean.map(v => Math.round((v / sum) * 1000) / 10)
+    const total = out.reduce((a, b) => a + b, 0)
+    if (total > 100 && out.length > 0) {
+      let maxIdx = 0
+      for (let i = 1; i < out.length; i++) {
+        if (out[i] > out[maxIdx]) maxIdx = i
+      }
+      out[maxIdx] = Math.max(0, Math.round((out[maxIdx] - (total - 100)) * 10) / 10)
+    }
+    return out
+  }
+
+  const [sessEndedPct, sessRunningPct] = toStackPcts([endedSessions, runningSessions])
+  const [callsMainPct, callsAuxPct] = toStackPcts([mainCallsCount, auxCallsCount])
+  const toolConnColors = ['var(--am-chart-3)', 'var(--am-accent)', 'var(--am-text-dim)']
+  const toolConnPcts = topToolConnectors.length > 0
+    ? toStackPcts(topToolConnectors.map(c => c.calls))
+    : (toolCallsCount > 0 ? [100] : [])
+  const [guardAutoPct, guardAskPct, guardBlkPct] = guardActions > 0
+    ? toStackPcts([autoPassedCount, approvalApproved + pendingAskCount, blockedCount])
+    : [0, 0, 0]
+
+  const sessSubLabel = sessionsCount > 0
+    ? (runningSessions > 0
+        ? `${formatCount(sessionsCount)} · ${tr('stageSessRunningShort', lang, { n: runningSessions })}`
+        : `${formatCount(sessionsCount)} · ${tr('stageSessEndedShort', lang, { n: endedSessions })}`)
+    : '0'
+  const callsSubLabel = apiCallsCount > 0
+    ? (auxCallsCount > 0
+        ? `${formatCount(apiCallsCount)} · ${tr('stageCallsAuxShort', lang, { n: formatCount(auxCallsCount) })}`
+        : `${formatCount(apiCallsCount)} · ${tr('stageCallsPerSess', lang, { n: callsPerSession.toFixed(1) })}`)
+    : '0'
+  const toolsSubLabel = toolCallsCount > 0
+    ? (topToolConnectors.length > 0
+        ? `${formatCount(toolCallsCount)} · ${topToolConnectors[0].name} ${Math.round(topToolConnectors[0].pct)}%`
+        : formatCount(toolCallsCount))
+    : '0'
+  const guardSubLabel = guardAutoRate === null
+    ? '—'
+    : (askedCount > 0
+        ? `${Number(guardAutoRate).toFixed(1)}% · ${tr('askedShort', lang)} ${askedCount} · ${tr('blockedShort', lang)} ${blockedCount}`
+        : `${Number(guardAutoRate).toFixed(1)}% · ${tr('blockedShort', lang)} ${blockedCount}`)
+  const guardValClass = guardAutoRate === null
+    ? 'am-fval'
+    : (blockedCount > 0 ? 'am-fval am-red' : (askedCount > 0 || Number(guardAutoRate) < 100 ? 'am-fval am-amber' : 'am-fval am-green'))
+
+  const sessTip = tr('stageSessTip', lang, {
+    total: formatCount(sessionsCount),
+    root: formatCount(rootSessions),
+    sub: formatCount(subSessions),
+    done: formatCount(endedSessions),
+    run: formatCount(runningSessions),
+  })
+  const callsTip = tr('stageCallsTip', lang, {
+    total: formatCount(apiCallsCount),
+    main: formatCount(mainCallsCount),
+    aux: formatCount(auxCallsCount),
+    perSess: callsPerSession.toFixed(1),
+  }) + (windowClippedSessions > 0 ? tr('stageCallsClippedNote', lang) : '')
+  const toolsBreakdownStr = topToolConnectors.length > 0
+    ? ' · ' + topToolConnectors.map(c => `${c.name} ${formatCount(c.calls)} (${Math.round(c.pct)}%)`).join(' / ')
+    : ''
+  const toolsTip = tr('stageToolsTip', lang, {
+    tools: formatCount(toolCallsCount),
+    calls: formatCount(apiCallsCount),
+    rate: toolsPerCallVal.toFixed(1),
+    breakdown: toolsBreakdownStr,
+  })
+  const guardTip = guardAutoRate === null
+    ? tr('stageGuardNoTools', lang)
+    : tr('stageGuardTip', lang, {
+        auto: formatCount(autoPassedCount),
+        total: formatCount(guardActions),
+        pct: Number(guardAutoRate).toFixed(1),
+        asked: formatCount(askedCount),
+        approved: formatCount(approvalApproved),
+        denied: formatCount(approvalDenied),
+        pending: formatCount(pendingAskCount),
+        policy: formatCount(policyBlocked),
+      })
+  const hasGuardActivity = askedCount > 0 || blockedCount > 0
 
   const tokenBreakdown = [
     { key: 'cacheRead', label: tr('tokCacheRead', lang), val: Number(tok.cacheRead || 0), color: 'var(--am-green)' },
@@ -843,35 +957,80 @@ function Funnel3D({
                       className: 'am-fcard-h',
                       children: [
                         jsx('span', { title: tr('funnelPipeline', lang), children: tr('funnelPipeline', lang) }),
-                        jsx('span', { className: 'am-orange', children: tr('funnelToolsPerCall', lang, { n: (funnel?.toolsPerCall || 0).toFixed(1) }) })
+                        jsx('span', { className: 'am-orange', title: toolsTip, children: tr('funnelToolsPerCall', lang, { n: toolsPerCallVal.toFixed(1) }) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: onNavigateSessions ? 'am-frow am-fclick' : 'am-frow',
+                      role: onNavigateSessions ? 'button' : undefined,
+                      tabIndex: onNavigateSessions ? 0 : undefined,
+                      onClick: onNavigateSessions ? () => onNavigateSessions() : undefined,
+                      onKeyDown: onNavigateSessions ? onKeyActivate(() => onNavigateSessions()) : undefined,
+                      title: sessTip,
+                      children: [
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageSessions', lang) }), jsx('span', { className: 'am-fval', children: sessSubLabel })] }),
+                        jsxs('div', {
+                          className: 'am-fstack-thin',
+                          children: [
+                            sessEndedPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${sessEndedPct}%`, background: 'var(--am-green)' } }) : null,
+                            sessRunningPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${sessRunningPct}%`, background: 'var(--am-accent)' } }) : null,
+                          ]
+                        })
                       ]
                     }),
                     jsxs('div', {
                       className: 'am-frow',
+                      title: callsTip,
                       children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageSignals', lang) }), jsx('span', { className: 'am-fval', children: formatCount(stages.signals) })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: stages.signals > 0 ? '100%' : '0%' } }) })
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageApiCalls', lang) }), jsx('span', { className: 'am-fval', children: callsSubLabel })] }),
+                        jsxs('div', {
+                          className: 'am-fstack-thin',
+                          children: [
+                            callsMainPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${callsMainPct}%`, background: 'var(--am-accent)' } }) : null,
+                            callsAuxPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${callsAuxPct}%`, background: 'var(--am-chart-4)' } }) : null,
+                          ]
+                        })
                       ]
                     }),
                     jsxs('div', {
-                      className: 'am-frow',
+                      className: onFocusConnectors ? 'am-frow am-fclick' : 'am-frow',
+                      role: onFocusConnectors ? 'button' : undefined,
+                      tabIndex: onFocusConnectors ? 0 : undefined,
+                      onClick: onFocusConnectors ? () => onFocusConnectors() : undefined,
+                      onKeyDown: onFocusConnectors ? onKeyActivate(() => onFocusConnectors()) : undefined,
+                      title: toolsTip,
                       children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageApiCalls', lang) }), jsx('span', { className: 'am-fval', children: formatCount(stages.apiCalls) })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${callBarPct}%` } }) })
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageTools', lang) }), jsx('span', { className: 'am-fval am-orange', children: toolsSubLabel })] }),
+                        jsx('div', {
+                          className: 'am-fstack-thin',
+                          children: toolConnPcts.map((pct, idx) =>
+                            pct > 0
+                              ? jsx('div', {
+                                  className: 'am-fbar-fill',
+                                  style: { width: `${pct}%`, background: toolConnColors[idx] || 'var(--am-text-dim)' },
+                                }, `tc-${idx}`)
+                              : null
+                          )
+                        })
                       ]
                     }),
                     jsxs('div', {
-                      className: 'am-frow',
+                      className: onFocusGuard ? 'am-frow am-fclick' : 'am-frow',
+                      role: onFocusGuard ? 'button' : undefined,
+                      tabIndex: onFocusGuard ? 0 : undefined,
+                      onClick: onFocusGuard ? () => onFocusGuard(hasGuardActivity) : undefined,
+                      onKeyDown: onFocusGuard ? onKeyActivate(() => onFocusGuard(hasGuardActivity)) : undefined,
+                      title: guardTip,
                       children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageGuard', lang) }), jsx('span', { className: 'am-fval am-green', children: `${Number(kpis?.autoRate ?? 100).toFixed(1)}% · ${tr('blockedShort', lang)} ${stages.blocked}` })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${gateBarPct}%`, background: stages.blocked > 0 ? 'var(--am-amber)' : 'var(--am-green)' } }) })
-                      ]
-                    }),
-                    jsxs('div', {
-                      className: 'am-frow',
-                      children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageDelivered', lang) }), jsx('span', { className: 'am-fval am-orange', children: formatCount(stages.delivered) })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${delivBarPct}%`, background: 'var(--am-chart-3)' } }) })
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageGuard', lang) }), jsx('span', { className: guardValClass, children: guardSubLabel })] }),
+                        jsxs('div', {
+                          className: 'am-fstack-thin',
+                          children: [
+                            guardAutoPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${guardAutoPct}%`, background: 'var(--am-green)' } }) : null,
+                            guardAskPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${guardAskPct}%`, background: 'var(--am-amber)' } }) : null,
+                            guardBlkPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${guardBlkPct}%`, background: 'var(--am-red)' } }) : null,
+                          ]
+                        })
                       ]
                     })
                   ]
@@ -949,7 +1108,11 @@ function Funnel3D({
 
       jsx('div', {
         className: 'am-fbottom-hint',
-        children: tr('funnelDragHint', lang, { inCount: formatCount(stages.signals), outCount: formatCount(stages.delivered) })
+        children: tr('funnelDragHint', lang, {
+          sess: formatCount(sessionsCount),
+          calls: formatCount(apiCallsCount),
+          tools: formatCount(toolCallsCount),
+        })
       })
     ]
   })

@@ -1,6 +1,6 @@
 """Official per-1M token USD pricing engine for Agent Monitor.
 
-Supports date-tiered official pricing, channel discount multipliers, canonical
+Supports official list pricing, channel discount multipliers, canonical
 model ID normalization, and persistent user edits in ``pricing.json``.
 """
 from __future__ import annotations
@@ -51,22 +51,6 @@ from .pricing_normalize import (
 logger = logging.getLogger(__name__)
 _PRICING_SCHEMA_VERSION = 2
 _RATE_FIELDS = RATE_FIELDS
-
-
-def _parse_iso_ms(val: Any) -> Optional[float]:
-    s = str(val or "").strip()
-    if not s:
-        return None
-    try:
-        if len(s) == 10:
-            dt = datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        else:
-            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-        return dt.timestamp() * 1000.0
-    except ValueError:
-        return None
 
 
 def _parse_strict_rate(val: Any, field: str, *, allow_zero: bool = True, max_val: float = 100000.0) -> float:
@@ -139,8 +123,6 @@ def _sanitize_model_patch(
         nxt["sourceUrl"] = str(base["sourceUrl"]).strip()
     if base.get("syncedFrom"):
         nxt["syncedFrom"] = str(base["syncedFrom"]).strip()
-    if isinstance(base.get("tiers"), list) and base.get("tiers"):
-        nxt["tiers"] = copy.deepcopy(base["tiers"])
 
     for field in _RATE_FIELDS:
         if field in entry and entry[field] is not None:
@@ -178,17 +160,6 @@ def _sanitize_model_patch(
         if sf:
             nxt["syncedFrom"] = sf
 
-    any_rate_changed = any(
-        field in entry and entry[field] is not None and not _float_eq(nxt[field], base.get(field, 0.0))
-        for field in _RATE_FIELDS
-    )
-    prev_cleared = bool(base.get("clearTiers"))
-    explicit_clear = entry.get("clearTiers")
-    if explicit_clear is True or (explicit_clear is not False and (prev_cleared or any_rate_changed)):
-        nxt.pop("tiers", None)
-        nxt["clearTiers"] = True
-    elif explicit_clear is False:
-        nxt.pop("clearTiers", None)
     return nxt
 
 
@@ -379,12 +350,9 @@ def _materialize_effective_config(state: Mapping[str, Any]) -> dict[str, Any]:
 
     for mk, entry in default_models.items():
         models[mk] = copy.deepcopy(entry)
-        tiers = copy.deepcopy(entry.get("tiers") or []) if isinstance(entry.get("tiers"), list) else []
         model_meta[mk] = {
             "origin": "builtin",
             "isBuiltin": True,
-            "hasTiers": bool(tiers),
-            "tiers": tiers,
             "sourceUrl": str(entry.get("sourceUrl") or ""),
             "syncedFrom": "",
             "defaultValues": {
@@ -409,44 +377,29 @@ def _materialize_effective_config(state: Mapping[str, Any]) -> dict[str, Any]:
             merged.update(copy.deepcopy(entry))
             if not entry.get("sourceUrl") and models[mk].get("sourceUrl"):
                 merged["sourceUrl"] = models[mk]["sourceUrl"]
-            if (
-                any(not _float_eq(merged.get(f), default_models[mk].get(f)) for f in _RATE_FIELDS)
-                or entry.get("clearTiers") is True
-            ):
-                merged.pop("tiers", None)
-            merged.pop("clearTiers", None)
             merged.pop("syncedFrom", None)
             models[mk] = merged
             model_meta[mk]["origin"] = "synced"
             model_meta[mk]["syncedFrom"] = entry_source
             model_meta[mk]["sourceUrl"] = str(merged.get("sourceUrl") or "")
-            model_meta[mk]["hasTiers"] = bool(isinstance(merged.get("tiers"), list) and merged.get("tiers"))
-            if not model_meta[mk]["hasTiers"]:
-                model_meta[mk]["tiers"] = []
         else:
             cleaned_model = copy.deepcopy(entry)
-            cleaned_model.pop("clearTiers", None)
             cleaned_model.pop("syncedFrom", None)
             models[mk] = cleaned_model
             model_meta[mk] = {
                 "origin": "synced",
                 "isBuiltin": False,
-                "hasTiers": False,
-                "tiers": [],
                 "sourceUrl": str(cleaned_model.get("sourceUrl") or ""),
                 "syncedFrom": entry_source,
             }
 
     for mk, entry in (state.get("customModels") or {}).items():
         cleaned_model = copy.deepcopy(entry)
-        cleaned_model.pop("clearTiers", None)
         cleaned_model.pop("syncedFrom", None)
         models[mk] = cleaned_model
         model_meta[mk] = {
             "origin": "custom",
             "isBuiltin": False,
-            "hasTiers": False,
-            "tiers": [],
             "sourceUrl": str(cleaned_model.get("sourceUrl") or ""),
             "syncedFrom": "",
         }
@@ -457,34 +410,17 @@ def _materialize_effective_config(state: Mapping[str, Any]) -> dict[str, Any]:
             merged.update(copy.deepcopy(entry))
             if not entry.get("sourceUrl") and models[mk].get("sourceUrl"):
                 merged["sourceUrl"] = models[mk]["sourceUrl"]
-            if (
-                mk in default_models
-                and (
-                    any(not _float_eq(merged.get(f), default_models[mk].get(f)) for f in _RATE_FIELDS)
-                    or entry.get("clearTiers") is True
-                )
-            ):
-                merged.pop("tiers", None)
-            elif mk not in default_models:
-                merged.pop("tiers", None)
-            merged.pop("clearTiers", None)
             merged.pop("syncedFrom", None)
             models[mk] = merged
             model_meta[mk]["origin"] = "override"
             model_meta[mk]["sourceUrl"] = str(merged.get("sourceUrl") or "")
-            model_meta[mk]["hasTiers"] = bool(isinstance(merged.get("tiers"), list) and merged.get("tiers"))
-            if not model_meta[mk]["hasTiers"]:
-                model_meta[mk]["tiers"] = []
         else:
             cleaned_model = copy.deepcopy(entry)
-            cleaned_model.pop("clearTiers", None)
             cleaned_model.pop("syncedFrom", None)
             models[mk] = cleaned_model
             model_meta[mk] = {
                 "origin": "custom",
                 "isBuiltin": False,
-                "hasTiers": False,
-                "tiers": [],
                 "sourceUrl": str(cleaned_model.get("sourceUrl") or ""),
                 "syncedFrom": "",
             }
@@ -507,28 +443,6 @@ def _materialize_effective_config(state: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _compile_parsed_tiers(models: Mapping[str, Any]) -> dict[str, tuple[tuple[float, dict[str, Any]], ...]]:
-    """Pre-parse and sort tiered pricing dates once on config load/materialization."""
-    compiled: dict[str, tuple[tuple[float, dict[str, Any]], ...]] = {}
-    for mk, entry in models.items():
-        if not isinstance(entry, Mapping):
-            continue
-        tiers = entry.get("tiers")
-        if not isinstance(tiers, list) or not tiers:
-            continue
-        parsed: list[tuple[float, dict[str, Any]]] = []
-        for tier in tiers:
-            if not isinstance(tier, Mapping):
-                continue
-            eff = _parse_iso_ms(tier.get("effectiveFrom"))
-            if eff is not None:
-                parsed.append((eff, dict(tier)))
-        if parsed:
-            parsed.sort(key=lambda item: item[0])
-            compiled[mk] = tuple(parsed)
-    return compiled
-
-
 class PricingEngine:
     def __init__(self, data_dir: str | Path) -> None:
         self.file_path = Path(data_dir) / "pricing.json"
@@ -538,9 +452,6 @@ class PricingEngine:
         self._corrupt_on_disk: bool = False
         self._state: dict[str, Any] = self._load_state()
         self.config: dict[str, Any] = _materialize_effective_config(self._state)
-        self._parsed_tiers: dict[str, tuple[tuple[float, dict[str, Any]], ...]] = _compile_parsed_tiers(
-            self.config.get("models") or {}
-        )
 
     def _backup_corrupt_file_locked(self) -> Optional[Path]:
         if not self._corrupt_on_disk or not self.file_path.is_file():
@@ -607,13 +518,11 @@ class PricingEngine:
                     if mtime_ns != self._mtime_ns:
                         self._state = self._load_state()
                         self.config = _materialize_effective_config(self._state)
-                        self._parsed_tiers = _compile_parsed_tiers(self.config.get("models") or {})
                         self._write_gen += 1
                 elif self._mtime_ns != -1:
                     self._mtime_ns = -1
                     self._state = _default_state()
                     self.config = _materialize_effective_config(self._state)
-                    self._parsed_tiers = _compile_parsed_tiers(self.config.get("models") or {})
                     self._write_gen += 1
             except OSError:
                 pass
@@ -769,22 +678,8 @@ class PricingEngine:
                     cleaned = _sanitize_model_patch(mk, entry, fallback=fallback, strict=True)
 
                     if is_builtin or is_synced:
-                        baseline_has_tiers = bool(
-                            baseline is not None and isinstance(baseline.get("tiers"), list) and baseline.get("tiers")
-                        )
-                        any_rate_in_entry = any(
-                            field in entry and entry[field] is not None for field in _RATE_FIELDS
-                        )
-                        explicit_clear_tiers = baseline_has_tiers and (
-                            entry.get("clearTiers") is True
-                            or (bool(cleaned.get("clearTiers")) and not any_rate_in_entry and entry.get("clearTiers") is not False)
-                        )
                         # Avoid freezing untouched entries when legacy clients send full catalog
-                        if (
-                            baseline is not None
-                            and _model_entry_matches(cleaned, baseline)
-                            and not explicit_clear_tiers
-                        ):
+                        if baseline is not None and _model_entry_matches(cleaned, baseline):
                             next_state["userOverrides"].pop(mk, None)
                             continue
                         next_state["userOverrides"][mk] = cleaned
@@ -794,7 +689,6 @@ class PricingEngine:
             self._atomic_write_state(next_state)
             self._state = next_state
             self.config = _materialize_effective_config(next_state)
-            self._parsed_tiers = _compile_parsed_tiers(self.config.get("models") or {})
             self._write_gen += 1
             return copy.deepcopy(self.config)
 
@@ -844,7 +738,6 @@ class PricingEngine:
             self._atomic_write_state(next_state)
             self._state = next_state
             self.config = _materialize_effective_config(next_state)
-            self._parsed_tiers = _compile_parsed_tiers(self.config.get("models") or {})
             self._write_gen += 1
             return {
                 "applied": applied,
@@ -917,26 +810,6 @@ class PricingEngine:
                 if entry.get("cacheWrite") is not None
                 else inp_default,
             }
-
-            effective_ts = ts_ms if ts_ms else time.time() * 1000.0
-            parsed_tiers = self._parsed_tiers.get(matched_key)
-            if parsed_tiers and effective_ts:
-                for eff, tier in parsed_tiers:
-                    if effective_ts >= eff:
-                        rate = {
-                            "input": safe_float(tier.get("input"), rate["input"])
-                            if tier.get("input") is not None
-                            else rate["input"],
-                            "output": safe_float(tier.get("output"), rate["output"])
-                            if tier.get("output") is not None
-                            else rate["output"],
-                            "cacheRead": safe_float(tier.get("cacheRead"), rate["cacheRead"])
-                            if tier.get("cacheRead") is not None
-                            else rate["cacheRead"],
-                            "cacheWrite": safe_float(tier.get("cacheWrite"), rate["cacheWrite"])
-                            if tier.get("cacheWrite") is not None
-                            else rate["cacheWrite"],
-                        }
 
             ch_key = str(billing_provider or "official").strip().lower()
             cm = cfg.get("channelMultipliers") or {}

@@ -49,8 +49,6 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
     "compute_catalog_diff": ("pricing_sync", "compute_catalog_diff"),
     "fetch_catalog_source": ("pricing_sync", "fetch_catalog_source"),
     "fetch_live_fx": ("pricing_sync", "fetch_live_fx"),
-    "get_local_cache_info": ("pricing_sync", "get_local_cache_info"),
-    "lookup_local_cache_suggestions": ("pricing_sync", "lookup_local_cache_suggestions"),
     # projects
     "ProjectRegistry": ("projects", "ProjectRegistry"),
     "canonicalize_project_key": ("projects", "canonicalize_project_key"),

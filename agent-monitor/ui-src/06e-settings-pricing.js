@@ -24,11 +24,6 @@ const PricingModelRow = memo(function PricingModelRow({
     meta.origin === 'custom' ? 'am-pr-row-custom' : '',
     meta.origin === 'synced' ? 'am-pr-row-synced' : '',
   ].filter(Boolean).join(' ')
-  const tiersTip = meta.hasTiers && meta.tiers?.length
-    ? tr('prTieredTip', lang, {
-        tiers: meta.tiers.map(t => `${t.effectiveFrom}: $${t.input}/$${t.output}`).join(' → ')
-      })
-    : ''
   const safeUrl = isSafeHttpsUrl(meta.sourceUrl || model.sourceUrl) ? (meta.sourceUrl || model.sourceUrl).trim() : ''
   const canReset = Boolean(meta.isBuiltin && (meta.origin !== 'builtin' || isDirty))
   const canDelete = !meta.isBuiltin
@@ -45,7 +40,6 @@ const PricingModelRow = memo(function PricingModelRow({
             !isDirty && meta.origin === 'override' ? jsx('span', { className: 'am-chip', style: { borderColor: 'var(--am-accent-border)', color: 'var(--am-accent)' }, children: tr('prBadgeOverride', lang) }) : null,
             !isDirty && meta.origin === 'custom' ? jsx('span', { className: 'am-chip', children: tr('prBadgeCustom', lang) }) : null,
             !isDirty && meta.origin === 'synced' ? jsx('span', { className: 'am-chip am-chip-ok', title: meta.syncedFrom || '', children: tr('prBadgeSynced', lang) }) : null,
-            meta.hasTiers ? jsx('span', { className: 'am-chip am-chip-warn', title: tiersTip, children: tr('prBadgeTiered', lang) }) : null,
             safeUrl ? jsx('a', {
               className: 'am-pr-ext-link',
               href: safeUrl,
@@ -445,8 +439,7 @@ function SettingsPricingTab({
                       onClick: () => handlePrefillUnmatched(u),
                       children: [
                         jsx('strong', { children: u.canonicalModel }),
-                        jsx('span', { className: 'am-mono', children: `${formatCount(u.calls)}c · ${formatCount(u.tokens, { unit: 'tok' })}` }),
-                        u.suggestedRate ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prUnmatchedSugTag', lang) }) : null
+                        jsx('span', { className: 'am-mono', children: `${formatCount(u.calls)}c · ${formatCount(u.tokens, { unit: 'tok' })}` })
                       ]
                     }, u.canonicalModel)
                   )
@@ -500,7 +493,6 @@ function SettingsPricingTab({
                           ['all', tr('prFilterAll', lang, { n: pricingViewData.counts.all })],
                           ['used', tr('prFilterUsed', lang, { n: pricingViewData.counts.used })],
                           ['custom', tr('prFilterCustom', lang, { n: pricingViewData.counts.custom })],
-                          ['tiered', tr('prFilterTiered', lang, { n: pricingViewData.counts.tiered })],
                         ].map(([fid, label]) =>
                           jsx('button', {
                             type: 'button',
@@ -753,7 +745,7 @@ function SettingsPricingTab({
                       const dirtySet = activeDiff.dirtyModelSet || new Set([...(activeDiff.dirtyModels || []), ...(activeDiff.resetModels || [])])
                       const usageMap = pricingCfg.usageStats?.byModel || {}
                       const metaMap = pricingCfg.modelMeta || {}
-                      const defaultMeta = { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
+                      const defaultMeta = { origin: 'custom', isBuiltin: false, sourceUrl: '' }
                       return jsxs('table', {
                         className: 'am-table',
                         children: [

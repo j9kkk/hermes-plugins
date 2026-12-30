@@ -25,7 +25,8 @@ function LiveClock({ themeMode }) {
 // ---------------------------------------------------------------------------
 // Unified View State Component (Loading / Error / Empty)
 // ---------------------------------------------------------------------------
-function PanelState({ status, error, onRetry, emptyText, loadingText, compact, lang }) {
+function PanelState({ status, error, onRetry, emptyText, loadingText, compact, lang, ctx }) {
+  const [cmdCopied, setCmdCopied] = useState(false)
   if (status === 'loading') {
     return jsx('div', {
       className: `am-state-box${compact ? ' compact' : ''}`,
@@ -33,17 +34,71 @@ function PanelState({ status, error, onRetry, emptyText, loadingText, compact, l
     })
   }
   if (status === 'error') {
+    const isNotEnabled = error?.code === '404'
+    const enableCmd = isNotEnabled ? buildProfileEnableCommand(error?.profile) : ''
+    const handleCopyCmd = () => {
+      if (!enableCmd) return
+      copyTextToClipboard(enableCmd, ctx).then(ok => {
+        if (ok) {
+          setCmdCopied(true)
+          setTimeout(() => setCmdCopied(false), 1800)
+        }
+      })
+    }
     return jsxs('div', {
-      className: `am-state-box error${compact ? ' compact' : ''}`,
+      className: `am-state-box ${isNotEnabled ? 'warn' : 'error'}${compact ? ' compact' : ''}`,
       children: [
         jsx('div', { className: 'am-state-msg', children: formatApiErrorText(error, lang) }),
-        onRetry ? jsx('button', { type: 'button', className: 'am-btn', onClick: onRetry, children: tr('retryConnect', lang) }) : null
+        enableCmd ? jsx('code', { className: 'am-state-cmd', children: enableCmd }) : null,
+        (onRetry || enableCmd) ? jsxs('div', {
+          className: 'am-state-actions',
+          children: [
+            enableCmd ? jsx('button', { type: 'button', className: 'am-btn', onClick: handleCopyCmd, children: tr(cmdCopied ? 'copiedCmd' : 'copyEnableCmd', lang) }) : null,
+            onRetry ? jsx('button', { type: 'button', className: 'am-btn', onClick: onRetry, children: tr('retryConnect', lang) }) : null
+          ]
+        }) : null
       ]
     })
   }
   return jsx('div', {
     className: `am-state-box${compact ? ' compact' : ''}`,
     children: jsx('div', { className: 'am-state-msg', children: emptyText })
+  })
+}
+
+function BackendErrorBanner({ error, onRetry, ctx, lang }) {
+  const [cmdCopied, setCmdCopied] = useState(false)
+  if (!error) return null
+  const isNotEnabled = error.code === '404'
+  const enableCmd = isNotEnabled ? buildProfileEnableCommand(error.profile) : ''
+  const handleCopyCmd = () => {
+    if (!enableCmd) return
+    copyTextToClipboard(enableCmd, ctx).then(ok => {
+      if (ok) {
+        setCmdCopied(true)
+        setTimeout(() => setCmdCopied(false), 1800)
+      }
+    })
+  }
+  return jsxs('div', {
+    className: `am-bar ${isNotEnabled ? 'am-warn-banner' : 'am-offline'}${enableCmd ? ' am-err-banner' : ''}`,
+    children: [
+      jsxs('div', {
+        className: 'am-err-banner-top',
+        style: enableCmd ? undefined : { width: '100%' },
+        children: [
+          jsx('span', { className: `am-mono ${isNotEnabled ? 'am-amber' : 'am-red'}`, style: { flex: 1 }, children: formatApiErrorText(error, lang) }),
+          jsxs('div', {
+            style: { display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+            children: [
+              enableCmd ? jsx('button', { type: 'button', className: 'am-btn', onClick: handleCopyCmd, children: tr(cmdCopied ? 'copiedCmd' : 'copyEnableCmd', lang) }) : null,
+              jsx('button', { type: 'button', className: 'am-btn', onClick: onRetry, children: tr('retryConnect', lang) })
+            ]
+          })
+        ]
+      }),
+      enableCmd ? jsx('code', { className: 'am-state-cmd', children: enableCmd }) : null
+    ]
   })
 }
 

@@ -37,20 +37,82 @@ def test_schema_user_version_skips_redundant_ddl(tmp_path: Path) -> None:
     rt = RuntimeStateStore(tmp_path)
     try:
         uv = rt.conn.execute("PRAGMA user_version").fetchone()[0]
-        assert uv == 3
+        assert uv == 4
         sb_indexes = {r[1] for r in rt.conn.execute("PRAGMA index_list(sandbox_logs)").fetchall()}
         assert "idx_sandbox_verdict_ts" in sb_indexes
         ap_cols = {r[1] for r in rt.conn.execute("PRAGMA table_info(approvals)").fetchall()}
         assert {"kind", "profile", "command"}.issubset(ap_cols)
+        sb_cols = {r[1] for r in rt.conn.execute("PRAGMA table_info(sandbox_logs)").fetchall()}
+        assert "approval_id" in sb_cols
     finally:
         rt.close()
 
-    # Re-opening at user_version == 3 must succeed cleanly and keep existing data intact
+    # Re-opening at user_version == 4 must succeed cleanly and keep existing data intact
     rt2 = RuntimeStateStore(tmp_path)
     try:
-        assert rt2.conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert rt2.conn.execute("PRAGMA user_version").fetchone()[0] == 4
     finally:
         rt2.close()
+
+
+def test_sandbox_approval_id_migration_and_blocked_entries_query(tmp_path: Path) -> None:
+    # Simulate a pre-v4 runtime.db without sandbox_logs.approval_id
+    db_path = tmp_path / "runtime.db"
+    import sqlite3
+
+    raw = sqlite3.connect(str(db_path))
+    raw.executescript(
+        """
+        CREATE TABLE approvals (
+          id TEXT PRIMARY KEY, ts INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'ASK',
+          mode TEXT NOT NULL DEFAULT 'ASK', kind TEXT NOT NULL DEFAULT 'gate',
+          profile TEXT NOT NULL DEFAULT 'default', agent TEXT NOT NULL DEFAULT 'hermes:default',
+          workspace TEXT NOT NULL DEFAULT 'default', workspace_path TEXT DEFAULT '',
+          project TEXT NOT NULL DEFAULT '', session_id TEXT DEFAULT '',
+          provider TEXT NOT NULL DEFAULT 'OTHER', model TEXT NOT NULL DEFAULT 'unknown',
+          channel TEXT NOT NULL DEFAULT 'shell', title TEXT NOT NULL,
+          command TEXT NOT NULL DEFAULT '', detail TEXT DEFAULT '',
+          source TEXT NOT NULL DEFAULT 'hermes', resolved_at INTEGER
+        );
+        CREATE TABLE traces (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, agent TEXT, workspace TEXT, session_id TEXT, action TEXT, message TEXT, level TEXT, source TEXT);
+        CREATE TABLE sandbox_logs (
+          id TEXT PRIMARY KEY, ts INTEGER NOT NULL, agent TEXT NOT NULL DEFAULT 'hermes:default',
+          workspace TEXT NOT NULL DEFAULT 'default', session_id TEXT DEFAULT '',
+          command TEXT NOT NULL, verdict TEXT NOT NULL, reason TEXT DEFAULT '', source TEXT NOT NULL DEFAULT 'hermes'
+        );
+        CREATE TABLE live_latencies (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT, agent TEXT, workspace TEXT, session_id TEXT, connector TEXT, tool_name TEXT, latency_ms INTEGER, ok INTEGER);
+        PRAGMA user_version = 3;
+        """
+    )
+    now_ms = int(time.time() * 1000)
+    raw.execute(
+        "INSERT INTO sandbox_logs VALUES ('sb-old', ?, 'hermes:default', 'demo', 's1', 'rm -rf /x', 'BLOCKED', 'Denied on dashboard (ask-old)', 'hermes')",
+        (now_ms,),
+    )
+    raw.commit()
+    raw.close()
+
+    rt = RuntimeStateStore(tmp_path)
+    try:
+        assert rt.conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        rec = rt.record_sandbox(
+            {
+                "id": "sb-new",
+                "ts": now_ms,
+                "workspace": "demo",
+                "command": "rm -rf /y",
+                "verdict": "BLOCKED",
+                "reason": "Denied on dashboard (ask-new)",
+                "approvalId": "ask-new",
+            }
+        )
+        assert rec["approvalId"] == "ask-new"
+        entries = rt.query_sandbox_blocked_entries(now_ms - 5000, now_ms + 5000, workspace="demo")
+        by_aid = {(e["approvalId"], e["reason"]) for e in entries}
+        assert ("ask-new", "Denied on dashboard (ask-new)") in by_aid
+        assert ("", "Denied on dashboard (ask-old)") in by_aid
+    finally:
+        rt.close()
 
 
 def test_native_mirror_readonly_and_profile_decision_isolation(tmp_path: Path) -> None:

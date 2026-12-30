@@ -4,6 +4,7 @@
 function HudView({
   setView,
   setSettingsTab,
+  openCostSessions,
   currency,
   lang,
   themeMode,
@@ -24,6 +25,19 @@ function HudView({
   funnelData,
   hudInitialLoading,
 }) {
+  const connPanelRef = useRef(null)
+  const sandboxPanelRef = useRef(null)
+  const focusPanel = (ref) => {
+    const el = ref?.current
+    if (!el) return
+    try { el.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }) } catch {}
+    if (el.classList) {
+      el.classList.remove('am-panel-flash')
+      void el.offsetWidth
+      el.classList.add('am-panel-flash')
+    }
+  }
+
   return (
   hudInitialLoading
     ? jsx(PanelState, { status: 'loading', lang })
@@ -161,6 +175,16 @@ function HudView({
                 onToggleModel: m => setFilters(prev => ({ ...prev, model: prev.model === m ? '' : m })),
                 onOpenSession: openSessionSafe,
                 onOpenDetail: openSessionModal,
+                onNavigateSessions: () => (openCostSessions ? openCostSessions() : setView('cost')),
+                onFocusConnectors: () => focusPanel(connPanelRef),
+                onFocusGuard: (hasGuardActivity) => {
+                  if (hasGuardActivity) {
+                    focusPanel(sandboxPanelRef)
+                  } else {
+                    setView('settings')
+                    setSettingsTab('guard')
+                  }
+                },
                 themeMode,
               })
             ]
@@ -341,6 +365,7 @@ function HudView({
 
           // CONNECTOR HEATMAP
           jsxs('div', {
+            ref: connPanelRef,
             className: 'am-panel am-p-conn',
             children: [
               jsxs('div', {
@@ -368,6 +393,7 @@ function HudView({
 
           // SANDBOX AUDIT
           jsxs('div', {
+            ref: sandboxPanelRef,
             className: 'am-panel am-p-sb',
             children: [
               jsxs('div', {

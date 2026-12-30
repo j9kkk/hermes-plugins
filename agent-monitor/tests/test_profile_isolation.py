@@ -360,6 +360,21 @@ def test_profile_identity_consistency_for_default_and_reserved_prefix_and_case_c
         monkeypatch.setattr(plugin_api, "_get_store", lambda hermes_home=None: (store, cfg))
 
         client = TestClient(app)
+        # Primary `sessionProfile` query param (avoids Hermes gateway-reserved `?profile=`)
+        assert client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=").status_code == 400
+        assert client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=%20%20").status_code == 400
+        assert client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=hermes:").status_code == 400
+        assert client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=ALPHA").status_code == 404
+        r_sp_upper = client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=Alpha")
+        assert r_sp_upper.status_code == 200 and r_sp_upper.json()["totalInputTokens"] == 100_000
+        r_sp_lower = client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=alpha")
+        assert r_sp_lower.status_code == 200 and r_sp_lower.json()["totalInputTokens"] == 200_000
+        r_sp_esc = client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=profile:profile:default")
+        assert r_sp_esc.status_code == 200 and r_sp_esc.json()["totalInputTokens"] == 85_000
+        # `sessionProfile` takes precedence if legacy `profile` is also present in query string
+        r_prec = client.get("/api/plugins/agent-monitor/sessions/shared-sid?sessionProfile=alpha&profile=Alpha")
+        assert r_prec.status_code == 200 and r_prec.json()["totalInputTokens"] == 200_000
+        # Legacy `?profile=` fallback remains supported for backwards compatibility
         assert client.get("/api/plugins/agent-monitor/sessions/shared-sid?profile=").status_code == 400
         assert client.get("/api/plugins/agent-monitor/sessions/shared-sid?profile=%20%20").status_code == 400
         assert client.get("/api/plugins/agent-monitor/sessions/shared-sid?profile=hermes:").status_code == 400

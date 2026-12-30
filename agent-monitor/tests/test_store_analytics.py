@@ -771,3 +771,176 @@ def test_t2_hud_session_cards_scoped_detail_aux_title_and_cross_profile_isolatio
     finally:
         store.close()
         store_w.close()
+
+
+def test_hud_execution_pipeline_and_deduplicated_guard_metrics(tmp_path: Path) -> None:
+    """Verify execution-pipeline stage accounting: session split, main/aux calls, top connectors,
+    strict approval/sandbox block deduplication, and non-100% autoRate under direct policy blocks."""
+    hh = tmp_path / "hermes_home"
+    dd = tmp_path / "am_data"
+    hh.mkdir()
+    dd.mkdir()
+    now = time.time()
+    now_ms = int(now * 1000)
+
+    conn = sqlite3.connect(str(hh / "state.db"))
+    conn.executescript(
+        """
+        CREATE TABLE sessions (
+            id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, model TEXT,
+            billing_provider TEXT, billing_base_url TEXT, title TEXT,
+            started_at REAL, ended_at REAL, last_activity_at REAL, end_reason TEXT,
+            message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            cwd TEXT, git_repo_root TEXT, project_id TEXT,
+            estimated_cost_usd REAL, actual_cost_usd REAL
+        );
+        CREATE TABLE session_model_usage (
+            session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+            billing_mode TEXT, task TEXT, api_call_count INTEGER,
+            input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+            estimated_cost_usd REAL, actual_cost_usd REAL, first_seen REAL, last_seen REAL
+        );
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT,
+            content TEXT, tool_name TEXT, timestamp REAL
+        );
+        """
+    )
+    # 2 sessions: s-root (ended) + s-sub (running, child of s-root)
+    conn.execute(
+        """
+        INSERT INTO sessions VALUES (
+            's-root', '', 'cli', 'gpt-4o', 'openai', '', 'Main Root Session',
+            ?, ?, ?, 'completed', 20, 10, 8, 10000, 2000, 5000, 0, 0,
+            '/work/demo', '/work/demo', '', 0, 0
+        )
+        """,
+        (now - 300, now - 120, now - 120),
+    )
+    conn.execute(
+        """
+        INSERT INTO sessions VALUES (
+            's-sub', 's-root', 'cli', 'gpt-4o', 'openai', '', 'Running Child Session',
+            ?, 0, ?, '', 4, 0, 2, 2000, 500, 1000, 0, 0,
+            '/work/demo', '/work/demo', '', 0, 0
+        )
+        """,
+        (now - 60, now - 10),
+    )
+    # Main calls (8 + 2 = 10) + aux calls (2) => total apiCalls = 12
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES ('s-root', 'gpt-4o', 'openai', '', '', '', 8, 10000, 2000, 5000, 0, 0, 0, 0, ?, ?)",
+        (now - 300, now - 120),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES ('s-root', 'gpt-4o-mini', 'openai', '', '', 'title', 2, 500, 100, 0, 0, 0, 0, 0, ?, ?)",
+        (now - 290, now - 120),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES ('s-sub', 'gpt-4o', 'openai', '', '', '', 2, 2000, 500, 1000, 0, 0, 0, 0, ?, ?)",
+        (now - 60, now - 10),
+    )
+    # Pure-chat session with 0 tools for zero-action guard check (filtered via model='claude-haiku-4-5')
+    conn.execute(
+        """
+        INSERT INTO sessions VALUES (
+            's-chat', '', 'cli', 'claude-haiku-4-5', 'anthropic', '', 'Chat Only',
+            ?, ?, ?, 'completed', 2, 0, 1, 1000, 200, 0, 0, 0,
+            '/work/chat', '/work/chat', '', 0, 0
+        )
+        """,
+        (now - 50, now - 40, now - 40),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES ('s-chat', 'claude-haiku-4-5', 'anthropic', '', '', '', 1, 1000, 200, 0, 0, 0, 0, 0, ?, ?)",
+        (now - 50, now - 40),
+    )
+    # 10 executed tool calls on s-root: 6 FILES, 3 SHELL, 1 WEB
+    for i in range(6):
+        conn.execute("INSERT INTO messages (session_id, role, content, tool_name, timestamp) VALUES ('s-root', 'tool', '', 'read_file', ?)", (now - 200 + i,))
+    for i in range(3):
+        conn.execute("INSERT INTO messages (session_id, role, content, tool_name, timestamp) VALUES ('s-root', 'tool', '', 'terminal', ?)", (now - 180 + i,))
+    conn.execute("INSERT INTO messages (session_id, role, content, tool_name, timestamp) VALUES ('s-root', 'tool', '', 'web_search', ?)", (now - 170,))
+    conn.commit()
+    conn.close()
+
+    store = TelemetryStore(hermes_home=hh, data_dir=dd)
+    try:
+        # Case A: Zero-tool chat session -> guardAutoRate is None, kpis.autoRate stays 100.0
+        hud_chat = store.query({"range": "live", "workspace": "chat"})
+        st_chat = hud_chat["funnel"]["stages"]
+        assert st_chat["sessions"] == 1
+        assert st_chat["endedSessions"] == 1
+        assert st_chat["runningSessions"] == 0
+        assert st_chat["toolCalls"] == 0
+        assert st_chat["guardActions"] == 0
+        assert st_chat["guardAutoRate"] is None
+        assert st_chat["guardPassRate"] is None
+        assert hud_chat["kpis"]["autoRate"] == 100.0
+
+        # Case B: Policy-only direct blocks (block mode, 0 approvals) must reduce autoRate below 100%!
+        store.runtime.record_sandbox(
+            {"id": "sb-pol-1", "ts": now_ms - 5000, "workspace": "demo", "command": "rm -rf /a", "verdict": "BLOCKED", "reason": "Blocked by policy"}
+        )
+        store.runtime.record_sandbox(
+            {"id": "sb-pol-2", "ts": now_ms - 4000, "workspace": "demo", "command": "rm -rf /b", "verdict": "BLOCKED", "reason": "Blocked by policy"}
+        )
+        hud_pol = store.query({"range": "live", "workspace": "demo"})
+        st_pol = hud_pol["funnel"]["stages"]
+        assert st_pol["sessions"] == 2
+        assert st_pol["endedSessions"] == 1 and st_pol["runningSessions"] == 1
+        assert st_pol["rootSessions"] == 1 and st_pol["subSessions"] == 1
+        assert st_pol["apiCalls"] == 12
+        assert st_pol["mainCalls"] == 10 and st_pol["auxCalls"] == 2
+        assert st_pol["callsPerSession"] == 6.0
+        assert st_pol["toolCalls"] == 10
+        assert [c["name"] for c in st_pol["topConnectors"]] == ["FILES", "SHELL", "OTHER"]
+        assert st_pol["topConnectors"][0]["calls"] == 6 and st_pol["topConnectors"][0]["pct"] == 60.0
+        assert st_pol["asked"] == 0
+        assert st_pol["policyBlocked"] == 2
+        assert st_pol["blocked"] == 2
+        assert st_pol["guardActions"] == 12  # 10 executed + 2 policy blocked
+        assert st_pol["autoPassed"] == 10
+        assert st_pol["guardAutoRate"] == round(10 / 12 * 100.0, 1)  # 83.3%, NEVER 100.0%!
+        assert hud_pol["kpis"]["autoRate"] == round(10 / 12 * 100.0, 1)
+
+        # Case C: Mixed approvals (1 approved, 1 denied with approvalId, 1 legacy denied matched via reason)
+        # Verify ZERO double-counting of blocked count and ZERO double-counting of approved calls in denom!
+        store.runtime.create_approval({"id": "ask-ok", "ts": now_ms - 3000, "workspace": "demo", "title": "git push"})
+        store.runtime.decide_approval("ask-ok", "approve")
+        store.runtime.record_sandbox(
+            {"id": "sb-ok", "ts": now_ms - 2900, "workspace": "demo", "command": "git push", "verdict": "SBOX", "reason": "Approved on dashboard (ask-ok)", "approvalId": "ask-ok"}
+        )
+
+        store.runtime.create_approval({"id": "ask-deny-new", "ts": now_ms - 2500, "workspace": "demo", "title": "rm -rf /c"})
+        store.runtime.decide_approval("ask-deny-new", "deny")
+        store.runtime.record_sandbox(
+            {"id": "sb-deny-new", "ts": now_ms - 2400, "workspace": "demo", "command": "rm -rf /c", "verdict": "BLOCKED", "reason": "Denied on dashboard (ask-deny-new)", "approvalId": "ask-deny-new"}
+        )
+
+        store.runtime.create_approval({"id": "ask-deny-legacy", "ts": now_ms - 2000, "workspace": "demo", "title": "rm -rf /d"})
+        store.runtime.decide_approval("ask-deny-legacy", "deny")
+        # Legacy sandbox log without approval_id column value, matched via trailing (task_id) in reason
+        store.runtime.record_sandbox(
+            {"id": "sb-deny-legacy", "ts": now_ms - 1900, "workspace": "demo", "command": "rm -rf /d", "verdict": "BLOCKED", "reason": "Denied on dashboard (ask-deny-legacy)"}
+        )
+
+        hud_mix = store.query({"range": "live", "workspace": "demo"})
+        st_mix = hud_mix["funnel"]["stages"]
+        assert st_mix["asked"] == 3
+        assert st_mix["approvalApproved"] == 1
+        assert st_mix["approvalDenied"] == 2
+        assert st_mix["policyBlocked"] == 2  # Both approval denials deduplicated!
+        assert st_mix["blocked"] == 4  # 2 policy + 2 denied (NOT 6!)
+        assert sum(b["blocked"] for b in hud_mix["series"]) == 4  # Series also deduplicated!
+        assert st_mix["guardActions"] == 14  # 10 executed (incl. 1 approved) + 4 blocked
+        assert st_mix["autoPassed"] == 9  # 10 executed - 1 approved
+        assert st_mix["guardAutoRate"] == round(9 / 14 * 100.0, 1)  # 64.3%
+        assert st_mix["guardPassRate"] == round(10 / 14 * 100.0, 1)  # 71.4%
+        assert hud_mix["kpis"]["autoRate"] == round(9 / 14 * 100.0, 1)
+        assert hud_mix["kpis"]["blockedSandbox"] == 4
+    finally:
+        store.close()

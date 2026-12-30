@@ -69,7 +69,7 @@ const I18N = {
     syncBtn: '↻ Refresh',
     syncing: '↻ Refreshing...',
     syncFailed: 'Refresh failed',
-    statusApi404: 'API 404',
+    statusApi404: 'Not Enabled',
     statusVersionOld: 'BACKEND OUTDATED',
     statusUiUpdate: 'UI UPDATE',
     statusOfflineShort: 'OFFLINE',
@@ -108,7 +108,10 @@ const I18N = {
     resetFilters: 'Reset',
     retryConnect: 'Retry',
     dismissBtn: 'Dismiss',
-    err404: 'Backend route {endpoint} returned 404. Agent Monitor may be disabled or not yet mounted — enable or update the plugin in Hermes Plugins (hot-reloads automatically, no Gateway restart required), then click Retry.',
+    err404: 'Agent Monitor is not enabled for this profile yet. Open Hermes Plugins to enable Agent Monitor (hot-reloads automatically, no restart needed), then click Retry.',
+    err404Profile: 'Agent Monitor is not enabled for profile "{profile}" yet. Run the command below in your terminal (or use Plugins → "+" Install from Git with j9kkk/hermes-plugins#agent-monitor), or switch back to the default profile.',
+    copyEnableCmd: 'Copy Enable Command',
+    copiedCmd: 'Copied',
     err409: 'Request conflict on {endpoint}: resource state has already changed.',
     err413: 'Request payload to {endpoint} exceeds the 2 MiB size limit.',
     err415: 'Unsupported media type on {endpoint} (expected application/json).',
@@ -267,19 +270,30 @@ const I18N = {
     funnelAvgPerSess: 'Avg / session',
     funnelTopCostProjects: 'TOP COST PROJECTS',
     noProjectCost: 'No project spend',
-    funnelPipeline: 'PIPELINE · FLOW',
+    funnelPipeline: 'PIPELINE · EXECUTION',
     funnelToolsPerCall: '{n} tools/call',
-    stageSignals: '① Signals',
+    stageSessions: '① Sessions',
     stageApiCalls: '② Model Calls',
-    stageGuard: '③ Guard Pass',
-    stageDelivered: '④ Delivered',
+    stageTools: '③ Tool Execs',
+    stageGuard: '④ Guard Gate',
+    askedShort: 'ask',
     blockedShort: 'blk',
+    stageSessEndedShort: '{n} done',
+    stageSessRunningShort: '{n} active',
+    stageSessTip: '{total} sessions ({root} root, {sub} sub · {done} ended, {run} active) · Click to view sessions',
+    stageCallsAuxShort: '{n} aux',
+    stageCallsPerSess: '{n}/sess',
+    stageCallsTip: '{total} model API calls ({main} main, {aux} aux · avg {perSess}/session)',
+    stageCallsClippedNote: ' · incl. cumulative calls from window-spanning sessions',
+    stageToolsTip: '{tools} tool executions ({tools}/{calls} = {rate} tools/call){breakdown} · Click to locate connector heatmap',
+    stageGuardNoTools: 'No tool executions evaluated in window · Click to open guard settings',
+    stageGuardTip: 'Auto-passed {auto}/{total} ({pct}%) · Approvals {asked} ({approved} ok / {denied} denied / {pending} pending) · Policy blocked {policy} · Click to inspect',
     funnelCacheHit: 'CACHE HIT {pct}%',
     funnelOutRecent: 'OUT · RECENT',
     clickForDetail: 'Click for detail',
     openOriginalChat: 'Open original chat',
     noDeliverables: 'No deliverables in window',
-    funnelDragHint: 'IN {inCount} → OUT {outCount} · Drag to rotate 3D funnel',
+    funnelDragHint: '{sess} sess → {calls} calls · {tools} tools · Drag to rotate 3D funnel',
     funnelCacheShort: 'Cache {pct}%',
     funnelInShort: 'In {pct}%',
     funnelOutShort: 'Out {pct}%',
@@ -490,13 +504,11 @@ const I18N = {
     prChNamePh: 'channel (e.g. oneapi)',
     prChObservedTip: 'Observed in Hermes history',
     prUnmatchedBanner: 'Found {n} model(s) used in history with no pricing (currently $0):',
-    prUnmatchedSugTag: 'cache hint',
     prSearchPh: 'Search model / vendor / note (press /)...',
     prVendorAll: 'All Vendors ({n})',
     prFilterAll: 'All ({n})',
     prFilterUsed: 'Used ({n})',
     prFilterCustom: 'Custom ({n})',
-    prFilterTiered: 'Tiered ({n})',
     prSortUsage: 'Sort: Usage / Spend',
     prSortModel: 'Sort: Model (A–Z)',
     prSortVendor: 'Sort: Vendor',
@@ -525,9 +537,7 @@ const I18N = {
     prBadgeOverride: 'Modified',
     prBadgeCustom: 'Custom',
     prBadgeSynced: 'Synced',
-    prBadgeTiered: 'Tiered',
     prBadgeDirty: 'Unsaved',
-    prTieredTip: 'Date-tiered official pricing ({tiers}). Editing rates converts this model to flat pricing.',
     prOfficialLinkTip: 'Open official pricing documentation',
     extLinkCopied: 'Copied pricing link to clipboard: {url}',
     extLinkOpenFailed: 'Unable to open external link: {url}',
@@ -537,14 +547,13 @@ const I18N = {
     prFooterSummary: 'Showing {shown} of {total} models · Base unit: USD / 1M tokens',
     prSyncModalTitle: 'Sync Model Pricing Catalog',
     prSyncSourceLabel: 'Select Pricing Data Source',
-    prSrcHermesCache: 'Hermes Local Cache (Recommended · Zero Network)',
-    prSrcHermesCacheAvail: 'Local cache ready ({ts})',
-    prSrcHermesCacheMissing: 'Local cache file not found',
-    prSrcModelsDev: 'Models.dev API (Official List · Online)',
-    prSrcOpenRouter: 'OpenRouter API (Fastest New Models · Online)',
-    prSrcLiteLLM: 'LiteLLM Catalog (Widest Coverage · Online)',
-    prSrcCustomUrl: 'Custom HTTPS JSON URL (Online)',
+    prSrcModelsDev: 'Models.dev API (Recommended · Official List)',
+    prSrcOpenRouter: 'OpenRouter API (Fastest New Models)',
+    prSrcLiteLLM: 'LiteLLM Catalog (Widest Coverage)',
+    prSrcCustomUrl: 'Custom HTTPS JSON URL',
     prCustomUrlPh: 'https://example.com/pricing.json',
+    prSyncThModel: 'Model',
+    prSyncThChange: 'Change',
     prSyncPreviewBtn: 'Fetch & Preview Diff',
     prSyncPreviewing: 'Fetching & comparing...',
     prSyncSummary: 'Fetched {fetched} · Price updates {updated} · New {added} · Locked {locked} · Unchanged {unchanged}',
@@ -667,7 +676,7 @@ const I18N = {
     syncBtn: '↻ 刷新缓存',
     syncing: '↻ 刷新中...',
     syncFailed: '刷新失败',
-    statusApi404: 'API 404',
+    statusApi404: '未启用',
     statusVersionOld: '后端版本滞后',
     statusUiUpdate: '界面有更新',
     statusOfflineShort: '后端离线',
@@ -706,7 +715,10 @@ const I18N = {
     resetFilters: '重置筛选',
     retryConnect: '重试连接',
     dismissBtn: '关闭',
-    err404: '后端接口 {endpoint} 返回 404。可能是 Agent Monitor 插件未启用或尚未完成热挂载，请在 Hermes 插件页启用/更新插件（自动热重载，无需重启 Hermes Gateway）后点击重试。',
+    err404: '当前尚未启用 Agent Monitor。请在 Hermes「插件」页开启 Agent Monitor（开启后自动生效，无需重启），然后点击重试。',
+    err404Profile: '当前 Profile「{profile}」尚未启用 Agent Monitor。请在终端复制执行下方命令安装并启用（或在插件页右上角「+」通过 Git 地址 j9kkk/hermes-plugins#agent-monitor 安装到该 Profile），也可切回 default 查看。',
+    copyEnableCmd: '复制启用命令',
+    copiedCmd: '已复制',
     err409: '接口 {endpoint} 请求冲突：目标状态已发生变更。',
     err413: '发送到 {endpoint} 的请求体超过 2 MiB 大小限制。',
     err415: '接口 {endpoint} 不支持的媒体类型（需要 application/json）。',
@@ -865,19 +877,30 @@ const I18N = {
     funnelAvgPerSess: '单会话均耗',
     funnelTopCostProjects: 'TOP 消耗项目',
     noProjectCost: '暂无项目花费',
-    funnelPipeline: 'PIPELINE · 漏斗转化',
+    funnelPipeline: 'PIPELINE · 执行链路',
     funnelToolsPerCall: '{n} tools/call',
-    stageSignals: '① 输入信号',
-    stageApiCalls: '② 模型调用',
-    stageGuard: '③ 安全门控',
-    stageDelivered: '④ 完成交付',
+    stageSessions: '① 活跃会话',
+    stageApiCalls: '② 模型推理',
+    stageTools: '③ 工具执行',
+    stageGuard: '④ 安全门控',
+    askedShort: '审',
     blockedShort: '拦',
+    stageSessEndedShort: '已结束 {n}',
+    stageSessRunningShort: '运行中 {n}',
+    stageSessTip: '共 {total} 会话（主 {root} · 子 {sub}；已结束 {done} · 进行中 {run}）· 点击查看会话明细',
+    stageCallsAuxShort: '辅 {n}',
+    stageCallsPerSess: '{n}/会话',
+    stageCallsTip: '共 {total} 次模型推理（主循环 {main} · 辅助调用 {aux}；均 {perSess} 次/会话）',
+    stageCallsClippedNote: ' · 含跨窗口会话累计调用',
+    stageToolsTip: '共 {tools} 次工具执行（{tools}/{calls} = {rate} 工具/次）{breakdown} · 点击定位连接器热力图',
+    stageGuardNoTools: '当前窗口无工具执行门控记录 · 点击打开安全护栏设置',
+    stageGuardTip: '自动放行 {auto}/{total} ({pct}%) · 审批 {asked}（通过 {approved} / 拒绝 {denied} / 待审 {pending}）· 策略直拦 {policy} · 点击查看',
     funnelCacheHit: 'CACHE 命中 {pct}%',
     funnelOutRecent: 'OUT · 最近交付',
     clickForDetail: '点击看明细',
     openOriginalChat: '打开原对话',
     noDeliverables: '当前窗口暂无交付记录',
-    funnelDragHint: 'IN {inCount} → OUT {outCount} · 拖拽旋转 3D 漏斗',
+    funnelDragHint: '{sess} 会话 → {calls} 推理 · {tools} 工具 · 拖拽旋转 3D 漏斗',
     funnelCacheShort: '缓存 {pct}%',
     funnelInShort: '输入 {pct}%',
     funnelOutShort: '输出 {pct}%',
@@ -1088,13 +1111,11 @@ const I18N = {
     prChNamePh: '渠道名 (如 oneapi)',
     prChObservedTip: '历史调用中出现过该渠道',
     prUnmatchedBanner: '发现 {n} 个历史已使用但未定价的模型（当前按 $0 计费）：',
-    prUnmatchedSugTag: '含缓存建议价',
     prSearchPh: '搜索模型名 / 厂商 / 说明（按 / 聚焦）...',
     prVendorAll: '全部厂商 ({n})',
     prFilterAll: '全部 ({n})',
     prFilterUsed: '已使用 ({n})',
     prFilterCustom: '已改/自定义 ({n})',
-    prFilterTiered: '阶梯价 ({n})',
     prSortUsage: '排序：常用 / 花费优先',
     prSortModel: '排序：模型名 (A–Z)',
     prSortVendor: '排序：厂商',
@@ -1123,9 +1144,7 @@ const I18N = {
     prBadgeOverride: '已修改',
     prBadgeCustom: '自定义',
     prBadgeSynced: '已同步',
-    prBadgeTiered: '阶梯价',
     prBadgeDirty: '待保存',
-    prTieredTip: '官方日期阶梯价（{tiers}）。修改任意单价将转为固定单价。',
     prOfficialLinkTip: '打开官方定价文档核对',
     extLinkCopied: '已复制官方链接到剪贴板：{url}',
     extLinkOpenFailed: '无法打开外部链接：{url}',
@@ -1135,14 +1154,13 @@ const I18N = {
     prFooterSummary: '当前显示 {shown} / 共 {total} 个模型 · 基准价单位：USD / 1M tokens',
     prSyncModalTitle: '同步模型价目表',
     prSyncSourceLabel: '选择价目数据源',
-    prSrcHermesCache: 'Hermes 本地缓存（推荐 · 零外网）',
-    prSrcHermesCacheAvail: '本地缓存可用（{ts}）',
-    prSrcHermesCacheMissing: '未检测到本地缓存文件',
-    prSrcModelsDev: 'Models.dev API（官方牌价 · 在线）',
-    prSrcOpenRouter: 'OpenRouter API（新模型最快 · 在线）',
-    prSrcLiteLLM: 'LiteLLM Catalog（覆盖最广 · 在线）',
-    prSrcCustomUrl: '自定义 HTTPS JSON 地址（在线）',
+    prSrcModelsDev: 'Models.dev API（推荐 · 各渠道官价）',
+    prSrcOpenRouter: 'OpenRouter API（新模型最快）',
+    prSrcLiteLLM: 'LiteLLM Catalog（覆盖最广）',
+    prSrcCustomUrl: '自定义 HTTPS JSON 地址',
     prCustomUrlPh: 'https://example.com/pricing.json',
+    prSyncThModel: '模型',
+    prSyncThChange: '变更',
     prSyncPreviewBtn: '拉取并预览差异',
     prSyncPreviewing: '正在拉取并对比...',
     prSyncSummary: '拉取 {fetched} 条 · 价格更新 {updated} · 新增 {added} · 用户锁定 {locked} · 无变化 {unchanged}',
@@ -1862,6 +1880,13 @@ const SCOPED_CSS = `
 .am-fbar { height: 4px; background: var(--am-bar-track); border-radius: 2px; overflow: hidden; }
 .am-fbar-fill { height: 100%; border-radius: 2px; background: var(--am-accent); transition: width .25s ease; }
 .am-fstack { height: 6px; display: flex; border-radius: 3px; overflow: hidden; background: var(--am-bar-track); gap: 1px; }
+.am-fstack-thin { height: 4px; display: flex; border-radius: 2px; overflow: hidden; background: var(--am-bar-track); gap: 1px; }
+.am-fstack-thin > div { height: 100%; transition: width .25s ease; }
+@keyframes amPanelFlash {
+  0% { box-shadow: 0 0 0 2px var(--am-accent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.am-panel-flash { animation: amPanelFlash 1.1s ease-out; }
 .am-fkv {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   font-family: var(--am-mono); font-size: 10px; font-variant-numeric: tabular-nums;
@@ -1918,7 +1943,22 @@ const SCOPED_CSS = `
 .am-state-box.error {
   background: var(--am-red-soft); border: 1px solid var(--am-red-border); color: var(--am-red);
 }
+.am-state-box.warn {
+  background: var(--am-amber-soft); border: 1px solid var(--am-amber-border); color: var(--am-amber);
+}
 .am-state-msg { max-width: 560px; font-family: var(--am-mono); font-size: 11px; line-height: 1.5; }
+.am-state-cmd {
+  display: inline-block; max-width: 100%; padding: 5px 9px; border-radius: var(--am-radius-ctrl);
+  border: 1px solid var(--am-border-hi); background: var(--am-surface); color: var(--am-text);
+  font-family: var(--am-mono); font-size: 10.5px; word-break: break-all; user-select: all; -webkit-user-select: all;
+}
+.am-state-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.am-err-banner {
+  flex-direction: column; align-items: stretch !important; gap: 7px !important; padding: 9px 12px !important;
+}
+.am-err-banner-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
 .am-gbtn {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; height: var(--am-ctrl-h); line-height: 1;
   font-family: var(--am-sans); font-size: 10px; font-weight: 600; padding: 0 7px;
@@ -2327,16 +2367,71 @@ const SCOPED_CSS = `
 .am-pr-row-act:hover { border-color: var(--am-accent); color: var(--am-text); background: var(--am-surface-hover); }
 .am-pr-row-act.danger:hover { border-color: var(--am-red-border); color: var(--am-red); background: var(--am-red-soft); }
 .am-pr-diff-list {
-  max-height: 320px; overflow-y: auto; border: 1px solid var(--am-border);
-  border-radius: var(--am-radius-ctrl); background: var(--am-surface-2);
+  max-height: 340px; overflow: auto; border: 1px solid var(--am-border);
+  border-radius: var(--am-radius-ctrl); background: var(--am-surface);
 }
-.am-pr-diff-row {
-  display: grid; grid-template-columns: 22px minmax(150px, 1.3fr) 76px minmax(180px, 1.6fr) 76px;
-  align-items: center; gap: 8px; padding: 6px 9px; border-bottom: 1px solid var(--am-row-divider);
+.am-pr-diff-table {
+  min-width: 780px; width: 100%; border-collapse: collapse;
   font-family: var(--am-mono); font-size: 10.5px;
 }
-.am-pr-diff-row:last-child { border-bottom: none; }
-.am-pr-diff-row:hover { background: var(--am-surface-hover); }
+.am-pr-diff-table thead th {
+  position: sticky; top: 0; z-index: 3;
+  padding: 6px 8px;
+  background-color: var(--am-surface);
+  background-image: linear-gradient(var(--am-surface-2), var(--am-surface-2));
+  box-shadow: inset 0 -1px 0 var(--am-border-hi);
+}
+.am-pr-diff-table tbody td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--am-row-divider);
+  vertical-align: middle;
+}
+.am-pr-diff-table tbody tr:last-child td { border-bottom: none; }
+.am-pr-diff-col-chk { width: 32px; text-align: center !important; }
+.am-pr-diff-col-model { min-width: 190px; }
+.am-pr-diff-col-vendor { width: 92px; max-width: 112px; }
+.am-pr-diff-table td .am-chip.am-ellipsis { display: inline-block; max-width: 100%; vertical-align: middle; }
+.am-pr-diff-col-rate { width: 96px; }
+.am-pr-diff-col-chg { width: 124px; }
+.am-pr-diff-tr { cursor: pointer; transition: background-color .1s ease; }
+.am-pr-diff-tr:hover td { background: var(--am-surface-hover); }
+.am-pr-diff-tr.is-selected td {
+  background: var(--am-accent-soft);
+  background: color-mix(in srgb, var(--am-accent) 7%, transparent);
+}
+.am-pr-diff-tr.is-selected:hover td {
+  background: var(--am-surface-hover);
+  background: color-mix(in srgb, var(--am-accent) 12%, var(--am-surface-hover));
+}
+.am-pr-diff-tr.is-disabled { cursor: not-allowed; opacity: 0.58; }
+.am-pr-diff-tr.is-disabled:hover td { background: transparent; }
+.am-pr-diff-chk-cell { width: 32px; text-align: center; }
+.am-pr-diff-chk-cell input[type="checkbox"] { margin: 0; vertical-align: middle; cursor: inherit; }
+.am-pr-diff-model-cell {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0;
+}
+.am-pr-diff-model-cell strong { color: var(--am-text); font-weight: 600; max-width: 260px; }
+.am-pr-diff-locked-chip { border-color: var(--am-accent-border); color: var(--am-accent); }
+.am-pr-diff-unchanged { color: var(--am-text-dim); opacity: 0.72; }
+.am-pr-diff-rate-plain { color: var(--am-text); }
+.am-pr-diff-cell-chg {
+  display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.2;
+}
+.am-pr-diff-old {
+  font-size: 9.5px; color: var(--am-text-dim); text-decoration: line-through; opacity: 0.8;
+}
+.am-pr-diff-new { font-size: 10.5px; font-weight: 600; }
+.am-pr-diff-chg-stack {
+  display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.2;
+}
+.am-pr-diff-chg-main { font-size: 10.5px; font-weight: 600; }
+.am-pr-diff-chg-sub { font-size: 9.5px; font-weight: 500; opacity: 0.92; }
+.am-pr-diff-chg-more { font-size: 9px; color: var(--am-text-dim); margin-left: 3px; }
+.am-pr-diff-more {
+  display: flex; justify-content: center; align-items: center; gap: 8px;
+  padding: 6px 8px; border: 1px solid var(--am-border); border-radius: var(--am-radius-ctrl);
+  background: var(--am-surface-2);
+}
 .am-pr-src-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
 }
@@ -2487,16 +2582,13 @@ const SCOPED_CSS = `
   .am-frail { position: static; width: 100%; pointer-events: auto; }
   .am-fbottom-hint { display: none; }
   .am-modal-grid { grid-template-columns: 1fr; }
-  .am-pr-diff-row { grid-template-columns: 22px 1fr auto; row-gap: 4px; }
-  .am-pr-diff-row > :nth-child(3),
-  .am-pr-diff-row > :nth-child(4) { grid-column: 2 / -1; }
 }
 `
 
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
 const PLUGIN_VERSION = "1.9.0"
-const UI_BUILD = "1a93d07e050b"
+const UI_BUILD = "cbd845394d77"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000
@@ -2817,10 +2909,29 @@ function isApprovalConflict(obj) {
   return /\b409\b|already\s*resolved|conflict/i.test(raw)
 }
 
-function classifyApiError(err, endpoint) {
+const _EMPTY_PROFILE_ATOM = atom('')
+
+function getActiveDesktopProfile() {
+  try {
+    const pAtom = typeof host !== 'undefined' && host && host.state ? host.state.profile : null
+    const raw = pAtom && typeof pAtom.get === 'function' ? pAtom.get() : ''
+    return String(raw || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+function buildProfileEnableCommand(profile) {
+  const p = String(profile || '').trim()
+  if (!p || p === 'default' || !/^[a-zA-Z0-9._-]+$/.test(p)) return ''
+  return `hermes --profile ${p} plugins install agent-monitor && hermes --profile ${p} plugins enable agent-monitor`
+}
+
+function classifyApiError(err, endpoint, profile) {
   const raw = String(err?.message || err || 'Unknown error')
   const ep = String(endpoint || '').split('?')[0] || '/api'
   const status = Number(err?.status || err?.statusCode || 0)
+  const activeProfile = profile !== undefined ? String(profile || '').trim() : getActiveDesktopProfile()
   let code = 'error'
   if (status === 403 || /\b403\b|Forbidden/i.test(raw)) code = '403'
   else if (status === 404 || /\b404\b|Not Found/i.test(raw)) code = '404'
@@ -2831,13 +2942,34 @@ function classifyApiError(err, endpoint) {
     code,
     endpoint: ep,
     raw,
+    profile: activeProfile,
   }
+}
+
+function copyTextToClipboard(text, ctx) {
+  const s = String(text || '')
+  if (!s) return Promise.resolve(false)
+  try {
+    if (ctx && ctx.os && typeof ctx.os.writeClipboard === 'function') {
+      const r = ctx.os.writeClipboard(s)
+      return Promise.resolve(r).then(v => v !== false).catch(() => false)
+    }
+  } catch {}
+  try {
+    if (typeof navigator !== 'undefined' && navigator?.clipboard?.writeText) {
+      return navigator.clipboard.writeText(s).then(() => true).catch(() => false)
+    }
+  } catch {}
+  return Promise.resolve(false)
 }
 
 function formatApiErrorText(errObj, lang) {
   if (!errObj) return ''
   if (errObj.code === '404') {
-    return `${tr('err404', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
+    if (errObj.profile && errObj.profile !== 'default') {
+      return tr('err404Profile', lang, { profile: errObj.profile })
+    }
+    return tr('err404', lang)
   }
   if (errObj.code === 'conflict') {
     return `${tr('err409', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
@@ -4501,6 +4633,9 @@ function Funnel3D({
   onToggleModel,
   onOpenSession,
   onOpenDetail,
+  onNavigateSessions,
+  onFocusConnectors,
+  onFocusGuard,
   themeMode,
 }) {
   const lang = useValue($lang)
@@ -4929,14 +5064,44 @@ function Funnel3D({
 
   const topWs = funnel?.topWorkspaces || []
   const topModels = funnel?.topModels || []
-  const stages = funnel?.stages || {
-    signals: kpis?.inboundItems || 0,
-    apiCalls: kpis?.totalTasks || 0,
-    autoPassed: Math.max(0, (kpis?.totalTasks || 0) - (kpis?.askedCount || 0)),
-    asked: kpis?.askedCount || 0,
-    blocked: kpis?.blockedSandbox || 0,
-    delivered: kpis?.outboundDeliverables || 0,
-  }
+  const rawStages = funnel?.stages || {}
+  const sessionsCount = Number(rawStages.sessions ?? funnel?.activeSessions ?? kpis?.activeSessions ?? 0)
+  const endedSessions = Number(rawStages.endedSessions ?? sessionsCount)
+  const runningSessions = Number(rawStages.runningSessions ?? Math.max(0, sessionsCount - endedSessions))
+  const rootSessions = Number(rawStages.rootSessions ?? sessionsCount)
+  const subSessions = Number(rawStages.subSessions ?? Math.max(0, sessionsCount - rootSessions))
+  const windowClippedSessions = Number(rawStages.windowClippedSessions ?? 0)
+
+  const apiCallsCount = Number(rawStages.apiCalls ?? kpis?.totalTasks ?? 0)
+  const auxCallsCount = Number(rawStages.auxCalls ?? 0)
+  const mainCallsCount = Number(rawStages.mainCalls ?? Math.max(0, apiCallsCount - auxCallsCount))
+  const callsPerSession = rawStages.callsPerSession != null
+    ? Number(rawStages.callsPerSession)
+    : (sessionsCount > 0 ? Math.round((apiCallsCount / sessionsCount) * 10) / 10 : 0)
+
+  const toolCallsCount = Number(
+    rawStages.toolCalls ?? Math.max(0, Number(rawStages.signals ?? kpis?.inboundItems ?? 0) - apiCallsCount)
+  )
+  const topToolConnectors = Array.isArray(rawStages.topConnectors) ? rawStages.topConnectors : []
+  const toolsPerCallVal = Number(funnel?.toolsPerCall ?? (apiCallsCount > 0 ? toolCallsCount / apiCallsCount : 0))
+
+  const askedCount = Number(rawStages.asked ?? kpis?.askedCount ?? 0)
+  const blockedCount = Number(rawStages.blocked ?? kpis?.blockedSandbox ?? 0)
+  const approvalApproved = Number(rawStages.approvalApproved ?? 0)
+  const approvalDenied = Number(rawStages.approvalDenied ?? 0)
+  const pendingAskCount = Number(rawStages.pendingAsk ?? 0)
+  const policyBlocked = Number(rawStages.policyBlocked ?? Math.max(0, blockedCount - approvalDenied))
+  const hasGuardActionsField = rawStages.guardActions !== undefined && rawStages.guardActions !== null
+  const guardActions = hasGuardActionsField
+    ? Number(rawStages.guardActions)
+    : (Math.max(toolCallsCount, approvalApproved) + blockedCount + pendingAskCount)
+  const autoPassedCount = Number(
+    rawStages.autoPassed ?? Math.max(0, Math.max(toolCallsCount, approvalApproved) - approvalApproved)
+  )
+  const guardAutoRate = rawStages.guardAutoRate !== undefined
+    ? rawStages.guardAutoRate
+    : (guardActions > 0 ? Math.round((autoPassedCount / guardActions) * 1000) / 10 : null)
+
   const tok = funnel?.tokens || {
     total: kpis?.totalTokens || 0,
     input: 0,
@@ -4961,11 +5126,92 @@ function Funnel3D({
   const inputShare = hasTokens ? Math.round(((Number(tok.input || 0) + Number(tok.cacheWrite || 0)) / tokSum) * 100) : 0
   const outputShare = hasTokens ? Math.max(0, 100 - cacheShare - inputShare) : 0
 
-  const sigBase = Math.max(1, stages.signals)
-  const callBarPct = stages.apiCalls > 0 ? Math.max(22, Math.min(86, Math.round((stages.apiCalls / sigBase) * 100))) : 0
-  const autoRateRatio = Math.max(0, Math.min(1, Number(kpis?.autoRate ?? 100) / 100))
-  const gateBarPct = (stages.apiCalls > 0 && autoRateRatio > 0) ? Math.min(100, Math.max(12, Math.round(autoRateRatio * callBarPct))) : 0
-  const delivBarPct = stages.delivered > 0 ? Math.min(100, Math.max(16, Math.round((stages.delivered / Math.max(1, stages.apiCalls)) * callBarPct))) : 0
+  // Exact proportional stack helper (strictly [0, 100], sum <= 100, zero artificial clamping)
+  const toStackPcts = (vals) => {
+    const clean = vals.map(v => Math.max(0, Number(v || 0)))
+    const sum = clean.reduce((a, b) => a + b, 0)
+    if (sum <= 0) return clean.map(() => 0)
+    const out = clean.map(v => Math.round((v / sum) * 1000) / 10)
+    const total = out.reduce((a, b) => a + b, 0)
+    if (total > 100 && out.length > 0) {
+      let maxIdx = 0
+      for (let i = 1; i < out.length; i++) {
+        if (out[i] > out[maxIdx]) maxIdx = i
+      }
+      out[maxIdx] = Math.max(0, Math.round((out[maxIdx] - (total - 100)) * 10) / 10)
+    }
+    return out
+  }
+
+  const [sessEndedPct, sessRunningPct] = toStackPcts([endedSessions, runningSessions])
+  const [callsMainPct, callsAuxPct] = toStackPcts([mainCallsCount, auxCallsCount])
+  const toolConnColors = ['var(--am-chart-3)', 'var(--am-accent)', 'var(--am-text-dim)']
+  const toolConnPcts = topToolConnectors.length > 0
+    ? toStackPcts(topToolConnectors.map(c => c.calls))
+    : (toolCallsCount > 0 ? [100] : [])
+  const [guardAutoPct, guardAskPct, guardBlkPct] = guardActions > 0
+    ? toStackPcts([autoPassedCount, approvalApproved + pendingAskCount, blockedCount])
+    : [0, 0, 0]
+
+  const sessSubLabel = sessionsCount > 0
+    ? (runningSessions > 0
+        ? `${formatCount(sessionsCount)} · ${tr('stageSessRunningShort', lang, { n: runningSessions })}`
+        : `${formatCount(sessionsCount)} · ${tr('stageSessEndedShort', lang, { n: endedSessions })}`)
+    : '0'
+  const callsSubLabel = apiCallsCount > 0
+    ? (auxCallsCount > 0
+        ? `${formatCount(apiCallsCount)} · ${tr('stageCallsAuxShort', lang, { n: formatCount(auxCallsCount) })}`
+        : `${formatCount(apiCallsCount)} · ${tr('stageCallsPerSess', lang, { n: callsPerSession.toFixed(1) })}`)
+    : '0'
+  const toolsSubLabel = toolCallsCount > 0
+    ? (topToolConnectors.length > 0
+        ? `${formatCount(toolCallsCount)} · ${topToolConnectors[0].name} ${Math.round(topToolConnectors[0].pct)}%`
+        : formatCount(toolCallsCount))
+    : '0'
+  const guardSubLabel = guardAutoRate === null
+    ? '—'
+    : (askedCount > 0
+        ? `${Number(guardAutoRate).toFixed(1)}% · ${tr('askedShort', lang)} ${askedCount} · ${tr('blockedShort', lang)} ${blockedCount}`
+        : `${Number(guardAutoRate).toFixed(1)}% · ${tr('blockedShort', lang)} ${blockedCount}`)
+  const guardValClass = guardAutoRate === null
+    ? 'am-fval'
+    : (blockedCount > 0 ? 'am-fval am-red' : (askedCount > 0 || Number(guardAutoRate) < 100 ? 'am-fval am-amber' : 'am-fval am-green'))
+
+  const sessTip = tr('stageSessTip', lang, {
+    total: formatCount(sessionsCount),
+    root: formatCount(rootSessions),
+    sub: formatCount(subSessions),
+    done: formatCount(endedSessions),
+    run: formatCount(runningSessions),
+  })
+  const callsTip = tr('stageCallsTip', lang, {
+    total: formatCount(apiCallsCount),
+    main: formatCount(mainCallsCount),
+    aux: formatCount(auxCallsCount),
+    perSess: callsPerSession.toFixed(1),
+  }) + (windowClippedSessions > 0 ? tr('stageCallsClippedNote', lang) : '')
+  const toolsBreakdownStr = topToolConnectors.length > 0
+    ? ' · ' + topToolConnectors.map(c => `${c.name} ${formatCount(c.calls)} (${Math.round(c.pct)}%)`).join(' / ')
+    : ''
+  const toolsTip = tr('stageToolsTip', lang, {
+    tools: formatCount(toolCallsCount),
+    calls: formatCount(apiCallsCount),
+    rate: toolsPerCallVal.toFixed(1),
+    breakdown: toolsBreakdownStr,
+  })
+  const guardTip = guardAutoRate === null
+    ? tr('stageGuardNoTools', lang)
+    : tr('stageGuardTip', lang, {
+        auto: formatCount(autoPassedCount),
+        total: formatCount(guardActions),
+        pct: Number(guardAutoRate).toFixed(1),
+        asked: formatCount(askedCount),
+        approved: formatCount(approvalApproved),
+        denied: formatCount(approvalDenied),
+        pending: formatCount(pendingAskCount),
+        policy: formatCount(policyBlocked),
+      })
+  const hasGuardActivity = askedCount > 0 || blockedCount > 0
 
   const tokenBreakdown = [
     { key: 'cacheRead', label: tr('tokCacheRead', lang), val: Number(tok.cacheRead || 0), color: 'var(--am-green)' },
@@ -5310,35 +5556,80 @@ function Funnel3D({
                       className: 'am-fcard-h',
                       children: [
                         jsx('span', { title: tr('funnelPipeline', lang), children: tr('funnelPipeline', lang) }),
-                        jsx('span', { className: 'am-orange', children: tr('funnelToolsPerCall', lang, { n: (funnel?.toolsPerCall || 0).toFixed(1) }) })
+                        jsx('span', { className: 'am-orange', title: toolsTip, children: tr('funnelToolsPerCall', lang, { n: toolsPerCallVal.toFixed(1) }) })
+                      ]
+                    }),
+                    jsxs('div', {
+                      className: onNavigateSessions ? 'am-frow am-fclick' : 'am-frow',
+                      role: onNavigateSessions ? 'button' : undefined,
+                      tabIndex: onNavigateSessions ? 0 : undefined,
+                      onClick: onNavigateSessions ? () => onNavigateSessions() : undefined,
+                      onKeyDown: onNavigateSessions ? onKeyActivate(() => onNavigateSessions()) : undefined,
+                      title: sessTip,
+                      children: [
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageSessions', lang) }), jsx('span', { className: 'am-fval', children: sessSubLabel })] }),
+                        jsxs('div', {
+                          className: 'am-fstack-thin',
+                          children: [
+                            sessEndedPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${sessEndedPct}%`, background: 'var(--am-green)' } }) : null,
+                            sessRunningPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${sessRunningPct}%`, background: 'var(--am-accent)' } }) : null,
+                          ]
+                        })
                       ]
                     }),
                     jsxs('div', {
                       className: 'am-frow',
+                      title: callsTip,
                       children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageSignals', lang) }), jsx('span', { className: 'am-fval', children: formatCount(stages.signals) })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: stages.signals > 0 ? '100%' : '0%' } }) })
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageApiCalls', lang) }), jsx('span', { className: 'am-fval', children: callsSubLabel })] }),
+                        jsxs('div', {
+                          className: 'am-fstack-thin',
+                          children: [
+                            callsMainPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${callsMainPct}%`, background: 'var(--am-accent)' } }) : null,
+                            callsAuxPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${callsAuxPct}%`, background: 'var(--am-chart-4)' } }) : null,
+                          ]
+                        })
                       ]
                     }),
                     jsxs('div', {
-                      className: 'am-frow',
+                      className: onFocusConnectors ? 'am-frow am-fclick' : 'am-frow',
+                      role: onFocusConnectors ? 'button' : undefined,
+                      tabIndex: onFocusConnectors ? 0 : undefined,
+                      onClick: onFocusConnectors ? () => onFocusConnectors() : undefined,
+                      onKeyDown: onFocusConnectors ? onKeyActivate(() => onFocusConnectors()) : undefined,
+                      title: toolsTip,
                       children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageApiCalls', lang) }), jsx('span', { className: 'am-fval', children: formatCount(stages.apiCalls) })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${callBarPct}%` } }) })
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageTools', lang) }), jsx('span', { className: 'am-fval am-orange', children: toolsSubLabel })] }),
+                        jsx('div', {
+                          className: 'am-fstack-thin',
+                          children: toolConnPcts.map((pct, idx) =>
+                            pct > 0
+                              ? jsx('div', {
+                                  className: 'am-fbar-fill',
+                                  style: { width: `${pct}%`, background: toolConnColors[idx] || 'var(--am-text-dim)' },
+                                }, `tc-${idx}`)
+                              : null
+                          )
+                        })
                       ]
                     }),
                     jsxs('div', {
-                      className: 'am-frow',
+                      className: onFocusGuard ? 'am-frow am-fclick' : 'am-frow',
+                      role: onFocusGuard ? 'button' : undefined,
+                      tabIndex: onFocusGuard ? 0 : undefined,
+                      onClick: onFocusGuard ? () => onFocusGuard(hasGuardActivity) : undefined,
+                      onKeyDown: onFocusGuard ? onKeyActivate(() => onFocusGuard(hasGuardActivity)) : undefined,
+                      title: guardTip,
                       children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageGuard', lang) }), jsx('span', { className: 'am-fval am-green', children: `${Number(kpis?.autoRate ?? 100).toFixed(1)}% · ${tr('blockedShort', lang)} ${stages.blocked}` })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${gateBarPct}%`, background: stages.blocked > 0 ? 'var(--am-amber)' : 'var(--am-green)' } }) })
-                      ]
-                    }),
-                    jsxs('div', {
-                      className: 'am-frow',
-                      children: [
-                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageDelivered', lang) }), jsx('span', { className: 'am-fval am-orange', children: formatCount(stages.delivered) })] }),
-                        jsx('div', { className: 'am-fbar', children: jsx('div', { className: 'am-fbar-fill', style: { width: `${delivBarPct}%`, background: 'var(--am-chart-3)' } }) })
+                        jsxs('div', { className: 'am-frow-top', children: [jsx('span', { className: 'am-fname', children: tr('stageGuard', lang) }), jsx('span', { className: guardValClass, children: guardSubLabel })] }),
+                        jsxs('div', {
+                          className: 'am-fstack-thin',
+                          children: [
+                            guardAutoPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${guardAutoPct}%`, background: 'var(--am-green)' } }) : null,
+                            guardAskPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${guardAskPct}%`, background: 'var(--am-amber)' } }) : null,
+                            guardBlkPct > 0 ? jsx('div', { className: 'am-fbar-fill', style: { width: `${guardBlkPct}%`, background: 'var(--am-red)' } }) : null,
+                          ]
+                        })
                       ]
                     })
                   ]
@@ -5416,7 +5707,11 @@ function Funnel3D({
 
       jsx('div', {
         className: 'am-fbottom-hint',
-        children: tr('funnelDragHint', lang, { inCount: formatCount(stages.signals), outCount: formatCount(stages.delivered) })
+        children: tr('funnelDragHint', lang, {
+          sess: formatCount(sessionsCount),
+          calls: formatCount(apiCallsCount),
+          tools: formatCount(toolCallsCount),
+        })
       })
     ]
   })
@@ -5450,7 +5745,8 @@ function LiveClock({ themeMode }) {
 // ---------------------------------------------------------------------------
 // Unified View State Component (Loading / Error / Empty)
 // ---------------------------------------------------------------------------
-function PanelState({ status, error, onRetry, emptyText, loadingText, compact, lang }) {
+function PanelState({ status, error, onRetry, emptyText, loadingText, compact, lang, ctx }) {
+  const [cmdCopied, setCmdCopied] = useState(false)
   if (status === 'loading') {
     return jsx('div', {
       className: `am-state-box${compact ? ' compact' : ''}`,
@@ -5458,17 +5754,71 @@ function PanelState({ status, error, onRetry, emptyText, loadingText, compact, l
     })
   }
   if (status === 'error') {
+    const isNotEnabled = error?.code === '404'
+    const enableCmd = isNotEnabled ? buildProfileEnableCommand(error?.profile) : ''
+    const handleCopyCmd = () => {
+      if (!enableCmd) return
+      copyTextToClipboard(enableCmd, ctx).then(ok => {
+        if (ok) {
+          setCmdCopied(true)
+          setTimeout(() => setCmdCopied(false), 1800)
+        }
+      })
+    }
     return jsxs('div', {
-      className: `am-state-box error${compact ? ' compact' : ''}`,
+      className: `am-state-box ${isNotEnabled ? 'warn' : 'error'}${compact ? ' compact' : ''}`,
       children: [
         jsx('div', { className: 'am-state-msg', children: formatApiErrorText(error, lang) }),
-        onRetry ? jsx('button', { type: 'button', className: 'am-btn', onClick: onRetry, children: tr('retryConnect', lang) }) : null
+        enableCmd ? jsx('code', { className: 'am-state-cmd', children: enableCmd }) : null,
+        (onRetry || enableCmd) ? jsxs('div', {
+          className: 'am-state-actions',
+          children: [
+            enableCmd ? jsx('button', { type: 'button', className: 'am-btn', onClick: handleCopyCmd, children: tr(cmdCopied ? 'copiedCmd' : 'copyEnableCmd', lang) }) : null,
+            onRetry ? jsx('button', { type: 'button', className: 'am-btn', onClick: onRetry, children: tr('retryConnect', lang) }) : null
+          ]
+        }) : null
       ]
     })
   }
   return jsx('div', {
     className: `am-state-box${compact ? ' compact' : ''}`,
     children: jsx('div', { className: 'am-state-msg', children: emptyText })
+  })
+}
+
+function BackendErrorBanner({ error, onRetry, ctx, lang }) {
+  const [cmdCopied, setCmdCopied] = useState(false)
+  if (!error) return null
+  const isNotEnabled = error.code === '404'
+  const enableCmd = isNotEnabled ? buildProfileEnableCommand(error.profile) : ''
+  const handleCopyCmd = () => {
+    if (!enableCmd) return
+    copyTextToClipboard(enableCmd, ctx).then(ok => {
+      if (ok) {
+        setCmdCopied(true)
+        setTimeout(() => setCmdCopied(false), 1800)
+      }
+    })
+  }
+  return jsxs('div', {
+    className: `am-bar ${isNotEnabled ? 'am-warn-banner' : 'am-offline'}${enableCmd ? ' am-err-banner' : ''}`,
+    children: [
+      jsxs('div', {
+        className: 'am-err-banner-top',
+        style: enableCmd ? undefined : { width: '100%' },
+        children: [
+          jsx('span', { className: `am-mono ${isNotEnabled ? 'am-amber' : 'am-red'}`, style: { flex: 1 }, children: formatApiErrorText(error, lang) }),
+          jsxs('div', {
+            style: { display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+            children: [
+              enableCmd ? jsx('button', { type: 'button', className: 'am-btn', onClick: handleCopyCmd, children: tr(cmdCopied ? 'copiedCmd' : 'copyEnableCmd', lang) }) : null,
+              jsx('button', { type: 'button', className: 'am-btn', onClick: onRetry, children: tr('retryConnect', lang) })
+            ]
+          })
+        ]
+      }),
+      enableCmd ? jsx('code', { className: 'am-state-cmd', children: enableCmd }) : null
+    ]
   })
 }
 
@@ -5840,6 +6190,7 @@ function computePricingDiff(pricingCfg, baselineCfg, stagedFxMeta = null) {
 function HudView({
   setView,
   setSettingsTab,
+  openCostSessions,
   currency,
   lang,
   themeMode,
@@ -5860,6 +6211,19 @@ function HudView({
   funnelData,
   hudInitialLoading,
 }) {
+  const connPanelRef = useRef(null)
+  const sandboxPanelRef = useRef(null)
+  const focusPanel = (ref) => {
+    const el = ref?.current
+    if (!el) return
+    try { el.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }) } catch {}
+    if (el.classList) {
+      el.classList.remove('am-panel-flash')
+      void el.offsetWidth
+      el.classList.add('am-panel-flash')
+    }
+  }
+
   return (
   hudInitialLoading
     ? jsx(PanelState, { status: 'loading', lang })
@@ -5997,6 +6361,16 @@ function HudView({
                 onToggleModel: m => setFilters(prev => ({ ...prev, model: prev.model === m ? '' : m })),
                 onOpenSession: openSessionSafe,
                 onOpenDetail: openSessionModal,
+                onNavigateSessions: () => (openCostSessions ? openCostSessions() : setView('cost')),
+                onFocusConnectors: () => focusPanel(connPanelRef),
+                onFocusGuard: (hasGuardActivity) => {
+                  if (hasGuardActivity) {
+                    focusPanel(sandboxPanelRef)
+                  } else {
+                    setView('settings')
+                    setSettingsTab('guard')
+                  }
+                },
                 themeMode,
               })
             ]
@@ -6177,6 +6551,7 @@ function HudView({
 
           // CONNECTOR HEATMAP
           jsxs('div', {
+            ref: connPanelRef,
             className: 'am-panel am-p-conn',
             children: [
               jsxs('div', {
@@ -6204,6 +6579,7 @@ function HudView({
 
           // SANDBOX AUDIT
           jsxs('div', {
+            ref: sandboxPanelRef,
             className: 'am-panel am-p-sb',
             children: [
               jsxs('div', {
@@ -9603,11 +9979,6 @@ const PricingModelRow = memo(function PricingModelRow({
     meta.origin === 'custom' ? 'am-pr-row-custom' : '',
     meta.origin === 'synced' ? 'am-pr-row-synced' : '',
   ].filter(Boolean).join(' ')
-  const tiersTip = meta.hasTiers && meta.tiers?.length
-    ? tr('prTieredTip', lang, {
-        tiers: meta.tiers.map(t => `${t.effectiveFrom}: $${t.input}/$${t.output}`).join(' → ')
-      })
-    : ''
   const safeUrl = isSafeHttpsUrl(meta.sourceUrl || model.sourceUrl) ? (meta.sourceUrl || model.sourceUrl).trim() : ''
   const canReset = Boolean(meta.isBuiltin && (meta.origin !== 'builtin' || isDirty))
   const canDelete = !meta.isBuiltin
@@ -9624,7 +9995,6 @@ const PricingModelRow = memo(function PricingModelRow({
             !isDirty && meta.origin === 'override' ? jsx('span', { className: 'am-chip', style: { borderColor: 'var(--am-accent-border)', color: 'var(--am-accent)' }, children: tr('prBadgeOverride', lang) }) : null,
             !isDirty && meta.origin === 'custom' ? jsx('span', { className: 'am-chip', children: tr('prBadgeCustom', lang) }) : null,
             !isDirty && meta.origin === 'synced' ? jsx('span', { className: 'am-chip am-chip-ok', title: meta.syncedFrom || '', children: tr('prBadgeSynced', lang) }) : null,
-            meta.hasTiers ? jsx('span', { className: 'am-chip am-chip-warn', title: tiersTip, children: tr('prBadgeTiered', lang) }) : null,
             safeUrl ? jsx('a', {
               className: 'am-pr-ext-link',
               href: safeUrl,
@@ -10024,8 +10394,7 @@ function SettingsPricingTab({
                       onClick: () => handlePrefillUnmatched(u),
                       children: [
                         jsx('strong', { children: u.canonicalModel }),
-                        jsx('span', { className: 'am-mono', children: `${formatCount(u.calls)}c · ${formatCount(u.tokens, { unit: 'tok' })}` }),
-                        u.suggestedRate ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prUnmatchedSugTag', lang) }) : null
+                        jsx('span', { className: 'am-mono', children: `${formatCount(u.calls)}c · ${formatCount(u.tokens, { unit: 'tok' })}` })
                       ]
                     }, u.canonicalModel)
                   )
@@ -10079,7 +10448,6 @@ function SettingsPricingTab({
                           ['all', tr('prFilterAll', lang, { n: pricingViewData.counts.all })],
                           ['used', tr('prFilterUsed', lang, { n: pricingViewData.counts.used })],
                           ['custom', tr('prFilterCustom', lang, { n: pricingViewData.counts.custom })],
-                          ['tiered', tr('prFilterTiered', lang, { n: pricingViewData.counts.tiered })],
                         ].map(([fid, label]) =>
                           jsx('button', {
                             type: 'button',
@@ -10332,7 +10700,7 @@ function SettingsPricingTab({
                       const dirtySet = activeDiff.dirtyModelSet || new Set([...(activeDiff.dirtyModels || []), ...(activeDiff.resetModels || [])])
                       const usageMap = pricingCfg.usageStats?.byModel || {}
                       const metaMap = pricingCfg.modelMeta || {}
-                      const defaultMeta = { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
+                      const defaultMeta = { origin: 'custom', isBuiltin: false, sourceUrl: '' }
                       return jsxs('table', {
                         className: 'am-table',
                         children: [
@@ -10422,45 +10790,205 @@ function SettingsPricingTab({
 // ---------------------------------------------------------------------------
 // Accessible Modals (Session Detail, Catalog Sync Diff, JSON Import, Unsaved Guard)
 // ---------------------------------------------------------------------------
+const SYNC_RATE_EPS = 1e-6
+const SYNC_RATE_FIELDS = [
+  { key: 'input', tag: 'In', deltaKey: 'inputDeltaPct' },
+  { key: 'output', tag: 'Out', deltaKey: 'outputDeltaPct' },
+  { key: 'cacheRead', tag: 'CR', deltaKey: 'cacheReadDeltaPct' },
+  { key: 'cacheWrite', tag: 'CW', deltaKey: 'cacheWriteDeltaPct' },
+]
+
+function toFiniteRate(val) {
+  if (val === null || val === undefined || val === '') return null
+  const n = Number(val)
+  return Number.isFinite(n) ? n : null
+}
+
+function fmtSyncRate(val) {
+  const n = toFiniteRate(val)
+  if (n === null) return '—'
+  const normalized = Math.abs(n) < 1e-12 ? 0 : n
+  const sign = normalized < 0 ? '-' : ''
+  const fixed = Math.abs(normalized).toFixed(6).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '')
+  return `${sign}$${fixed}`
+}
+
+function isSyncRateChanged(oldVal, newVal) {
+  const o = toFiniteRate(oldVal)
+  const n = toFiniteRate(newVal)
+  return o !== null && n !== null && Math.abs(n - o) > SYNC_RATE_EPS
+}
+
+function buildSyncDiffSummary(item) {
+  const c = item.current
+  const p = item.proposed || {}
+  if (!c) {
+    return { isNew: true, changes: [], tooltip: '' }
+  }
+  const changes = []
+  const tipLines = []
+  for (const { key, tag, deltaKey } of SYNC_RATE_FIELDS) {
+    const oldVal = toFiniteRate(c[key])
+    const newVal = toFiniteRate(p[key])
+    const changed = oldVal !== null && newVal !== null && Math.abs(newVal - oldVal) > SYNC_RATE_EPS
+    if (!changed) {
+      const displayVal = newVal !== null ? newVal : oldVal
+      tipLines.push(`${tag}: ${fmtSyncRate(displayVal)}`)
+      continue
+    }
+    const isUp = newVal > oldVal
+    const cls = isUp ? 'am-red' : 'am-green'
+    const rawDelta = item[deltaKey]
+    let deltaPct = null
+    if ((rawDelta === undefined || rawDelta === null) && oldVal > 0) {
+      deltaPct = Math.round(((newVal - oldVal) / oldVal) * 1000) / 10
+    } else if (typeof rawDelta === 'number' && Number.isFinite(rawDelta)) {
+      deltaPct = Math.round(rawDelta * 10) / 10
+    }
+    let shortDelta
+    if (oldVal <= 0 && newVal > 0) {
+      shortDelta = `0→${fmtSyncRate(newVal)}`
+    } else if (deltaPct === null) {
+      shortDelta = `${fmtSyncRate(oldVal)}→${fmtSyncRate(newVal)}`
+    } else if (Math.abs(deltaPct) < 1e-9) {
+      shortDelta = '~0%'
+    } else {
+      const pctText = Number.isInteger(deltaPct) ? String(deltaPct) : String(Number(deltaPct.toFixed(1)))
+      shortDelta = `${deltaPct > 0 ? '+' : ''}${pctText}%`
+    }
+    changes.push({
+      key,
+      tag,
+      cls,
+      text: `${tag} ${shortDelta}`,
+    })
+    tipLines.push(`${tag}: ${fmtSyncRate(oldVal)} → ${fmtSyncRate(newVal)} (${shortDelta})`)
+  }
+  return {
+    isNew: false,
+    changes,
+    tooltip: tipLines.join('\n'),
+  }
+}
+
 const SyncDiffRow = memo(function SyncDiffRow({ item, checked, disabledLocked, lang, onToggle }) {
   const p = item.proposed || {}
   const c = item.current
-  const delta = item.inputDeltaPct
-  return jsxs('label', {
-    className: 'am-pr-diff-row',
-    style: { cursor: disabledLocked ? 'not-allowed' : 'pointer', opacity: disabledLocked ? 0.6 : 1 },
-    title: disabledLocked ? tr('prSyncLockedDisabledTip', lang) : undefined,
-    children: [
-      jsx('input', {
-        type: 'checkbox',
-        disabled: disabledLocked,
-        checked: disabledLocked ? false : checked,
-        onChange: e => {
-          if (disabledLocked) return
-          onToggle(item.key, e.target.checked)
-        }
-      }),
-      jsxs('span', {
-        className: 'am-ellipsis',
-        style: { display: 'flex', alignItems: 'center', gap: 4 },
-        title: item.key,
-        children: [
-          jsx('strong', { children: item.key }),
-          item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('prSyncUnmatchedBadge', lang) }) : null,
-          item.isUsed && !item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prSyncUsedBadge', lang) }) : null
-        ]
-      }),
-      jsx('span', { className: 'am-chip am-ellipsis', children: item.provider }),
-      jsx('span', {
-        className: 'am-ellipsis',
-        children: c
-          ? `$${c.input}/$${c.output} → $${p.input}/$${p.output}`
-          : `In $${p.input} · Out $${p.output} · CR $${p.cacheRead}`
-      }),
-      jsx('span', {
-        className: `am-num ${delta != null ? (delta > 0 ? 'am-red' : 'am-green') : ''}`,
-        children: delta != null ? `${delta > 0 ? '+' : ''}${delta}%` : (item.locked ? tr('prBadgeOverride', lang) : tr('prSyncNewBadge', lang))
+  const summary = buildSyncDiffSummary(item)
+  const rowClass = `am-pr-diff-tr${disabledLocked ? ' is-disabled' : (!checked ? '' : ' is-selected')}`
+
+  const renderRateCell = ({ key }) => {
+    if (!c) {
+      return jsx('td', {
+        className: 'am-num',
+        children: jsx('span', { className: 'am-pr-diff-rate-plain', children: fmtSyncRate(p[key]) })
+      }, key)
+    }
+    if (isSyncRateChanged(c[key], p[key])) {
+      const isUp = Number(p[key]) > Number(c[key])
+      return jsx('td', {
+        className: 'am-num',
+        children: jsxs('div', {
+          className: 'am-pr-diff-cell-chg',
+          children: [
+            jsx('span', { className: 'am-pr-diff-old', children: fmtSyncRate(c[key]) }),
+            jsx('span', { className: `am-pr-diff-new ${isUp ? 'am-red' : 'am-green'}`, children: `→ ${fmtSyncRate(p[key])}` })
+          ]
+        })
+      }, key)
+    }
+    const unchangedVal = toFiniteRate(p[key]) !== null ? p[key] : c[key]
+    return jsx('td', {
+      className: 'am-num',
+      children: jsx('span', { className: 'am-pr-diff-unchanged', children: fmtSyncRate(unchangedVal) })
+    }, key)
+  }
+
+  const renderChangeCell = () => {
+    if (summary.isNew) {
+      return jsx('td', {
+        className: 'am-num',
+        children: jsx('span', { className: 'am-chip am-chip-ok', children: tr('prSyncNewBadge', lang) })
       })
+    }
+    if (summary.changes.length === 0) {
+      return jsx('td', {
+        className: 'am-num',
+        title: summary.tooltip || undefined,
+        children: jsx('span', { className: 'am-pr-diff-unchanged', children: '—' })
+      })
+    }
+    if (summary.changes.length === 1) {
+      const only = summary.changes[0]
+      return jsx('td', {
+        className: 'am-num',
+        title: summary.tooltip || undefined,
+        children: jsx('span', { className: `am-pr-diff-chg-main ${only.cls}`, children: only.text })
+      })
+    }
+    const primary = summary.changes[0]
+    const secondary = summary.changes[1]
+    const extraCount = summary.changes.length - 2
+    return jsx('td', {
+      className: 'am-num',
+      title: summary.tooltip || undefined,
+      children: jsxs('div', {
+        className: 'am-pr-diff-chg-stack',
+        children: [
+          jsx('span', { className: `am-pr-diff-chg-main ${primary.cls}`, children: primary.text }),
+          jsxs('span', {
+            className: 'am-pr-diff-chg-sub',
+            children: [
+              jsx('span', { className: secondary.cls, children: secondary.text }),
+              extraCount > 0 ? jsx('span', { className: 'am-pr-diff-chg-more', children: `+${extraCount}` }) : null
+            ]
+          })
+        ]
+      })
+    })
+  }
+
+  return jsxs('tr', {
+    className: rowClass,
+    title: disabledLocked ? tr('prSyncLockedDisabledTip', lang) : undefined,
+    onClick: e => {
+      if (disabledLocked) return
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('input, button, a, label')) return
+      const sel = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? String(window.getSelection() || '') : ''
+      if (sel.length > 0) return
+      onToggle(item.key, !checked)
+    },
+    children: [
+      jsx('td', {
+        className: 'am-pr-diff-chk-cell',
+        children: jsx('input', {
+          type: 'checkbox',
+          'aria-label': item.key,
+          disabled: disabledLocked,
+          checked: disabledLocked ? false : checked,
+          onChange: e => {
+            if (disabledLocked) return
+            onToggle(item.key, e.target.checked)
+          }
+        })
+      }),
+      jsx('td', {
+        children: jsxs('div', {
+          className: 'am-pr-diff-model-cell',
+          title: item.key,
+          children: [
+            jsx('strong', { className: 'am-ellipsis', children: item.key }),
+            item.locked ? jsx('span', { className: 'am-chip am-pr-diff-locked-chip', children: tr('prBadgeOverride', lang) }) : null,
+            item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('prSyncUnmatchedBadge', lang) }) : null,
+            item.isUsed && !item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prSyncUsedBadge', lang) }) : null
+          ]
+        })
+      }),
+      jsx('td', {
+        children: jsx('span', { className: 'am-chip am-ellipsis', title: item.provider, children: item.provider })
+      }),
+      ...SYNC_RATE_FIELDS.map(renderRateCell),
+      renderChangeCell()
     ]
   })
 })
@@ -10711,7 +11239,6 @@ function SessionDetailModal({
 
 function CatalogSyncModal({
   lang,
-  pricingCfg,
   syncModalOpen,
   setSyncModalOpen,
   syncSource,
@@ -10744,6 +11271,7 @@ function CatalogSyncModal({
     open: syncModalOpen,
     onClose: () => setSyncModalOpen(false),
     titleId: 'am-sync-modal-title',
+    widthStyle: 'min(1040px, 100%)',
     children: syncModalOpen ? jsxs(React.Fragment, {
       children: [
         jsxs('div', {
@@ -10765,7 +11293,6 @@ function CatalogSyncModal({
                   role: 'radiogroup',
                   'aria-label': tr('prSyncSourceLabel', lang),
                   children: [
-                    ['hermes_cache', tr('prSrcHermesCache', lang), pricingCfg?.localCache?.available ? tr('prSrcHermesCacheAvail', lang, { ts: (pricingCfg.localCache.updatedAt || '').slice(0, 16).replace('T', ' ') }) : tr('prSrcHermesCacheMissing', lang)],
                     ['models_dev', tr('prSrcModelsDev', lang), 'https://models.dev/api.json'],
                     ['openrouter', tr('prSrcOpenRouter', lang), 'https://openrouter.ai/api/v1/models'],
                     ['litellm', tr('prSrcLiteLLM', lang), 'BerriAI/litellm model_prices_and_context_window.json'],
@@ -10906,39 +11433,58 @@ function CatalogSyncModal({
                       })
                     ]
                   }),
-                  jsxs('div', {
+                  jsx('div', {
                     className: 'am-pr-diff-list',
                     children: shownItems.length === 0
-                      ? [jsx('div', { className: 'am-state-box compact', children: jsx('span', { className: 'am-mono', children: tr('prSyncNoItems', lang) }) }, 'diff-empty')]
-                      : [
-                          ...visibleItems.map(it =>
-                            jsx(SyncDiffRow, {
-                              item: it,
-                              checked: syncSelected.has(it.key),
-                              disabledLocked: Boolean(it.locked && !syncOverwriteLocked),
-                              lang,
-                              onToggle: handleToggleSyncSelect,
-                            }, it.key)
-                          ),
-                          remainingCount > 0 ? jsxs('div', {
-                            style: { display: 'flex', justifyContent: 'center', gap: 8, padding: '8px 10px', borderTop: '1px solid var(--am-row-divider)' },
-                            children: [
-                              jsx('button', {
-                                type: 'button',
-                                className: 'am-btn',
-                                onClick: () => setSyncVisibleLimit(prev => prev + SYNC_DIFF_PAGE_SIZE),
-                                children: tr('prSyncShowMore', lang, { n: Math.min(SYNC_DIFF_PAGE_SIZE, remainingCount), remaining: remainingCount })
-                              }),
-                              jsx('button', {
-                                type: 'button',
-                                className: 'am-btn',
-                                onClick: () => setSyncVisibleLimit(shownItems.length),
-                                children: tr('prSyncShowAll', lang, { total: shownItems.length })
+                      ? jsx('div', { className: 'am-state-box compact', children: jsx('span', { className: 'am-mono', children: tr('prSyncNoItems', lang) }) })
+                      : jsxs('table', {
+                          className: 'am-table am-pr-diff-table',
+                          children: [
+                            jsx('thead', {
+                              children: jsxs('tr', {
+                                children: [
+                                  jsx('th', { scope: 'col', className: 'am-pr-diff-col-chk' }),
+                                  jsx('th', { scope: 'col', className: 'am-pr-diff-col-model', children: tr('prSyncThModel', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-pr-diff-col-vendor', children: tr('thVendor', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thInputRate', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thOutputRate', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thCacheRead', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thCacheWrite', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-chg', children: tr('prSyncThChange', lang) }),
+                                ]
                               })
-                            ]
-                          }, 'diff-more') : null
-                        ]
+                            }),
+                            jsx('tbody', {
+                              children: visibleItems.map(it =>
+                                jsx(SyncDiffRow, {
+                                  item: it,
+                                  checked: syncSelected.has(it.key),
+                                  disabledLocked: Boolean(it.locked && !syncOverwriteLocked),
+                                  lang,
+                                  onToggle: handleToggleSyncSelect,
+                                }, it.key)
+                              )
+                            })
+                          ]
+                        })
                   }),
+                  remainingCount > 0 ? jsxs('div', {
+                    className: 'am-pr-diff-more',
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: 'am-btn',
+                        onClick: () => setSyncVisibleLimit(prev => prev + SYNC_DIFF_PAGE_SIZE),
+                        children: tr('prSyncShowMore', lang, { n: Math.min(SYNC_DIFF_PAGE_SIZE, remainingCount), remaining: remainingCount })
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'am-btn',
+                        onClick: () => setSyncVisibleLimit(shownItems.length),
+                        children: tr('prSyncShowAll', lang, { total: shownItems.length })
+                      })
+                    ]
+                  }) : null,
                   jsxs('div', {
                     style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
                     children: [
@@ -11142,6 +11688,7 @@ function AgentMonitorPage({ ctx }) {
   const requestedView = useValue($requestedView)
   const backendMeta = useValue($backendMeta)
   const backendHotReloaded = useValue($backendHotReloaded)
+  const activeDesktopProfile = useValue((typeof host !== 'undefined' && host?.state?.profile) || _EMPTY_PROFILE_ATOM)
   const [themeMode, setThemeMode] = useState(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY)
@@ -11207,7 +11754,7 @@ function AgentMonitorPage({ ctx }) {
   const [showAddModel, setShowAddModel] = useState(false)
   const [prSearch, setPrSearch] = useState('')
   const [prVendor, setPrVendor] = useState('')
-  const [prFilterMode, setPrFilterMode] = useState('all') // all | used | custom | tiered
+  const [prFilterMode, setPrFilterMode] = useState('all') // all | used | custom
   const [prSort, setPrSort] = useState({ key: 'usage', dir: 'desc' })
   const [prShowCnyOverride, setPrShowCnyOverride] = useState(null)
   const [prExpandChannels, setPrExpandChannels] = useState(false)
@@ -11221,7 +11768,7 @@ function AgentMonitorPage({ ctx }) {
 
   // Catalog sync & diff preview modal state
   const [syncModalOpen, setSyncModalOpen] = useState(false)
-  const [syncSource, setSyncSource] = useState('hermes_cache')
+  const [syncSource, setSyncSource] = useState('models_dev')
   const [syncCustomUrl, setSyncCustomUrl] = useState('')
   const [syncLoading, setSyncLoading] = useState(false)
   const [syncApplying, setSyncApplying] = useState(false)
@@ -11257,6 +11804,7 @@ function AgentMonitorPage({ ctx }) {
   const pricingDirtyRef = useRef(false)
   const sessionModalOpenRef = useRef(false)
   const lastHotReloadAtRef = useRef(backendHotReloaded?.at || 0)
+  const prevDesktopProfileRef = useRef(activeDesktopProfile)
   const lastLiveEventTickRef = useRef(liveEventTick || 0)
   const hiddenAtRef = useRef(0)
   const hudHydratedRef = useRef(false)
@@ -11710,6 +12258,13 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [view, costFocus, invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings])
 
+  // Auto-reload when the operator switches profiles in Hermes Desktop (prevents stale 404/cross-profile views)
+  useEffect(() => {
+    if (prevDesktopProfileRef.current === activeDesktopProfile) return
+    prevDesktopProfileRef.current = activeDesktopProfile
+    retryCurrentView()
+  }, [activeDesktopProfile, retryCurrentView])
+
   const performNavigateView = useCallback((nextView) => {
     if (nextView === 'hud' || nextView === 'cost') {
       setLastDataView(nextView)
@@ -11795,6 +12350,14 @@ function AgentMonitorPage({ ctx }) {
     setSessionsOffset(0)
     setCostTab('sessions')
   }, [])
+
+  const openCostSessions = useCallback(() => {
+    setCostFocus(null)
+    setSessionHint('')
+    setSessionsOffset(0)
+    setCostTab('sessions')
+    navigateView('cost')
+  }, [navigateView])
 
   // Reset pagination offsets whenever filters or session filter controls change
   useEffect(() => {
@@ -12130,7 +12693,10 @@ function AgentMonitorPage({ ctx }) {
     setSessionModal({ loading: true, sessionId, agent: agentOrProfile, opts })
     const profParam = extractProfileParam(agentOrProfile)
     const sp = new URLSearchParams()
-    if (profParam) sp.set('profile', profParam)
+    // Never use `?profile=` here: Hermes gateway reserves `profile` for per-profile
+    // plugin routing (`_GATEWAY_QUERY_KEYS`) and returns 404 Plugin not found when
+    // inspecting a session from another profile that has not enabled agent-monitor.
+    if (profParam) sp.set('sessionProfile', profParam)
     const activeRange = filters.range || DEFAULT_RANGE
     const hasScopedFilter = Boolean(
       (activeRange && activeRange !== 'all') ||
@@ -12348,8 +12914,8 @@ function AgentMonitorPage({ ctx }) {
         modelMeta: {
           ...(prev?.modelMeta || {}),
           [mk]: existingMeta
-            ? { ...existingMeta, origin: 'override', hasTiers: false }
-            : { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '', syncedFrom: '' },
+            ? { ...existingMeta, origin: 'override' }
+            : { origin: 'custom', isBuiltin: false, sourceUrl: '', syncedFrom: '' },
         },
       }
     })
@@ -12378,7 +12944,6 @@ function AgentMonitorPage({ ctx }) {
         [mk]: {
           ...(prev?.modelMeta?.[mk] || {}),
           origin: 'builtin',
-          hasTiers: Boolean(baseMeta?.tiers?.length || meta?.tiers?.length),
         },
       },
     }))
@@ -12624,15 +13189,14 @@ function AgentMonitorPage({ ctx }) {
   }, [ctx, importBusy, importText, lang, refreshAfterPricingMutation])
 
   const handlePrefillUnmatched = useCallback((u) => {
-    const sug = u?.suggestedRate
     setNewModelDraft({
-      key: u.canonicalModel || '',
-      provider: sug?.provider || (u.provider && u.provider !== 'OTHER' ? u.provider : ''),
-      input: sug ? String(sug.input) : '0.5',
-      output: sug ? String(sug.output) : '2.0',
-      cacheRead: sug ? String(sug.cacheRead) : '0.05',
-      cacheWrite: sug ? String(sug.cacheWrite) : '0.5',
-      note: sug?.note || 'Added from Hermes usage history',
+      key: u?.canonicalModel || '',
+      provider: u?.provider && u.provider !== 'OTHER' ? u.provider : '',
+      input: '0.5',
+      output: '2.0',
+      cacheRead: '0.05',
+      cacheWrite: '0.5',
+      note: 'Added from Hermes usage history',
     })
     setShowAddModel(true)
     setPricingErr('')
@@ -12660,7 +13224,7 @@ function AgentMonitorPage({ ctx }) {
       if (curMeta && baseMeta && curMeta.origin === 'builtin' && baseMeta.origin !== 'builtin') {
         nextModelMeta = {
           ...(prev.modelMeta || {}),
-          [mk]: { ...curMeta, origin: baseMeta.origin, hasTiers: Boolean(baseMeta.hasTiers) },
+          [mk]: { ...curMeta, origin: baseMeta.origin },
         }
       }
       return {
@@ -12721,14 +13285,14 @@ function AgentMonitorPage({ ctx }) {
   const pricingViewData = useMemo(() => {
     const modelsObj = pricingModelsRef.current
     if (!pricingCfg || !modelsObj) {
-      return { keys: [], vendors: [], counts: { all: 0, used: 0, custom: 0, tiered: 0 } }
+      return { keys: [], vendors: [], counts: { all: 0, used: 0, custom: 0 } }
     }
     const usageMap = pricingCfg.usageStats?.byModel || {}
     const metaMap = pricingCfg.modelMeta || {}
     const serverModels = pricingBaseline?.models || pricingState.data?.models || {}
     const dirtySet = pricingDirtySetRef.current
     const allRows = Object.entries(modelsObj).map(([mk, m]) => {
-      const meta = metaMap[mk] || { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
+      const meta = metaMap[mk] || { origin: 'custom', isBuiltin: false, sourceUrl: '' }
       const usage = usageMap[mk] || null
       const isDirty = dirtySet.has(mk)
       const isUsed = Boolean(usage && (usage.calls > 0 || usage.tokens > 0))
@@ -12750,12 +13314,10 @@ function AgentMonitorPage({ ctx }) {
     const vendorCounts = {}
     let usedCount = 0
     let customCount = 0
-    let tieredCount = 0
     for (const r of allRows) {
       vendorCounts[r.provider] = (vendorCounts[r.provider] || 0) + 1
       if (r.isUsed) usedCount += 1
       if (r.isCustomOrMod) customCount += 1
-      if (r.meta.hasTiers) tieredCount += 1
     }
     const vendors = Object.entries(vendorCounts).sort((a, b) => a[0].localeCompare(b[0]))
 
@@ -12764,7 +13326,6 @@ function AgentMonitorPage({ ctx }) {
       if (prVendor && r.provider !== prVendor) return false
       if (prFilterMode === 'used' && !r.isUsed) return false
       if (prFilterMode === 'custom' && !r.isCustomOrMod) return false
-      if (prFilterMode === 'tiered' && !r.meta.hasTiers) return false
       if (q) {
         const hay = `${r.key} ${r.provider} ${r.note}`.toLowerCase()
         if (!hay.includes(q)) return false
@@ -12801,7 +13362,7 @@ function AgentMonitorPage({ ctx }) {
     return {
       keys: filtered.map(r => r.key),
       vendors,
-      counts: { all: allRows.length, used: usedCount, custom: customCount, tiered: tieredCount },
+      counts: { all: allRows.length, used: usedCount, custom: customCount },
     }
   }, [pricingModelKeysSig, pricingCfg?.usageStats, pricingCfg?.modelMeta, pricingBaseline, pricingState.data, pricingDirtySig, prSearch, prVendor, prFilterMode, prSort])
 
@@ -12980,8 +13541,8 @@ function AgentMonitorPage({ ctx }) {
     if (activeViewError) {
       const is404 = activeViewError.code === '404'
       return {
-        dotCls: 'am-dot am-dot-r',
-        pillCls: 'am-ver-pill is-err',
+        dotCls: is404 ? 'am-dot am-dot-a' : 'am-dot am-dot-r',
+        pillCls: is404 ? 'am-ver-pill is-warn' : 'am-ver-pill is-err',
         alertLabel: is404 ? tr('statusApi404', lang) : tr('statusOfflineShort', lang),
       }
     }
@@ -13396,13 +13957,9 @@ function AgentMonitorPage({ ctx }) {
           }) : null,
 
           // BACKEND ERROR / 4-STATE VERSION HANDSHAKE BANNER (deduplicated against Settings inline PanelState)
-          (activeViewError && !settingsPanelShowsInlineError) ? jsxs('div', {
-            className: 'am-bar am-offline',
-            children: [
-              jsx('span', { className: 'am-mono am-red', style: { flex: 1 }, children: formatApiErrorText(activeViewError, lang) }),
-              jsx('button', { type: 'button', className: 'am-btn', onClick: retryCurrentView, children: tr('retryConnect', lang) })
-            ]
-          }) : (showVersionSyncBanner ? (
+          (activeViewError && !settingsPanelShowsInlineError)
+            ? jsx(BackendErrorBanner, { error: activeViewError, onRetry: retryCurrentView, ctx, lang })
+            : (showVersionSyncBanner ? (
             showVersionSyncBanner.state === 'backend-behind' ? jsxs('div', {
               className: 'am-bar am-warn-banner',
               children: [
@@ -13495,6 +14052,7 @@ function AgentMonitorPage({ ctx }) {
           view === 'hud' ? jsx(HudView, {
             setView,
             setSettingsTab,
+            openCostSessions,
             currency,
             lang,
             themeMode,
@@ -13762,7 +14320,6 @@ function AgentMonitorPage({ ctx }) {
 
       jsx(CatalogSyncModal, {
         lang,
-        pricingCfg,
         syncModalOpen,
         setSyncModalOpen,
         syncSource,

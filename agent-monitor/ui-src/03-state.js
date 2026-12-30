@@ -322,10 +322,29 @@ function isApprovalConflict(obj) {
   return /\b409\b|already\s*resolved|conflict/i.test(raw)
 }
 
-function classifyApiError(err, endpoint) {
+const _EMPTY_PROFILE_ATOM = atom('')
+
+function getActiveDesktopProfile() {
+  try {
+    const pAtom = typeof host !== 'undefined' && host && host.state ? host.state.profile : null
+    const raw = pAtom && typeof pAtom.get === 'function' ? pAtom.get() : ''
+    return String(raw || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+function buildProfileEnableCommand(profile) {
+  const p = String(profile || '').trim()
+  if (!p || p === 'default' || !/^[a-zA-Z0-9._-]+$/.test(p)) return ''
+  return `hermes --profile ${p} plugins install agent-monitor && hermes --profile ${p} plugins enable agent-monitor`
+}
+
+function classifyApiError(err, endpoint, profile) {
   const raw = String(err?.message || err || 'Unknown error')
   const ep = String(endpoint || '').split('?')[0] || '/api'
   const status = Number(err?.status || err?.statusCode || 0)
+  const activeProfile = profile !== undefined ? String(profile || '').trim() : getActiveDesktopProfile()
   let code = 'error'
   if (status === 403 || /\b403\b|Forbidden/i.test(raw)) code = '403'
   else if (status === 404 || /\b404\b|Not Found/i.test(raw)) code = '404'
@@ -336,13 +355,34 @@ function classifyApiError(err, endpoint) {
     code,
     endpoint: ep,
     raw,
+    profile: activeProfile,
   }
+}
+
+function copyTextToClipboard(text, ctx) {
+  const s = String(text || '')
+  if (!s) return Promise.resolve(false)
+  try {
+    if (ctx && ctx.os && typeof ctx.os.writeClipboard === 'function') {
+      const r = ctx.os.writeClipboard(s)
+      return Promise.resolve(r).then(v => v !== false).catch(() => false)
+    }
+  } catch {}
+  try {
+    if (typeof navigator !== 'undefined' && navigator?.clipboard?.writeText) {
+      return navigator.clipboard.writeText(s).then(() => true).catch(() => false)
+    }
+  } catch {}
+  return Promise.resolve(false)
 }
 
 function formatApiErrorText(errObj, lang) {
   if (!errObj) return ''
   if (errObj.code === '404') {
-    return `${tr('err404', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`
+    if (errObj.profile && errObj.profile !== 'default') {
+      return tr('err404Profile', lang, { profile: errObj.profile })
+    }
+    return tr('err404', lang)
   }
   if (errObj.code === 'conflict') {
     return `${tr('err409', lang, { endpoint: errObj.endpoint })} (${errObj.raw})`

@@ -13,6 +13,7 @@ function AgentMonitorPage({ ctx }) {
   const requestedView = useValue($requestedView)
   const backendMeta = useValue($backendMeta)
   const backendHotReloaded = useValue($backendHotReloaded)
+  const activeDesktopProfile = useValue((typeof host !== 'undefined' && host?.state?.profile) || _EMPTY_PROFILE_ATOM)
   const [themeMode, setThemeMode] = useState(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY)
@@ -78,7 +79,7 @@ function AgentMonitorPage({ ctx }) {
   const [showAddModel, setShowAddModel] = useState(false)
   const [prSearch, setPrSearch] = useState('')
   const [prVendor, setPrVendor] = useState('')
-  const [prFilterMode, setPrFilterMode] = useState('all') // all | used | custom | tiered
+  const [prFilterMode, setPrFilterMode] = useState('all') // all | used | custom
   const [prSort, setPrSort] = useState({ key: 'usage', dir: 'desc' })
   const [prShowCnyOverride, setPrShowCnyOverride] = useState(null)
   const [prExpandChannels, setPrExpandChannels] = useState(false)
@@ -92,7 +93,7 @@ function AgentMonitorPage({ ctx }) {
 
   // Catalog sync & diff preview modal state
   const [syncModalOpen, setSyncModalOpen] = useState(false)
-  const [syncSource, setSyncSource] = useState('hermes_cache')
+  const [syncSource, setSyncSource] = useState('models_dev')
   const [syncCustomUrl, setSyncCustomUrl] = useState('')
   const [syncLoading, setSyncLoading] = useState(false)
   const [syncApplying, setSyncApplying] = useState(false)
@@ -128,6 +129,7 @@ function AgentMonitorPage({ ctx }) {
   const pricingDirtyRef = useRef(false)
   const sessionModalOpenRef = useRef(false)
   const lastHotReloadAtRef = useRef(backendHotReloaded?.at || 0)
+  const prevDesktopProfileRef = useRef(activeDesktopProfile)
   const lastLiveEventTickRef = useRef(liveEventTick || 0)
   const hiddenAtRef = useRef(0)
   const hudHydratedRef = useRef(false)
@@ -581,6 +583,13 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [view, costFocus, invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings])
 
+  // Auto-reload when the operator switches profiles in Hermes Desktop (prevents stale 404/cross-profile views)
+  useEffect(() => {
+    if (prevDesktopProfileRef.current === activeDesktopProfile) return
+    prevDesktopProfileRef.current = activeDesktopProfile
+    retryCurrentView()
+  }, [activeDesktopProfile, retryCurrentView])
+
   const performNavigateView = useCallback((nextView) => {
     if (nextView === 'hud' || nextView === 'cost') {
       setLastDataView(nextView)
@@ -666,6 +675,14 @@ function AgentMonitorPage({ ctx }) {
     setSessionsOffset(0)
     setCostTab('sessions')
   }, [])
+
+  const openCostSessions = useCallback(() => {
+    setCostFocus(null)
+    setSessionHint('')
+    setSessionsOffset(0)
+    setCostTab('sessions')
+    navigateView('cost')
+  }, [navigateView])
 
   // Reset pagination offsets whenever filters or session filter controls change
   useEffect(() => {
@@ -1001,7 +1018,10 @@ function AgentMonitorPage({ ctx }) {
     setSessionModal({ loading: true, sessionId, agent: agentOrProfile, opts })
     const profParam = extractProfileParam(agentOrProfile)
     const sp = new URLSearchParams()
-    if (profParam) sp.set('profile', profParam)
+    // Never use `?profile=` here: Hermes gateway reserves `profile` for per-profile
+    // plugin routing (`_GATEWAY_QUERY_KEYS`) and returns 404 Plugin not found when
+    // inspecting a session from another profile that has not enabled agent-monitor.
+    if (profParam) sp.set('sessionProfile', profParam)
     const activeRange = filters.range || DEFAULT_RANGE
     const hasScopedFilter = Boolean(
       (activeRange && activeRange !== 'all') ||
@@ -1219,8 +1239,8 @@ function AgentMonitorPage({ ctx }) {
         modelMeta: {
           ...(prev?.modelMeta || {}),
           [mk]: existingMeta
-            ? { ...existingMeta, origin: 'override', hasTiers: false }
-            : { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '', syncedFrom: '' },
+            ? { ...existingMeta, origin: 'override' }
+            : { origin: 'custom', isBuiltin: false, sourceUrl: '', syncedFrom: '' },
         },
       }
     })
@@ -1249,7 +1269,6 @@ function AgentMonitorPage({ ctx }) {
         [mk]: {
           ...(prev?.modelMeta?.[mk] || {}),
           origin: 'builtin',
-          hasTiers: Boolean(baseMeta?.tiers?.length || meta?.tiers?.length),
         },
       },
     }))
@@ -1495,15 +1514,14 @@ function AgentMonitorPage({ ctx }) {
   }, [ctx, importBusy, importText, lang, refreshAfterPricingMutation])
 
   const handlePrefillUnmatched = useCallback((u) => {
-    const sug = u?.suggestedRate
     setNewModelDraft({
-      key: u.canonicalModel || '',
-      provider: sug?.provider || (u.provider && u.provider !== 'OTHER' ? u.provider : ''),
-      input: sug ? String(sug.input) : '0.5',
-      output: sug ? String(sug.output) : '2.0',
-      cacheRead: sug ? String(sug.cacheRead) : '0.05',
-      cacheWrite: sug ? String(sug.cacheWrite) : '0.5',
-      note: sug?.note || 'Added from Hermes usage history',
+      key: u?.canonicalModel || '',
+      provider: u?.provider && u.provider !== 'OTHER' ? u.provider : '',
+      input: '0.5',
+      output: '2.0',
+      cacheRead: '0.05',
+      cacheWrite: '0.5',
+      note: 'Added from Hermes usage history',
     })
     setShowAddModel(true)
     setPricingErr('')
@@ -1531,7 +1549,7 @@ function AgentMonitorPage({ ctx }) {
       if (curMeta && baseMeta && curMeta.origin === 'builtin' && baseMeta.origin !== 'builtin') {
         nextModelMeta = {
           ...(prev.modelMeta || {}),
-          [mk]: { ...curMeta, origin: baseMeta.origin, hasTiers: Boolean(baseMeta.hasTiers) },
+          [mk]: { ...curMeta, origin: baseMeta.origin },
         }
       }
       return {
@@ -1592,14 +1610,14 @@ function AgentMonitorPage({ ctx }) {
   const pricingViewData = useMemo(() => {
     const modelsObj = pricingModelsRef.current
     if (!pricingCfg || !modelsObj) {
-      return { keys: [], vendors: [], counts: { all: 0, used: 0, custom: 0, tiered: 0 } }
+      return { keys: [], vendors: [], counts: { all: 0, used: 0, custom: 0 } }
     }
     const usageMap = pricingCfg.usageStats?.byModel || {}
     const metaMap = pricingCfg.modelMeta || {}
     const serverModels = pricingBaseline?.models || pricingState.data?.models || {}
     const dirtySet = pricingDirtySetRef.current
     const allRows = Object.entries(modelsObj).map(([mk, m]) => {
-      const meta = metaMap[mk] || { origin: 'custom', isBuiltin: false, hasTiers: false, tiers: [], sourceUrl: '' }
+      const meta = metaMap[mk] || { origin: 'custom', isBuiltin: false, sourceUrl: '' }
       const usage = usageMap[mk] || null
       const isDirty = dirtySet.has(mk)
       const isUsed = Boolean(usage && (usage.calls > 0 || usage.tokens > 0))
@@ -1621,12 +1639,10 @@ function AgentMonitorPage({ ctx }) {
     const vendorCounts = {}
     let usedCount = 0
     let customCount = 0
-    let tieredCount = 0
     for (const r of allRows) {
       vendorCounts[r.provider] = (vendorCounts[r.provider] || 0) + 1
       if (r.isUsed) usedCount += 1
       if (r.isCustomOrMod) customCount += 1
-      if (r.meta.hasTiers) tieredCount += 1
     }
     const vendors = Object.entries(vendorCounts).sort((a, b) => a[0].localeCompare(b[0]))
 
@@ -1635,7 +1651,6 @@ function AgentMonitorPage({ ctx }) {
       if (prVendor && r.provider !== prVendor) return false
       if (prFilterMode === 'used' && !r.isUsed) return false
       if (prFilterMode === 'custom' && !r.isCustomOrMod) return false
-      if (prFilterMode === 'tiered' && !r.meta.hasTiers) return false
       if (q) {
         const hay = `${r.key} ${r.provider} ${r.note}`.toLowerCase()
         if (!hay.includes(q)) return false
@@ -1672,7 +1687,7 @@ function AgentMonitorPage({ ctx }) {
     return {
       keys: filtered.map(r => r.key),
       vendors,
-      counts: { all: allRows.length, used: usedCount, custom: customCount, tiered: tieredCount },
+      counts: { all: allRows.length, used: usedCount, custom: customCount },
     }
   }, [pricingModelKeysSig, pricingCfg?.usageStats, pricingCfg?.modelMeta, pricingBaseline, pricingState.data, pricingDirtySig, prSearch, prVendor, prFilterMode, prSort])
 
@@ -1851,8 +1866,8 @@ function AgentMonitorPage({ ctx }) {
     if (activeViewError) {
       const is404 = activeViewError.code === '404'
       return {
-        dotCls: 'am-dot am-dot-r',
-        pillCls: 'am-ver-pill is-err',
+        dotCls: is404 ? 'am-dot am-dot-a' : 'am-dot am-dot-r',
+        pillCls: is404 ? 'am-ver-pill is-warn' : 'am-ver-pill is-err',
         alertLabel: is404 ? tr('statusApi404', lang) : tr('statusOfflineShort', lang),
       }
     }
@@ -2267,13 +2282,9 @@ function AgentMonitorPage({ ctx }) {
           }) : null,
 
           // BACKEND ERROR / 4-STATE VERSION HANDSHAKE BANNER (deduplicated against Settings inline PanelState)
-          (activeViewError && !settingsPanelShowsInlineError) ? jsxs('div', {
-            className: 'am-bar am-offline',
-            children: [
-              jsx('span', { className: 'am-mono am-red', style: { flex: 1 }, children: formatApiErrorText(activeViewError, lang) }),
-              jsx('button', { type: 'button', className: 'am-btn', onClick: retryCurrentView, children: tr('retryConnect', lang) })
-            ]
-          }) : (showVersionSyncBanner ? (
+          (activeViewError && !settingsPanelShowsInlineError)
+            ? jsx(BackendErrorBanner, { error: activeViewError, onRetry: retryCurrentView, ctx, lang })
+            : (showVersionSyncBanner ? (
             showVersionSyncBanner.state === 'backend-behind' ? jsxs('div', {
               className: 'am-bar am-warn-banner',
               children: [
@@ -2366,6 +2377,7 @@ function AgentMonitorPage({ ctx }) {
           view === 'hud' ? jsx(HudView, {
             setView,
             setSettingsTab,
+            openCostSessions,
             currency,
             lang,
             themeMode,
@@ -2633,7 +2645,6 @@ function AgentMonitorPage({ ctx }) {
 
       jsx(CatalogSyncModal, {
         lang,
-        pricingCfg,
         syncModalOpen,
         setSyncModalOpen,
         syncSource,

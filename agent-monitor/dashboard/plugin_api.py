@@ -92,9 +92,7 @@ try:
     fetch_catalog_source = _core.fetch_catalog_source
     fetch_live_fx = _core.fetch_live_fx
     get_env_overrides = _core.get_env_overrides
-    get_local_cache_info = _core.get_local_cache_info
     load_effective_config = _core.load_effective_config
-    lookup_local_cache_suggestions = _core.lookup_local_cache_suggestions
     resolve_active_profile_home = _core.resolve_active_profile_home
     resolve_data_dir = _core.resolve_data_dir
     resolve_hermes_root = _core.resolve_hermes_root
@@ -605,15 +603,22 @@ async def get_session(session_id: str, request: Request) -> JSONResponse:
     id_err = _validate_path_id(session_id, "session_id")
     if id_err:
         return JSONResponse(content={"ok": False, "error": id_err}, status_code=400)
-    has_profile_param = "profile" in request.query_params
+    # Prefer `sessionProfile` over `profile`: Hermes gateway reserves `?profile=`
+    # for per-profile plugin routing (`_GATEWAY_QUERY_KEYS`) and intercepts/strips it
+    # before the request reaches this plugin when targeting another profile.
+    profile_param_name: Optional[str] = None
+    if "sessionProfile" in request.query_params:
+        profile_param_name = "sessionProfile"
+    elif "profile" in request.query_params:
+        profile_param_name = "profile"
     profile_arg: Optional[str] = None
-    if has_profile_param:
-        raw_profile = str(request.query_params.get("profile") or "")
-        prof_err = _validate_path_id(raw_profile, "profile", max_len=64)
+    if profile_param_name is not None:
+        raw_profile = str(request.query_params.get(profile_param_name) or "")
+        prof_err = _validate_path_id(raw_profile, profile_param_name, max_len=64)
         if prof_err:
             return JSONResponse(content={"ok": False, "error": prof_err}, status_code=400)
         if raw_profile.lower().startswith("hermes:") and not raw_profile[7:].strip():
-            return JSONResponse(content={"ok": False, "error": "profile must not be empty"}, status_code=400)
+            return JSONResponse(content={"ok": False, "error": f"{profile_param_name} must not be empty"}, status_code=400)
         profile_arg = raw_profile
 
     qp = request.query_params
@@ -880,19 +885,7 @@ async def put_settings(request: Request) -> JSONResponse:
 def _build_pricing_response(store: TelemetryStore, cfg: dict[str, Any]) -> dict[str, Any]:
     pricing_cfg = store.pricing.get_config()
     usage_stats = store.get_pricing_usage_stats(**_store_kwargs(cfg))
-    unmatched = usage_stats.get("unmatchedModels") or []
-    if unmatched:
-        suggestions = lookup_local_cache_suggestions(
-            store.hermes_home,
-            [u["canonicalModel"] for u in unmatched],
-        )
-        for u in unmatched:
-            sug = suggestions.get(u["canonicalModel"])
-            if sug is not None:
-                u["suggestedRate"] = sug
-
     pricing_cfg["usageStats"] = usage_stats
-    pricing_cfg["localCache"] = get_local_cache_info(store.hermes_home)
     pricing_cfg["syncSources"] = sorted(VALID_CATALOG_SOURCES)
     return pricing_cfg
 
@@ -996,7 +989,7 @@ async def post_pricing_sync_catalog(request: Request) -> JSONResponse:
     except (_UnsupportedMediaTypeError, _PayloadTooLargeError, ValueError) as exc:
         return _body_error_response(exc)
 
-    source = str(body.get("source") or "hermes_cache").strip().lower()
+    source = str(body.get("source") or "").strip().lower() or "models_dev"
     raw_custom_url = body.get("customUrl")
     custom_url = str(raw_custom_url) if raw_custom_url is not None else ""
     raw_selected = body.get("selectedKeys")
@@ -1017,12 +1010,9 @@ async def post_pricing_sync_catalog(request: Request) -> JSONResponse:
         try:
             fetched_models, updated_at = fetch_catalog_source(
                 source,
-                hermes_home=store.hermes_home,
                 custom_url=custom_url,
                 use_cache=apply_flag,
             )
-        except FileNotFoundError:
-            return 404, {"ok": False, "error": "Local model metadata cache not found"}
         except SyncValidationError as exc:
             return 400, {"ok": False, "error": str(exc)}
         except UpstreamFetchError as exc:

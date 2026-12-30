@@ -197,7 +197,8 @@ test('split 06a..06g view & modal components render without ReferenceErrors', ()
   vm.runInNewContext(
     `${combined}\n__exports = {
       HudView, CostLedgerView, SettingsGuardTab, SettingsSurfacesTab, SettingsPricingTab,
-      SessionDetailModal, CatalogSyncModal, PricingImportModal, UnsavedNavModal, AgentMonitorPage
+      SessionDetailModal, CatalogSyncModal, SyncDiffRow, PricingImportModal, UnsavedNavModal, AgentMonitorPage,
+      fmtSyncRate, isSyncRateChanged, buildSyncDiffSummary
     };`,
     sandbox
   )
@@ -280,21 +281,140 @@ test('split 06a..06g view & modal components render without ReferenceErrors', ()
     handleDeleteSingleModel: noop, handleAddChannel: noop, handleDeleteChannel: noop, handleResetAllChannelsDraft: noop,
     handleFetchLiveFx: noop, handleApplyFxPreview: noop, handleExportPricing: noop, handlePrefillUnmatched: noop,
     togglePricingSort: noop, handleModelFieldChange: noop, handleOpenExternal: noop,
-    pricingViewData: { keys: ['gpt-5'], vendors: [['OpenAI', 1]], counts: { all: 1, used: 0, custom: 0, tiered: 0 } },
+    pricingViewData: { keys: ['gpt-5'], vendors: [['OpenAI', 1]], counts: { all: 1, used: 0, custom: 0 } },
     showCnySub: false,
   }))
 
   assert.ok(E.SessionDetailModal({ currency: 'USD', lang: 'en', fx: 7, sessionModal: { loading: false, sessionId: 's1', data: { tasks: [], connectorCalls: [] } }, setSessionModal: noop, openSessionSafe: noop, openSessionModal: noop }))
-  assert.ok(E.CatalogSyncModal({
-    lang: 'en', pricingCfg: {}, syncModalOpen: true, setSyncModalOpen: noop, syncSource: 'hermes_cache', setSyncSource: noop,
+  const syncTree = E.CatalogSyncModal({
+    lang: 'en', syncModalOpen: true, setSyncModalOpen: noop, syncSource: 'models_dev', setSyncSource: noop,
     syncCustomUrl: '', setSyncCustomUrl: noop, syncLoading: false, syncApplying: false, syncErr: '', setSyncErr: noop,
-    syncPreview: { diff: { summary: { fetchedCount: 1, updatedCount: 1, addedCount: 0, lockedCount: 0, unchangedCount: 0 }, updated: [{ key: 'gpt-5', provider: 'OpenAI', proposed: { input: 1, output: 2, cacheRead: 0.1 } }], added: [], lockedByUser: [] } },
+    syncPreview: { diff: { summary: { fetchedCount: 1, updatedCount: 1, addedCount: 0, lockedCount: 0, unchangedCount: 0 }, updated: [{ key: 'gpt-5', provider: 'OpenAI', current: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 }, proposed: { input: 0.8, output: 2, cacheRead: 0.1 } }], added: [], lockedByUser: [] } },
     setSyncPreview: noop, syncDiffTab: 'updated', setSyncDiffTab: noop, syncDiffSearch: '', setSyncDiffSearch: noop,
-    syncSelected: new Set(), setSyncSelected: noop, syncOverwriteLocked: false, setSyncOverwriteLocked: noop,
+    syncSelected: new Set(['gpt-5']), setSyncSelected: noop, syncOverwriteLocked: false, setSyncOverwriteLocked: noop,
     syncVisibleLimit: 100, setSyncVisibleLimit: noop, pricingChangeCount: 0,
     handleDiscardPricing: noop, handlePreviewCatalogSync: noop, handleApplyCatalogSync: noop, handleToggleSyncSelect: noop,
-  }))
+  })
+  assert.ok(syncTree)
   assert.ok(E.PricingImportModal({ lang: 'en', importModalOpen: true, setImportModalOpen: noop, importText: '{}', setImportText: noop, importErr: '', setImportErr: noop, importBusy: false, importFileRef: { current: null }, handleImportPricing: noop }))
   assert.ok(E.UnsavedNavModal({ lang: 'en', pendingNavAction: { type: 'view', target: 'hud' }, setPendingNavAction: noop, confirmPendingNavAction: noop }))
   assert.ok(E.AgentMonitorPage({ ctx: { rest: () => Promise.resolve({}) } }))
+
+  // Helper to traverse virtual element trees returned by jsx/jsxs
+  const walk = (node, fn) => {
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node)) { node.forEach(n => walk(n, fn)); return }
+    fn(node)
+    if (node.p && node.p.children !== undefined) walk(node.p.children, fn)
+  }
+  const collectText = (node) => {
+    let out = ''
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(collectText).join(' ')
+    if (typeof node === 'object' && node.p && node.p.children !== undefined) return collectText(node.p.children)
+    return out
+  }
+
+  // Verify CatalogSyncModal: 4 source cards starting with models_dev (zero hermes_cache), 8-col semantic <table>, pagination outside scroll box
+  const radios = []
+  const ths = []
+  const tables = []
+  let diffListNode = null
+  walk(syncTree, n => {
+    if (n.t === 'button' && n.p?.role === 'radio') radios.push(n)
+    if (n.t === 'th' && n.p?.scope === 'col') ths.push(n)
+    if (n.t === 'table' && String(n.p?.className || '').includes('am-pr-diff-table')) tables.push(n)
+    if (n.t === 'div' && n.p?.className === 'am-pr-diff-list') diffListNode = n
+  })
+  assert.equal(radios.length, 4, 'CatalogSyncModal must render exactly 4 online source cards')
+  assert.equal(radios[0].p['aria-checked'], true, 'models_dev must be first and selected by default')
+  assert.ok(collectText(radios[0]).includes('Models.dev'), 'First source card must be Models.dev')
+  assert.ok(!collectText(syncTree).toLowerCase().includes('hermes local cache'), 'hermes_cache must not appear')
+  assert.equal(tables.length, 1, 'Diff list must render a semantic <table>')
+  assert.equal(ths.length, 8, 'Diff table header must render 8 <th scope="col"> cells')
+  assert.ok(diffListNode, 'Diff scroll container .am-pr-diff-list must exist')
+  const headerText = ths.map(collectText).join(' | ')
+  assert.ok(headerText.includes('Cache Read') && headerText.includes('Cache Write'), 'Header must include Cache Read & Cache Write')
+
+  // Pagination bar (.am-pr-diff-more) sits outside .am-pr-diff-list when remaining items > 0
+  const pagedTree = E.CatalogSyncModal({
+    lang: 'en', syncModalOpen: true, setSyncModalOpen: noop, syncSource: 'models_dev', setSyncSource: noop,
+    syncCustomUrl: '', setSyncCustomUrl: noop, syncLoading: false, syncApplying: false, syncErr: '', setSyncErr: noop,
+    syncPreview: { diff: { summary: { fetchedCount: 3, updatedCount: 3, addedCount: 0, lockedCount: 0, unchangedCount: 0 }, updated: [
+      { key: 'm1', provider: 'OpenAI', current: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 }, proposed: { input: 2, output: 2, cacheRead: 0.1, cacheWrite: 1 } },
+      { key: 'm2', provider: 'OpenAI', current: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 }, proposed: { input: 2, output: 2, cacheRead: 0.1, cacheWrite: 1 } },
+      { key: 'm3', provider: 'OpenAI', current: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 }, proposed: { input: 2, output: 2, cacheRead: 0.1, cacheWrite: 1 } },
+    ], added: [], lockedByUser: [] } },
+    setSyncPreview: noop, syncDiffTab: 'updated', setSyncDiffTab: noop, syncDiffSearch: '', setSyncDiffSearch: noop,
+    syncSelected: new Set(), setSyncSelected: noop, syncOverwriteLocked: false, setSyncOverwriteLocked: noop,
+    syncVisibleLimit: 1, setSyncVisibleLimit: noop, pricingChangeCount: 0,
+    handleDiscardPricing: noop, handlePreviewCatalogSync: noop, handleApplyCatalogSync: noop, handleToggleSyncSelect: noop,
+  })
+  let pagerInsideList = false
+  let pagerOutsideFound = false
+  walk(pagedTree, n => {
+    if (n.t === 'div' && n.p?.className === 'am-pr-diff-more') pagerOutsideFound = true
+    if (n.t === 'div' && n.p?.className === 'am-pr-diff-list') {
+      walk(n, child => { if (child.t === 'div' && child.p?.className === 'am-pr-diff-more') pagerInsideList = true })
+    }
+  })
+  assert.equal(pagerOutsideFound, true, 'Pagination bar must render when items exceed visible limit')
+  assert.equal(pagerInsideList, false, 'Pagination bar must live outside .am-pr-diff-list scroll container')
+
+  // Verify 5 SyncDiffRow scenarios + helper edge cases
+  assert.equal(E.fmtSyncRate(undefined), '—')
+  assert.equal(E.fmtSyncRate(null), '—')
+  assert.equal(E.fmtSyncRate(NaN), '—')
+  assert.equal(E.fmtSyncRate(0.0036), '$0.0036')
+
+  // Scenario 1: Input/Output change only -> cache cells dimmed
+  const row1 = E.SyncDiffRow({
+    item: { key: 'm-io', provider: 'OpenAI', current: { input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1 }, proposed: { input: 0.8, output: 3.2, cacheRead: 0.1, cacheWrite: 1 }, inputDeltaPct: -20, outputDeltaPct: -20, cacheReadDeltaPct: 0, cacheWriteDeltaPct: 0 },
+    checked: true, disabledLocked: false, lang: 'en', onToggle: noop,
+  })
+  let unchangedSpans1 = 0
+  walk(row1, n => { if (n.p?.className === 'am-pr-diff-unchanged') unchangedSpans1 += 1 })
+  assert.equal(unchangedSpans1, 2, 'Unchanged Cache Read/Write cells must be dimmed')
+  assert.ok(collectText(row1).includes('In -20%'))
+
+  // Scenario 2: Cache-only change with missing backend cacheReadDeltaPct (hot-reload fallback!) -> shows CR -50%, NOT 0%
+  const row2 = E.SyncDiffRow({
+    item: { key: 'm-cache', provider: 'Xiaomi', current: { input: 0.435, output: 0.87, cacheRead: 0.004, cacheWrite: 0.435 }, proposed: { input: 0.435, output: 0.87, cacheRead: 0.002, cacheWrite: 0.435 }, inputDeltaPct: 0, outputDeltaPct: 0 },
+    checked: true, disabledLocked: false, lang: 'en', onToggle: noop,
+  })
+  const row2Text = collectText(row2)
+  assert.ok(row2Text.includes('CR -50%'), `Cache-only change must display CR -50%, got: ${row2Text}`)
+  assert.ok(!row2Text.includes('In 0%'), 'Unchanged Input must not show 0% in change column')
+
+  // Scenario 3: old == 0 -> new > 0 update -> displays 0→$0.05, NEVER NEW
+  const row3 = E.SyncDiffRow({
+    item: { key: 'm-zero', provider: 'Custom', current: { input: 1, output: 2, cacheRead: 0, cacheWrite: 1 }, proposed: { input: 1, output: 2, cacheRead: 0.05, cacheWrite: 1 }, inputDeltaPct: 0, outputDeltaPct: 0, cacheReadDeltaPct: null, cacheWriteDeltaPct: 0 },
+    checked: false, disabledLocked: false, lang: 'en', onToggle: noop,
+  })
+  const row3Text = collectText(row3)
+  assert.ok(row3Text.includes('CR 0→$0.05'), `0 -> >0 update must show CR 0→$0.05, got: ${row3Text}`)
+  assert.ok(!row3Text.includes('NEW'), '0 -> >0 update must never display NEW badge')
+
+  // Scenario 4: Added item with missing cacheWrite -> shows — (never $undefined) and NEW badge
+  const row4 = E.SyncDiffRow({
+    item: { key: 'm-new', provider: 'Google', proposed: { input: 0.5, output: 2.5, cacheRead: 0.05 } },
+    checked: false, disabledLocked: false, lang: 'en', onToggle: noop,
+  })
+  const row4Text = collectText(row4)
+  assert.ok(!row4Text.includes('undefined'), 'Missing proposed rate must never render $undefined')
+  assert.ok(row4Text.includes('—') && row4Text.includes('NEW'), `Added row must show — and NEW, got: ${row4Text}`)
+
+  // Scenario 5: Locked item -> override badge in Model column, disabled checkbox when overwriteLocked=false
+  const row5 = E.SyncDiffRow({
+    item: { key: 'm-locked', provider: 'DeepSeek', locked: true, current: { input: 0.2, output: 0.4, cacheRead: 0.02, cacheWrite: 0.2 }, proposed: { input: 0.25, output: 0.4, cacheRead: 0.02, cacheWrite: 0.2 }, inputDeltaPct: 25, outputDeltaPct: 0, cacheReadDeltaPct: 0, cacheWriteDeltaPct: 0 },
+    checked: true, disabledLocked: true, lang: 'en', onToggle: noop,
+  })
+  let chk5 = null
+  walk(row5, n => { if (n.t === 'input' && n.p?.type === 'checkbox') chk5 = n })
+  assert.equal(chk5?.p?.disabled, true, 'Locked row checkbox must be disabled when overwriteLocked=false')
+  assert.equal(chk5?.p?.checked, false, 'Locked disabled checkbox must render unchecked')
+  const row5Text = collectText(row5)
+  assert.ok(row5Text.includes('In +25%'), 'Locked row must still show actual price delta in 8th column')
+  assert.ok(row5Text.includes('Modified'), 'Locked row must render override badge in model column')
 })

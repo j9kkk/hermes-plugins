@@ -539,6 +539,7 @@ class RawHermesReader:
                     continue
                 session_by_id[sid] = s
                 started_ms = _to_ms(s.get("started_at"))
+                ended_ms = _to_ms(s.get("ended_at"))
                 last_ms = _to_ms(s.get("last_activity_at") or s.get("ended_at") or s.get("started_at"))
                 cs = {
                     "id": sid,
@@ -550,6 +551,8 @@ class RawHermesReader:
                     "git_branch": str(s.get("git_branch") or ""),
                     "project_id": str(s.get("project_id") or ""),
                     "startedAt": started_ms,
+                    "endedAt": ended_ms,
+                    "endReason": str(s.get("end_reason") or "").strip(),
                     "lastActivityAt": last_ms,
                     "toolCallCount": max(0, safe_int(s.get("tool_call_count"), 0)),
                     "apiCallCount": max(0, safe_int(s.get("api_call_count"), 0)),
@@ -1164,6 +1167,8 @@ class RawHermesReader:
                     "title": title,
                     "channel": channel,
                     "startedAt": cs["startedAt"],
+                    "endedAt": cs["endedAt"],
+                    "endReason": cs["endReason"],
                     "lastActivityAt": cs["lastActivityAt"],
                     "toolCallCount": cs["toolCallCount"],
                     "apiCallCount": cs["apiCallCount"],

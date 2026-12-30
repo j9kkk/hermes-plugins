@@ -37,8 +37,8 @@ def test_fresh_init_writes_v2_without_freezing_builtins(tmp_path: Path):
     assert "deepseek-v3" in cfg["models"]
     assert cfg["modelMeta"]["deepseek-v3"]["origin"] == "builtin"
     assert cfg["modelMeta"]["deepseek-v3"]["isBuiltin"] is True
-    assert cfg["modelMeta"]["gemini-4-argon"]["hasTiers"] is True
-    assert len(cfg["modelMeta"]["gemini-4-argon"]["tiers"]) == 2
+    assert "hasTiers" not in cfg["modelMeta"]["gemini-4-argon"]
+    assert "tiers" not in cfg["modelMeta"]["gemini-4-argon"]
     assert "xiaomi" in cfg["channelMultipliers"]
 
 
@@ -156,23 +156,60 @@ def test_reset_delete_models_channels_and_validation(tmp_path: Path):
             engine.update_config(bad)
 
 
-def test_tiered_model_note_edit_preserves_tiers_and_price_edit_clears_tiers(tmp_path: Path):
+def test_legacy_pricing_json_with_tiers_clear_tiers_and_hermes_cache_loads_cleanly(tmp_path: Path):
+    """Legacy disk pricing.json containing old tiers/clearTiers/hermes_cache loads cleanly without error."""
+    legacy_payload = {
+        "schemaVersion": 2,
+        "version": DEFAULT_PRICING_CONFIG["version"],
+        "usdToCny": 7.12,
+        "fxMeta": {"source": "manual", "updatedAt": "2026-12-20T00:00:00Z", "manual": True},
+        "channelMultipliers": {},
+        "syncedCatalog": {
+            "source": "hermes_cache",
+            "updatedAt": "2026-12-20T00:00:00Z",
+            "models": {
+                "deepseek-r1": {
+                    "provider": "DeepSeek",
+                    "input": 0.50,
+                    "output": 2.00,
+                    "cacheRead": 0.10,
+                    "cacheWrite": 0.50,
+                    "syncedFrom": "hermes_cache",
+                    "clearTiers": True,
+                }
+            },
+        },
+        "userOverrides": {
+            "gemini-4-argon": {
+                "provider": "Google",
+                "input": 3.5,
+                "output": 18.0,
+                "cacheRead": 0.15,
+                "cacheWrite": 3.5,
+                "note": "legacy flat",
+                "clearTiers": True,
+                "tiers": [{"effectiveFrom": "2026-01-01", "input": 2.0, "output": 10.0}],
+            }
+        },
+        "customModels": {},
+    }
+    (tmp_path / "pricing.json").write_text(json.dumps(legacy_payload), encoding="utf-8")
+
     engine = PricingEngine(tmp_path)
-    # Editing only note preserves tiers
-    cfg1 = engine.update_config({
-        "models": {"gemini-4-argon": {"note": "custom note only", "clearTiers": False}}
-    })
-    assert cfg1["modelMeta"]["gemini-4-argon"]["hasTiers"] is True
+    cfg = engine.get_config()
+    assert cfg["syncMeta"]["source"] == "hermes_cache"
+    assert cfg["models"]["deepseek-r1"]["input"] == 0.50
+    assert cfg["models"]["gemini-4-argon"]["input"] == 3.5
+    assert "hasTiers" not in cfg["modelMeta"]["gemini-4-argon"]
+    assert "tiers" not in cfg["modelMeta"]["gemini-4-argon"]
+    assert "tiers" not in cfg["models"]["gemini-4-argon"]
+    assert "clearTiers" not in cfg["models"]["gemini-4-argon"]
 
-    # Editing input clears tiers
-    cfg2 = engine.update_config({
-        "models": {"gemini-4-argon": {"input": 3.5, "output": 18.0}}
-    })
-    assert cfg2["modelMeta"]["gemini-4-argon"]["hasTiers"] is False
-
-    # Reset restores tiers
-    cfg3 = engine.update_config({"resetModels": ["gemini-4-argon"]})
-    assert cfg3["modelMeta"]["gemini-4-argon"]["hasTiers"] is True
+    # Reset restores flat builtin rate ($4/$20) cleanly
+    cfg_rst = engine.update_config({"resetModels": ["gemini-4-argon"]})
+    assert cfg_rst["models"]["gemini-4-argon"]["input"] == 4.0
+    assert cfg_rst["models"]["gemini-4-argon"]["output"] == 20.0
+    assert "hasTiers" not in cfg_rst["modelMeta"]["gemini-4-argon"]
 
 
 def test_apply_synced_catalog_respects_user_locks_and_reset_all(tmp_path: Path):
@@ -185,7 +222,7 @@ def test_apply_synced_catalog_respects_user_locks_and_reset_all(tmp_path: Path):
     })
 
     res = engine.apply_synced_catalog(
-        source="hermes_cache",
+        source="models_dev",
         updated_at="2026-12-25T10:00:00Z",
         models={
             "deepseek-v3": {"provider": "DeepSeek", "input": 0.25, "output": 0.40, "cacheRead": 0.02, "cacheWrite": 0.25},
@@ -203,7 +240,7 @@ def test_apply_synced_catalog_respects_user_locks_and_reset_all(tmp_path: Path):
     assert cfg["models"]["deepseek-r1"]["input"] == 0.50  # synced applied
     assert cfg["modelMeta"]["deepseek-r1"]["origin"] == "synced"
     assert cfg["modelMeta"]["brand-new-model"]["origin"] == "synced"
-    assert cfg["syncMeta"]["source"] == "hermes_cache"
+    assert cfg["syncMeta"]["source"] == "models_dev"
     assert cfg["syncMeta"]["modelCount"] == 2
 
     # overwrite_locked=True updates custom too
@@ -277,24 +314,20 @@ def test_consecutive_partial_updates_preserve_prior_overrides(tmp_path: Path):
     assert cfg3["modelMeta"]["deepseek-v3"]["origin"] == "builtin"
 
 
-def test_tiers_clearing_cache_rates_and_explicit_clear_tiers(tmp_path: Path):
+def test_cache_rate_override_persists_and_honored_by_resolve_rate(tmp_path: Path):
     engine = PricingEngine(tmp_path)
 
-    # 1. Explicit clearTiers: True without changing numeric rates clears tiers and persists across reload
-    cfg1 = engine.update_config({"models": {"gemini-4-argon": {"note": "flat", "clearTiers": True}}})
-    assert cfg1["modelMeta"]["gemini-4-argon"]["hasTiers"] is False
+    # Modifying cacheRead persists across reload and is honored by resolve_rate()
+    cfg1 = engine.update_config({"models": {"gemini-4-argon": {"cacheRead": 0.05}}})
+    assert cfg1["models"]["gemini-4-argon"]["cacheRead"] == 0.05
     engine_reloaded = PricingEngine(tmp_path)
-    assert engine_reloaded.get_config()["modelMeta"]["gemini-4-argon"]["hasTiers"] is False
-
-    # Reset back to tiered builtin
-    cfg_rst = engine_reloaded.update_config({"resetModels": ["gemini-4-argon"]})
-    assert cfg_rst["modelMeta"]["gemini-4-argon"]["hasTiers"] is True
-
-    # 2. Modifying cacheRead on a tiered model clears tiers and is honored by resolve_rate()
-    cfg2 = engine_reloaded.update_config({"models": {"gemini-4-argon": {"cacheRead": 0.05}}})
-    assert cfg2["modelMeta"]["gemini-4-argon"]["hasTiers"] is False
     rate = engine_reloaded.resolve_rate("gemini-4-argon")
     assert rate["cacheRead"] == 0.05
+    assert rate["input"] == 4.0
+
+    # Reset restores builtin cacheRead
+    cfg_rst = engine_reloaded.update_config({"resetModels": ["gemini-4-argon"]})
+    assert cfg_rst["models"]["gemini-4-argon"]["cacheRead"] == 0.20
 
 
 def test_source_url_meta_sync_zero_applied_reset_fx_channels_and_bad_import(tmp_path: Path):
@@ -318,7 +351,7 @@ def test_source_url_meta_sync_zero_applied_reset_fx_channels_and_bad_import(tmp_
 
     # Sync applied == 0 must not overwrite previous syncedCatalog source/updatedAt
     engine.apply_synced_catalog(
-        source="hermes_cache",
+        source="models_dev",
         updated_at="2026-12-25T09:00:00Z",
         models={"deepseek-r1": {"provider": "DeepSeek", "input": 0.51, "output": 2.01, "cacheRead": 0.1, "cacheWrite": 0.51}},
     )
@@ -330,8 +363,8 @@ def test_source_url_meta_sync_zero_applied_reset_fx_channels_and_bad_import(tmp_
     )
     assert res_skip["applied"] == 0
     assert res_skip["skippedLocked"] == 1
-    assert res_skip["config"]["syncMeta"]["source"] == "hermes_cache"
-    assert res_skip["config"]["modelMeta"]["deepseek-r1"]["syncedFrom"] == "hermes_cache"
+    assert res_skip["config"]["syncMeta"]["source"] == "models_dev"
+    assert res_skip["config"]["modelMeta"]["deepseek-r1"]["syncedFrom"] == "models_dev"
 
     # Invalid importPayload must raise ValueError without mutating state
     with pytest.raises(ValueError):
@@ -509,7 +542,7 @@ def test_corrupt_pricing_json_backup_and_user_overrides_beat_custom_models(tmp_p
     assert cfg["modelMeta"]["my-synced-model"]["origin"] == "override"
 
 
-def test_phase2_version_fx_rate_readonly_snapshot_and_preparsed_tiers(tmp_path: Path):
+def test_phase2_version_fx_rate_readonly_snapshot_and_flat_rates(tmp_path: Path):
     engine = PricingEngine(tmp_path)
     v0 = engine.get_version()
     assert isinstance(v0, tuple) and len(v0) == 2
@@ -518,16 +551,15 @@ def test_phase2_version_fx_rate_readonly_snapshot_and_preparsed_tiers(tmp_path: 
     v_snap, ro_cfg = engine.get_readonly_snapshot()
     assert v_snap == v0
     assert "gemini-4-argon" in ro_cfg["models"]
-    # Internal pre-parsed tiers are populated and never leak private keys into public config
-    assert "gemini-4-argon" in engine._parsed_tiers
-    assert "_parsedTiers" not in ro_cfg["models"]["gemini-4-argon"]
+    assert not hasattr(engine, "_parsed_tiers")
+    assert "tiers" not in ro_cfg["models"]["gemini-4-argon"]
 
-    # Pre-parsed tiers select exact intro vs Dec 2026 rates
+    # Flat pricing applies consistently across historical and current timestamps while preserving ts_ms/ts signature
     nov_ms = 1793491200_000.0  # 2026-11-01T00:00:00Z
     dec_ms = 1796947200_000.0  # 2026-12-11T00:00:00Z
     r_nov = engine.resolve_rate("gemini-4-argon", ts_ms=nov_ms)
     r_dec = engine.resolve_rate("gemini-4-argon", ts_ms=dec_ms)
-    assert r_nov["input"] == 2.0 and r_nov["output"] == 10.0
+    assert r_nov["input"] == 4.0 and r_nov["output"] == 20.0
     assert r_dec["input"] == 4.0 and r_dec["output"] == 20.0
 
     # Updating FX bumps write_gen version and updates get_fx_rate()

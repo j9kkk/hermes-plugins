@@ -47,6 +47,7 @@ function loadStateHelpers() {
       DEFAULT_USD_TO_CNY, DEFAULT_VIEW, DEFAULT_RANGE,
       formatCount, formatMoney, formatLatency, fmtTime, sanitizeDisplayTitle,
       compareSemver, evaluateVersionSyncState, classifyApiError, formatApiErrorText,
+      buildProfileEnableCommand,
       isApprovalConflict, isSafeHttpsUrl, parseStrictNumber, parseStrictInt,
       measureWindowControlsTopInset, measureFixedFrame, computeFixedTooltipPos,
       computeFixedBottomRightPos, openExternalUrl, shouldInterceptExternalLink,
@@ -177,7 +178,8 @@ test('classifyApiError, formatApiErrorText, and isApprovalConflict handle 404/40
   const e404 = S.classifyApiError(new Error('HTTP 404 Not Found'), '/live-pulse?x=1')
   assert.equal(e404.code, '404')
   assert.equal(e404.endpoint, '/live-pulse')
-  assert.ok(S.formatApiErrorText(e404, 'en').includes('404'))
+  const msg404 = S.formatApiErrorText(e404, 'en')
+  assert.ok(msg404.includes('not enabled') && !msg404.includes('404'))
 
   const e409 = S.classifyApiError(new Error('HTTP 409 Conflict'), '/approvals/a1/decision')
   assert.equal(e409.code, 'conflict')
@@ -386,13 +388,13 @@ test('computePricingDiff supports A->B->A, float tolerance, builtin resetModels,
     fxMeta: { source: 'builtin', updatedAt: '', manual: false },
     channelMultipliers: { official: 1, openrouter: 0.9 },
     models: {
-      'gemini-4-argon': { provider: 'Google', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4, note: 'tiered' },
+      'gemini-4-argon': { provider: 'Google', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4, note: 'overridden builtin' },
       'gpt-5': { provider: 'OpenAI', input: 5, output: 15, cacheRead: 0.5, cacheWrite: 5, note: 'overridden' },
       'deepseek-v3': { provider: 'DeepSeek', input: 0.28, output: 0.42, cacheRead: 0.028, cacheWrite: 0.28, note: 'synced' },
       'my-custom': { provider: 'Custom', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1, note: 'mine' },
     },
     modelMeta: {
-      'gemini-4-argon': { origin: 'override', isBuiltin: true, defaultValues: { provider: 'Google', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4, note: 'tiered' } },
+      'gemini-4-argon': { origin: 'override', isBuiltin: true, defaultValues: { provider: 'Google', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4, note: 'overridden builtin' } },
       'gpt-5': { origin: 'override', isBuiltin: true, defaultValues: { provider: 'OpenAI', input: 3, output: 10, cacheRead: 0.3, cacheWrite: 3, note: 'official' } },
       'deepseek-v3': { origin: 'synced', isBuiltin: true, defaultValues: { provider: 'DeepSeek', input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0.27, note: 'builtin' } },
       'my-custom': { origin: 'custom', isBuiltin: false },
@@ -422,15 +424,15 @@ test('computePricingDiff supports A->B->A, float tolerance, builtin resetModels,
   }
   assert.deepEqual(Array.from(S.computePricingDiff(blankInput, baseline).dirtyModels), ['gpt-5'])
 
-  // Clicking reset on overridden tiered model (even with identical numbers!) classifies into resetModels, NOT dirtyModels
-  const resetTiered = {
+  // Clicking reset on an overridden builtin model (even with identical numbers!) classifies into resetModels, NOT dirtyModels
+  const resetOverride = {
     ...baseline,
     modelMeta: {
       ...baseline.modelMeta,
       'gemini-4-argon': { ...baseline.modelMeta['gemini-4-argon'], origin: 'builtin' },
     },
   }
-  const dReset = S.computePricingDiff(resetTiered, baseline)
+  const dReset = S.computePricingDiff(resetOverride, baseline)
   assert.deepEqual(Array.from(dReset.resetModels), ['gemini-4-argon'])
   assert.deepEqual(Array.from(dReset.dirtyModels), [])
   assert.equal(dReset.changeCount, 1)
@@ -467,4 +469,25 @@ test('computePricingDiff supports A->B->A, float tolerance, builtin resetModels,
     modelMeta: { ...baseline.modelMeta, 'gemini-4-argon': { ...baseline.modelMeta['gemini-4-argon'], origin: 'override' } },
   }
   assert.equal(S.computePricingDiff(resetThenTypedBack, baseline).changeCount, 0)
+})
+
+test('classifyApiError, formatApiErrorText, and buildProfileEnableCommand guide secondary profiles safely', () => {
+  assert.equal(S.buildProfileEnableCommand(''), '')
+  assert.equal(S.buildProfileEnableCommand('default'), '')
+  assert.equal(S.buildProfileEnableCommand('pm; rm -rf /'), '')
+  assert.equal(
+    S.buildProfileEnableCommand('pm'),
+    'hermes --profile pm plugins install agent-monitor && hermes --profile pm plugins enable agent-monitor'
+  )
+
+  const eSec = S.classifyApiError({ status: 404, message: '404: {"detail":"Plugin not found"}' }, '/settings', 'pm')
+  assert.equal(eSec.code, '404')
+  assert.equal(eSec.profile, 'pm')
+  const msgZh = S.formatApiErrorText(eSec, 'zh')
+  assert.ok(msgZh.includes('pm') && !msgZh.includes('404') && !msgZh.includes('Plugin not found'))
+  const msgEn = S.formatApiErrorText(eSec, 'en')
+  assert.ok(msgEn.includes('"pm"') && !msgEn.includes('404') && !msgEn.includes('Plugin not found'))
+
+  const eDef = S.classifyApiError({ status: 404, message: '404' }, '/settings', 'default')
+  assert.ok(!S.formatApiErrorText(eDef, 'en').includes('Profile "default"'))
 })

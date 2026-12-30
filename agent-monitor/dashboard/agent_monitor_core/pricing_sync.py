@@ -3,9 +3,7 @@
 Network boundary & safety policy:
   - **Zero background or startup network calls**: every fetch function is invoked
     strictly on explicit operator action via ``POST /pricing/sync/*``.
-  - **Layer 0 (zero network)**: reads Hermes's own local disk cache
-    (``~/.hermes/cache/openrouter_model_metadata.json``) strictly read-only.
-  - **Layer 1 (explicit online sync)**: uses Python standard library ``urllib.request``
+  - **Explicit online sync**: uses Python standard library ``urllib.request``
     with strict HTTPS enforcement, DNS-resolved SSRF protection (blocking loopback,
     private, link-local, reserved, and multicast IPs on initial URLs and redirects),
     response size limits (15 MB), and tight timeouts.
@@ -26,7 +24,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 from .paths import safe_float
@@ -147,12 +144,10 @@ CATALOG_SOURCE_URLS: dict[str, str] = {
     "litellm": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
 }
 
-VALID_CATALOG_SOURCES = frozenset({"hermes_cache", "models_dev", "openrouter", "litellm", "custom_url"})
+VALID_CATALOG_SOURCES = frozenset({"models_dev", "openrouter", "litellm", "custom_url"})
 
 _preview_cache_lock = threading.Lock()
 _preview_cache: dict[tuple[str, str], tuple[float, str, dict[str, dict[str, Any]]]] = {}
-_local_cache_lock = threading.Lock()
-_local_cache_parsed: dict[str, tuple[int, int, str, dict[str, dict[str, Any]]]] = {}
 
 
 class SyncValidationError(ValueError):
@@ -803,85 +798,6 @@ def _parse_openrouter_pricing_entry(
     return res
 
 
-def _parse_hermes_local_cache_readonly(hermes_home: str | Path) -> tuple[dict[str, dict[str, Any]], str]:
-    """Read-only stat-cached parse of Hermes's local OpenRouter metadata disk cache."""
-    cache_path = Path(hermes_home).expanduser() / "cache" / "openrouter_model_metadata.json"
-    path_key = str(cache_path)
-    if not cache_path.is_file():
-        with _local_cache_lock:
-            _local_cache_parsed.pop(path_key, None)
-        raise FileNotFoundError(f"Hermes local model cache not found at {cache_path}")
-
-    st = cache_path.stat()
-    mtime_ns = st.st_mtime_ns
-    size_bytes = st.st_size
-    with _local_cache_lock:
-        hit = _local_cache_parsed.get(path_key)
-        if hit is not None and hit[0] == mtime_ns and hit[1] == size_bytes:
-            return hit[3], hit[2]
-
-    updated_at = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    raw = json.loads(cache_path.read_text(encoding="utf-8-sig"))
-    if not isinstance(raw, Mapping):
-        raise ValueError("Hermes local model cache is not a JSON object")
-
-    ranked: dict[str, tuple[int, dict[str, Any]]] = {}
-    for raw_id, item in raw.items():
-        if not isinstance(item, Mapping):
-            continue
-        parsed = _parse_openrouter_pricing_entry(
-            str(raw_id), item, note_prefix="Hermes local cache"
-        )
-        if parsed is None:
-            continue
-        base_score = 20 if "/" in str(raw_id) else 10
-        _merge_candidate(ranked, str(raw_id), parsed, base_score)
-
-    models = {mk: data for mk, (_, data) in ranked.items()}
-    with _local_cache_lock:
-        if len(_local_cache_parsed) >= 8:
-            _local_cache_parsed.clear()
-        _local_cache_parsed[path_key] = (mtime_ns, size_bytes, updated_at, models)
-    return models, updated_at
-
-
-def parse_hermes_local_cache(hermes_home: str | Path) -> tuple[dict[str, dict[str, Any]], str]:
-    """Read-only parse of Hermes's local OpenRouter metadata disk cache (zero network)."""
-    models, updated_at = _parse_hermes_local_cache_readonly(hermes_home)
-    return copy.deepcopy(models), updated_at
-
-
-def lookup_local_cache_suggestions(
-    hermes_home: str | Path,
-    canonical_keys: list[str] | set[str],
-) -> dict[str, dict[str, Any]]:
-    """Best-effort zero-network pricing lookup for unmatched models from Hermes local cache."""
-    targets = {str(k or "").strip().lower() for k in canonical_keys if str(k or "").strip()}
-    if not targets:
-        return {}
-    try:
-        catalog, _ = _parse_hermes_local_cache_readonly(hermes_home)
-    except Exception:
-        return {}
-    return {k: dict(catalog[k]) for k in targets if k in catalog}
-
-
-def get_local_cache_info(hermes_home: str | Path) -> dict[str, Any]:
-    cache_path = Path(hermes_home).expanduser() / "cache" / "openrouter_model_metadata.json"
-    try:
-        if cache_path.is_file():
-            st = cache_path.stat()
-            return {
-                "available": True,
-                "path": str(cache_path),
-                "updatedAt": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "sizeBytes": int(st.st_size),
-            }
-    except OSError:
-        pass
-    return {"available": False, "path": str(cache_path), "updatedAt": "", "sizeBytes": 0}
-
-
 def parse_openrouter_payload(
     payload: Any,
     *,
@@ -1047,7 +963,6 @@ def parse_custom_catalog_payload(payload: Any, custom_url: str = "") -> dict[str
 def fetch_catalog_source(
     source: str,
     *,
-    hermes_home: str | Path,
     custom_url: str = "",
     timeout: float = _CATALOG_TIMEOUT_SEC,
     fetcher: Optional[Callable[[str, float], Any]] = None,
@@ -1060,10 +975,6 @@ def fetch_catalog_source(
         raise SyncValidationError(
             f"Unsupported catalog source '{source}'; expected one of {sorted(VALID_CATALOG_SOURCES)}"
         )
-
-    if src == "hermes_cache":
-        # Local disk read is fast (~5ms) and always fresh; skip in-memory cache so file edits/removals apply immediately
-        return parse_hermes_local_cache(hermes_home)
 
     validated_custom_url = ""
     pinned_custom_ips: Optional[list[str]] = None
@@ -1196,6 +1107,8 @@ def compute_catalog_diff(
             "isUnmatched": mk in unmatched_set,
             "inputDeltaPct": _pct_delta(cur_summary["input"], safe_float(proposed.get("input"), 0.0)),
             "outputDeltaPct": _pct_delta(cur_summary["output"], safe_float(proposed.get("output"), 0.0)),
+            "cacheReadDeltaPct": _pct_delta(cur_summary["cacheRead"], safe_float(proposed.get("cacheRead"), 0.0)),
+            "cacheWriteDeltaPct": _pct_delta(cur_summary["cacheWrite"], safe_float(proposed.get("cacheWrite"), 0.0)),
         }
         if mk in locked_keys:
             locked_by_user.append(item)
@@ -1239,5 +1152,3 @@ def compute_catalog_diff(
 def clear_preview_cache() -> None:
     with _preview_cache_lock:
         _preview_cache.clear()
-    with _local_cache_lock:
-        _local_cache_parsed.clear()

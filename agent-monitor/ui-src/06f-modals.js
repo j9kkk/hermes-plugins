@@ -1,45 +1,205 @@
 // ---------------------------------------------------------------------------
 // Accessible Modals (Session Detail, Catalog Sync Diff, JSON Import, Unsaved Guard)
 // ---------------------------------------------------------------------------
+const SYNC_RATE_EPS = 1e-6
+const SYNC_RATE_FIELDS = [
+  { key: 'input', tag: 'In', deltaKey: 'inputDeltaPct' },
+  { key: 'output', tag: 'Out', deltaKey: 'outputDeltaPct' },
+  { key: 'cacheRead', tag: 'CR', deltaKey: 'cacheReadDeltaPct' },
+  { key: 'cacheWrite', tag: 'CW', deltaKey: 'cacheWriteDeltaPct' },
+]
+
+function toFiniteRate(val) {
+  if (val === null || val === undefined || val === '') return null
+  const n = Number(val)
+  return Number.isFinite(n) ? n : null
+}
+
+function fmtSyncRate(val) {
+  const n = toFiniteRate(val)
+  if (n === null) return '—'
+  const normalized = Math.abs(n) < 1e-12 ? 0 : n
+  const sign = normalized < 0 ? '-' : ''
+  const fixed = Math.abs(normalized).toFixed(6).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '')
+  return `${sign}$${fixed}`
+}
+
+function isSyncRateChanged(oldVal, newVal) {
+  const o = toFiniteRate(oldVal)
+  const n = toFiniteRate(newVal)
+  return o !== null && n !== null && Math.abs(n - o) > SYNC_RATE_EPS
+}
+
+function buildSyncDiffSummary(item) {
+  const c = item.current
+  const p = item.proposed || {}
+  if (!c) {
+    return { isNew: true, changes: [], tooltip: '' }
+  }
+  const changes = []
+  const tipLines = []
+  for (const { key, tag, deltaKey } of SYNC_RATE_FIELDS) {
+    const oldVal = toFiniteRate(c[key])
+    const newVal = toFiniteRate(p[key])
+    const changed = oldVal !== null && newVal !== null && Math.abs(newVal - oldVal) > SYNC_RATE_EPS
+    if (!changed) {
+      const displayVal = newVal !== null ? newVal : oldVal
+      tipLines.push(`${tag}: ${fmtSyncRate(displayVal)}`)
+      continue
+    }
+    const isUp = newVal > oldVal
+    const cls = isUp ? 'am-red' : 'am-green'
+    const rawDelta = item[deltaKey]
+    let deltaPct = null
+    if ((rawDelta === undefined || rawDelta === null) && oldVal > 0) {
+      deltaPct = Math.round(((newVal - oldVal) / oldVal) * 1000) / 10
+    } else if (typeof rawDelta === 'number' && Number.isFinite(rawDelta)) {
+      deltaPct = Math.round(rawDelta * 10) / 10
+    }
+    let shortDelta
+    if (oldVal <= 0 && newVal > 0) {
+      shortDelta = `0→${fmtSyncRate(newVal)}`
+    } else if (deltaPct === null) {
+      shortDelta = `${fmtSyncRate(oldVal)}→${fmtSyncRate(newVal)}`
+    } else if (Math.abs(deltaPct) < 1e-9) {
+      shortDelta = '~0%'
+    } else {
+      const pctText = Number.isInteger(deltaPct) ? String(deltaPct) : String(Number(deltaPct.toFixed(1)))
+      shortDelta = `${deltaPct > 0 ? '+' : ''}${pctText}%`
+    }
+    changes.push({
+      key,
+      tag,
+      cls,
+      text: `${tag} ${shortDelta}`,
+    })
+    tipLines.push(`${tag}: ${fmtSyncRate(oldVal)} → ${fmtSyncRate(newVal)} (${shortDelta})`)
+  }
+  return {
+    isNew: false,
+    changes,
+    tooltip: tipLines.join('\n'),
+  }
+}
+
 const SyncDiffRow = memo(function SyncDiffRow({ item, checked, disabledLocked, lang, onToggle }) {
   const p = item.proposed || {}
   const c = item.current
-  const delta = item.inputDeltaPct
-  return jsxs('label', {
-    className: 'am-pr-diff-row',
-    style: { cursor: disabledLocked ? 'not-allowed' : 'pointer', opacity: disabledLocked ? 0.6 : 1 },
-    title: disabledLocked ? tr('prSyncLockedDisabledTip', lang) : undefined,
-    children: [
-      jsx('input', {
-        type: 'checkbox',
-        disabled: disabledLocked,
-        checked: disabledLocked ? false : checked,
-        onChange: e => {
-          if (disabledLocked) return
-          onToggle(item.key, e.target.checked)
-        }
-      }),
-      jsxs('span', {
-        className: 'am-ellipsis',
-        style: { display: 'flex', alignItems: 'center', gap: 4 },
-        title: item.key,
-        children: [
-          jsx('strong', { children: item.key }),
-          item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('prSyncUnmatchedBadge', lang) }) : null,
-          item.isUsed && !item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prSyncUsedBadge', lang) }) : null
-        ]
-      }),
-      jsx('span', { className: 'am-chip am-ellipsis', children: item.provider }),
-      jsx('span', {
-        className: 'am-ellipsis',
-        children: c
-          ? `$${c.input}/$${c.output} → $${p.input}/$${p.output}`
-          : `In $${p.input} · Out $${p.output} · CR $${p.cacheRead}`
-      }),
-      jsx('span', {
-        className: `am-num ${delta != null ? (delta > 0 ? 'am-red' : 'am-green') : ''}`,
-        children: delta != null ? `${delta > 0 ? '+' : ''}${delta}%` : (item.locked ? tr('prBadgeOverride', lang) : tr('prSyncNewBadge', lang))
+  const summary = buildSyncDiffSummary(item)
+  const rowClass = `am-pr-diff-tr${disabledLocked ? ' is-disabled' : (!checked ? '' : ' is-selected')}`
+
+  const renderRateCell = ({ key }) => {
+    if (!c) {
+      return jsx('td', {
+        className: 'am-num',
+        children: jsx('span', { className: 'am-pr-diff-rate-plain', children: fmtSyncRate(p[key]) })
+      }, key)
+    }
+    if (isSyncRateChanged(c[key], p[key])) {
+      const isUp = Number(p[key]) > Number(c[key])
+      return jsx('td', {
+        className: 'am-num',
+        children: jsxs('div', {
+          className: 'am-pr-diff-cell-chg',
+          children: [
+            jsx('span', { className: 'am-pr-diff-old', children: fmtSyncRate(c[key]) }),
+            jsx('span', { className: `am-pr-diff-new ${isUp ? 'am-red' : 'am-green'}`, children: `→ ${fmtSyncRate(p[key])}` })
+          ]
+        })
+      }, key)
+    }
+    const unchangedVal = toFiniteRate(p[key]) !== null ? p[key] : c[key]
+    return jsx('td', {
+      className: 'am-num',
+      children: jsx('span', { className: 'am-pr-diff-unchanged', children: fmtSyncRate(unchangedVal) })
+    }, key)
+  }
+
+  const renderChangeCell = () => {
+    if (summary.isNew) {
+      return jsx('td', {
+        className: 'am-num',
+        children: jsx('span', { className: 'am-chip am-chip-ok', children: tr('prSyncNewBadge', lang) })
       })
+    }
+    if (summary.changes.length === 0) {
+      return jsx('td', {
+        className: 'am-num',
+        title: summary.tooltip || undefined,
+        children: jsx('span', { className: 'am-pr-diff-unchanged', children: '—' })
+      })
+    }
+    if (summary.changes.length === 1) {
+      const only = summary.changes[0]
+      return jsx('td', {
+        className: 'am-num',
+        title: summary.tooltip || undefined,
+        children: jsx('span', { className: `am-pr-diff-chg-main ${only.cls}`, children: only.text })
+      })
+    }
+    const primary = summary.changes[0]
+    const secondary = summary.changes[1]
+    const extraCount = summary.changes.length - 2
+    return jsx('td', {
+      className: 'am-num',
+      title: summary.tooltip || undefined,
+      children: jsxs('div', {
+        className: 'am-pr-diff-chg-stack',
+        children: [
+          jsx('span', { className: `am-pr-diff-chg-main ${primary.cls}`, children: primary.text }),
+          jsxs('span', {
+            className: 'am-pr-diff-chg-sub',
+            children: [
+              jsx('span', { className: secondary.cls, children: secondary.text }),
+              extraCount > 0 ? jsx('span', { className: 'am-pr-diff-chg-more', children: `+${extraCount}` }) : null
+            ]
+          })
+        ]
+      })
+    })
+  }
+
+  return jsxs('tr', {
+    className: rowClass,
+    title: disabledLocked ? tr('prSyncLockedDisabledTip', lang) : undefined,
+    onClick: e => {
+      if (disabledLocked) return
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('input, button, a, label')) return
+      const sel = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? String(window.getSelection() || '') : ''
+      if (sel.length > 0) return
+      onToggle(item.key, !checked)
+    },
+    children: [
+      jsx('td', {
+        className: 'am-pr-diff-chk-cell',
+        children: jsx('input', {
+          type: 'checkbox',
+          'aria-label': item.key,
+          disabled: disabledLocked,
+          checked: disabledLocked ? false : checked,
+          onChange: e => {
+            if (disabledLocked) return
+            onToggle(item.key, e.target.checked)
+          }
+        })
+      }),
+      jsx('td', {
+        children: jsxs('div', {
+          className: 'am-pr-diff-model-cell',
+          title: item.key,
+          children: [
+            jsx('strong', { className: 'am-ellipsis', children: item.key }),
+            item.locked ? jsx('span', { className: 'am-chip am-pr-diff-locked-chip', children: tr('prBadgeOverride', lang) }) : null,
+            item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('prSyncUnmatchedBadge', lang) }) : null,
+            item.isUsed && !item.isUnmatched ? jsx('span', { className: 'am-chip am-chip-ok', children: tr('prSyncUsedBadge', lang) }) : null
+          ]
+        })
+      }),
+      jsx('td', {
+        children: jsx('span', { className: 'am-chip am-ellipsis', title: item.provider, children: item.provider })
+      }),
+      ...SYNC_RATE_FIELDS.map(renderRateCell),
+      renderChangeCell()
     ]
   })
 })
@@ -290,7 +450,6 @@ function SessionDetailModal({
 
 function CatalogSyncModal({
   lang,
-  pricingCfg,
   syncModalOpen,
   setSyncModalOpen,
   syncSource,
@@ -323,6 +482,7 @@ function CatalogSyncModal({
     open: syncModalOpen,
     onClose: () => setSyncModalOpen(false),
     titleId: 'am-sync-modal-title',
+    widthStyle: 'min(1040px, 100%)',
     children: syncModalOpen ? jsxs(React.Fragment, {
       children: [
         jsxs('div', {
@@ -344,7 +504,6 @@ function CatalogSyncModal({
                   role: 'radiogroup',
                   'aria-label': tr('prSyncSourceLabel', lang),
                   children: [
-                    ['hermes_cache', tr('prSrcHermesCache', lang), pricingCfg?.localCache?.available ? tr('prSrcHermesCacheAvail', lang, { ts: (pricingCfg.localCache.updatedAt || '').slice(0, 16).replace('T', ' ') }) : tr('prSrcHermesCacheMissing', lang)],
                     ['models_dev', tr('prSrcModelsDev', lang), 'https://models.dev/api.json'],
                     ['openrouter', tr('prSrcOpenRouter', lang), 'https://openrouter.ai/api/v1/models'],
                     ['litellm', tr('prSrcLiteLLM', lang), 'BerriAI/litellm model_prices_and_context_window.json'],
@@ -485,39 +644,58 @@ function CatalogSyncModal({
                       })
                     ]
                   }),
-                  jsxs('div', {
+                  jsx('div', {
                     className: 'am-pr-diff-list',
                     children: shownItems.length === 0
-                      ? [jsx('div', { className: 'am-state-box compact', children: jsx('span', { className: 'am-mono', children: tr('prSyncNoItems', lang) }) }, 'diff-empty')]
-                      : [
-                          ...visibleItems.map(it =>
-                            jsx(SyncDiffRow, {
-                              item: it,
-                              checked: syncSelected.has(it.key),
-                              disabledLocked: Boolean(it.locked && !syncOverwriteLocked),
-                              lang,
-                              onToggle: handleToggleSyncSelect,
-                            }, it.key)
-                          ),
-                          remainingCount > 0 ? jsxs('div', {
-                            style: { display: 'flex', justifyContent: 'center', gap: 8, padding: '8px 10px', borderTop: '1px solid var(--am-row-divider)' },
-                            children: [
-                              jsx('button', {
-                                type: 'button',
-                                className: 'am-btn',
-                                onClick: () => setSyncVisibleLimit(prev => prev + SYNC_DIFF_PAGE_SIZE),
-                                children: tr('prSyncShowMore', lang, { n: Math.min(SYNC_DIFF_PAGE_SIZE, remainingCount), remaining: remainingCount })
-                              }),
-                              jsx('button', {
-                                type: 'button',
-                                className: 'am-btn',
-                                onClick: () => setSyncVisibleLimit(shownItems.length),
-                                children: tr('prSyncShowAll', lang, { total: shownItems.length })
+                      ? jsx('div', { className: 'am-state-box compact', children: jsx('span', { className: 'am-mono', children: tr('prSyncNoItems', lang) }) })
+                      : jsxs('table', {
+                          className: 'am-table am-pr-diff-table',
+                          children: [
+                            jsx('thead', {
+                              children: jsxs('tr', {
+                                children: [
+                                  jsx('th', { scope: 'col', className: 'am-pr-diff-col-chk' }),
+                                  jsx('th', { scope: 'col', className: 'am-pr-diff-col-model', children: tr('prSyncThModel', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-pr-diff-col-vendor', children: tr('thVendor', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thInputRate', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thOutputRate', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thCacheRead', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-rate', children: tr('thCacheWrite', lang) }),
+                                  jsx('th', { scope: 'col', className: 'am-num am-pr-diff-col-chg', children: tr('prSyncThChange', lang) }),
+                                ]
                               })
-                            ]
-                          }, 'diff-more') : null
-                        ]
+                            }),
+                            jsx('tbody', {
+                              children: visibleItems.map(it =>
+                                jsx(SyncDiffRow, {
+                                  item: it,
+                                  checked: syncSelected.has(it.key),
+                                  disabledLocked: Boolean(it.locked && !syncOverwriteLocked),
+                                  lang,
+                                  onToggle: handleToggleSyncSelect,
+                                }, it.key)
+                              )
+                            })
+                          ]
+                        })
                   }),
+                  remainingCount > 0 ? jsxs('div', {
+                    className: 'am-pr-diff-more',
+                    children: [
+                      jsx('button', {
+                        type: 'button',
+                        className: 'am-btn',
+                        onClick: () => setSyncVisibleLimit(prev => prev + SYNC_DIFF_PAGE_SIZE),
+                        children: tr('prSyncShowMore', lang, { n: Math.min(SYNC_DIFF_PAGE_SIZE, remainingCount), remaining: remainingCount })
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'am-btn',
+                        onClick: () => setSyncVisibleLimit(shownItems.length),
+                        children: tr('prSyncShowAll', lang, { total: shownItems.length })
+                      })
+                    ]
+                  }) : null,
                   jsxs('div', {
                     style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
                     children: [

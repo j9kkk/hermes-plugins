@@ -1,4 +1,4 @@
-"""Unit & API tests for T2: pricing_sync.py (Layer 0 + Layer 1 + SSRF + Diff) & FastAPI endpoints."""
+"""Unit & API tests for pricing_sync.py (online sources + SSRF + Diff) & FastAPI endpoints."""
 from __future__ import annotations
 
 import json
@@ -16,12 +16,13 @@ if str(PLUGIN_ROOT) not in sys.path:
 
 from dashboard.agent_monitor_core.pricing import PricingEngine  # noqa: E402
 from dashboard.agent_monitor_core.pricing_sync import (  # noqa: E402
+    VALID_CATALOG_SOURCES,
+    SyncValidationError,
     clear_preview_cache,
     compute_catalog_diff,
     fetch_catalog_source,
     fetch_live_fx,
     parse_custom_catalog_payload,
-    parse_hermes_local_cache,
     parse_litellm_payload,
     parse_models_dev_payload,
     parse_openrouter_payload,
@@ -29,40 +30,29 @@ from dashboard.agent_monitor_core.pricing_sync import (  # noqa: E402
 )
 
 
-def _write_sample_hermes_cache(hermes_home: Path) -> Path:
-    cache_dir = hermes_home / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    p = cache_dir / "openrouter_model_metadata.json"
-    data = {
-        "deepseek/deepseek-chat": {
-            "name": "DeepSeek: DeepSeek V3",
-            "pricing": {
-                "prompt": "0.00000025",
-                "completion": "0.00000038",
-                "input_cache_read": "0.000000025",
-                "input_cache_write": "0.00000025",
+def _sample_models_dev_catalog() -> dict[str, dict[str, object]]:
+    return parse_models_dev_payload(
+        {
+            "deepseek": {
+                "name": "DeepSeek",
+                "models": {
+                    "deepseek-v3": {
+                        "name": "DeepSeek V3",
+                        "cost": {"input": 0.25, "output": 0.38, "cache_read": 0.025, "cache_write": 0.25},
+                    },
+                },
             },
-        },
-        "deepseek/deepseek-chat:free": {
-            "name": "DeepSeek V3 Free",
-            "pricing": {"prompt": "0", "completion": "0"},
-        },
-        "openai/gpt-6.2-cyber": {
-            "name": "OpenAI: GPT-6.2 Cyber",
-            "pricing": {
-                "prompt": "0.00004",
-                "completion": "0.0002",
-                "input_cache_read": "0.000002",
-                "input_cache_write": "0.00005",
+            "openai": {
+                "name": "OpenAI",
+                "models": {
+                    "gpt-6.2-cyber": {
+                        "name": "GPT-6.2 Cyber",
+                        "cost": {"input": 40.0, "output": 200.0, "cache_read": 2.0, "cache_write": 50.0},
+                    },
+                },
             },
-        },
-        "vendor/dynamic-negative": {
-            "name": "Dynamic Sentinel",
-            "pricing": {"prompt": "-1", "completion": "-1"},
-        },
-    }
-    p.write_text(json.dumps(data), encoding="utf-8")
-    return p
+        }
+    )
 
 
 def _create_minimal_state_db(hermes_home: Path) -> None:
@@ -158,10 +148,48 @@ def _create_minimal_state_db(hermes_home: Path) -> None:
     conn.close()
 
 
-def test_parse_hermes_local_cache_and_skips_free_and_negative(tmp_path: Path):
-    _write_sample_hermes_cache(tmp_path)
-    models, updated_at = parse_hermes_local_cache(tmp_path)
-    assert updated_at.endswith("Z")
+def test_hermes_cache_removed_and_openrouter_skips_free_and_negative():
+    clear_preview_cache()
+    assert VALID_CATALOG_SOURCES == frozenset({"models_dev", "openrouter", "litellm", "custom_url"})
+    with pytest.raises(SyncValidationError, match="Unsupported catalog source"):
+        fetch_catalog_source("hermes_cache")
+
+    models = parse_openrouter_payload(
+        {
+            "data": [
+                {
+                    "id": "deepseek/deepseek-chat",
+                    "name": "DeepSeek: DeepSeek V3",
+                    "pricing": {
+                        "prompt": "0.00000025",
+                        "completion": "0.00000038",
+                        "input_cache_read": "0.000000025",
+                        "input_cache_write": "0.00000025",
+                    },
+                },
+                {
+                    "id": "deepseek/deepseek-chat:free",
+                    "name": "DeepSeek V3 Free",
+                    "pricing": {"prompt": "0", "completion": "0"},
+                },
+                {
+                    "id": "openai/gpt-6.2-cyber",
+                    "name": "OpenAI: GPT-6.2 Cyber",
+                    "pricing": {
+                        "prompt": "0.00004",
+                        "completion": "0.0002",
+                        "input_cache_read": "0.000002",
+                        "input_cache_write": "0.00005",
+                    },
+                },
+                {
+                    "id": "vendor/dynamic-negative",
+                    "name": "Dynamic Sentinel",
+                    "pricing": {"prompt": "-1", "completion": "-1"},
+                },
+            ]
+        }
+    )
     assert "deepseek-v3" in models
     assert models["deepseek-v3"]["input"] == 0.25
     assert models["deepseek-v3"]["output"] == 0.38
@@ -293,11 +321,26 @@ def test_ssrf_url_validation_blocks_unsafe_targets():
 
 def test_compute_catalog_diff_respects_user_locks(tmp_path: Path):
     engine = PricingEngine(tmp_path)
-    engine.update_config({"models": {"deepseek-v3": {"input": 0.19}}})
+    engine.update_config(
+        {
+            "models": {
+                "deepseek-v3": {"input": 0.19},
+                "zero-base-model": {
+                    "provider": "Custom",
+                    "input": 0.0,
+                    "output": 1.0,
+                    "cacheRead": 0.0,
+                    "cacheWrite": 0.0,
+                },
+            }
+        }
+    )
 
     fetched = {
         "deepseek-v3": {"provider": "DeepSeek", "input": 0.25, "output": 0.42, "cacheRead": 0.028, "cacheWrite": 0.28},
-        "deepseek-r1": {"provider": "DeepSeek", "input": 0.50, "output": 2.19, "cacheRead": 0.14, "cacheWrite": 0.55},
+        "deepseek-r1": {"provider": "DeepSeek", "input": 0.50, "output": 2.19, "cacheRead": 0.07, "cacheWrite": 0.55},
+        "mimo-v2.6-pro": {"provider": "Xiaomi", "input": 0.435, "output": 0.87, "cacheRead": 0.002, "cacheWrite": 0.435},
+        "zero-base-model": {"provider": "Custom", "input": 0.5, "output": 1.0, "cacheRead": 0.05, "cacheWrite": 0.5},
         "gpt-6.2-cyber": {"provider": "OpenAI", "input": 40.0, "output": 200.0, "cacheRead": 2.0, "cacheWrite": 50.0},
     }
     diff = compute_catalog_diff(
@@ -306,9 +349,27 @@ def test_compute_catalog_diff_respects_user_locks(tmp_path: Path):
         used_keys={"deepseek-r1"},
         unmatched_keys={"gpt-6.2-cyber"},
     )
-    assert [x["key"] for x in diff["lockedByUser"]] == ["deepseek-v3"]
-    assert [x["key"] for x in diff["updated"]] == ["deepseek-r1"]
-    assert diff["updated"][0]["isUsed"] is True
+    locked_map = {x["key"]: x for x in diff["lockedByUser"]}
+    assert set(locked_map.keys()) == {"deepseek-v3", "zero-base-model"}
+    assert locked_map["deepseek-v3"]["cacheReadDeltaPct"] == 0.0
+    assert locked_map["deepseek-v3"]["cacheWriteDeltaPct"] == 0.0
+    # old == 0 -> new > 0 returns None for deltaPct
+    assert locked_map["zero-base-model"]["inputDeltaPct"] is None
+    assert locked_map["zero-base-model"]["outputDeltaPct"] == 0.0
+    assert locked_map["zero-base-model"]["cacheReadDeltaPct"] is None
+    assert locked_map["zero-base-model"]["cacheWriteDeltaPct"] is None
+
+    upd_map = {x["key"]: x for x in diff["updated"]}
+    assert set(upd_map.keys()) == {"deepseek-r1", "mimo-v2.6-pro"}
+    assert upd_map["deepseek-r1"]["isUsed"] is True
+    assert upd_map["deepseek-r1"]["cacheReadDeltaPct"] == -50.0
+    assert upd_map["deepseek-r1"]["cacheWriteDeltaPct"] == 0.0
+    # Cache-only change still enters updated with exact cacheReadDeltaPct
+    assert upd_map["mimo-v2.6-pro"]["inputDeltaPct"] == 0.0
+    assert upd_map["mimo-v2.6-pro"]["outputDeltaPct"] == 0.0
+    assert upd_map["mimo-v2.6-pro"]["cacheReadDeltaPct"] == -50.0
+    assert upd_map["mimo-v2.6-pro"]["cacheWriteDeltaPct"] == 0.0
+
     assert [x["key"] for x in diff["added"]] == ["gpt-6.2-cyber"]
     assert diff["added"][0]["isUnmatched"] is True
 
@@ -319,7 +380,6 @@ def test_fastapi_pricing_and_sync_endpoints(tmp_path: Path, monkeypatch):
     data_dir = tmp_path / "am_data"
     hermes_home.mkdir()
     data_dir.mkdir()
-    _write_sample_hermes_cache(hermes_home)
     _create_minimal_state_db(hermes_home)
 
     monkeypatch.setenv("HERMES_HOME", str(hermes_home))
@@ -332,37 +392,62 @@ def test_fastapi_pricing_and_sync_endpoints(tmp_path: Path, monkeypatch):
     api_mod._store_data_dir = None
     api_mod._store_hermes_root = None
 
+    sample_models = _sample_models_dev_catalog()
+    captured_sources: list[str] = []
+    orig_fetch_catalog = api_mod.fetch_catalog_source
+
+    def _mock_fetch_catalog(source: str, **kwargs):
+        captured_sources.append(source)
+        if source == "custom_url":
+            return orig_fetch_catalog(source, **kwargs)
+        return sample_models, "2026-12-30T00:00:00Z"
+
+    monkeypatch.setattr(api_mod, "fetch_catalog_source", _mock_fetch_catalog)
+
     app = FastAPI()
     app.include_router(api_mod.router)
     client = TestClient(app)
 
-    # 1. GET /pricing returns usageStats, unmatchedModels with local cache suggestion, observedChannels
+    # 1. GET /pricing returns usageStats & syncSources without localCache or suggestedRate
     r = client.get("/pricing")
     assert r.status_code == 200
     body = r.json()
     assert body["schemaVersion"] == 2
-    assert body["localCache"]["available"] is True
+    assert "localCache" not in body
+    assert body["syncSources"] == ["custom_url", "litellm", "models_dev", "openrouter"]
     assert "deepseek-v3" in body["usageStats"]["byModel"]
     assert "myrelay" in body["usageStats"]["observedChannels"]
     unmatched = body["usageStats"]["unmatchedModels"]
     assert len(unmatched) == 1
     assert unmatched[0]["canonicalModel"] == "gpt-6.2-cyber"
-    assert unmatched[0]["suggestedRate"]["input"] == 40.0
+    assert "suggestedRate" not in unmatched[0]
 
-    # 2. POST /pricing/sync/catalog dry-run from hermes_cache (zero network!)
-    r_prev = client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "apply": False})
+    # 2. POST /pricing/sync/catalog rejects removed hermes_cache with HTTP 400
+    r_bad_src = client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "apply": False})
+    assert r_bad_src.status_code == 400
+
+    # 3. POST /pricing/sync/catalog omitting source (or empty string) defaults to models_dev
+    r_prev = client.post("/pricing/sync/catalog", json={"apply": False})
     assert r_prev.status_code == 200
     prev = r_prev.json()
     assert prev["dryRun"] is True
+    assert prev["source"] == "models_dev"
+    assert captured_sources[-1] == "models_dev"
     assert any(x["key"] == "gpt-6.2-cyber" for x in prev["diff"]["added"])
+    ds_upd = next(x for x in prev["diff"]["updated"] if x["key"] == "deepseek-v3")
+    assert "cacheReadDeltaPct" in ds_upd and "cacheWriteDeltaPct" in ds_upd
 
-    # 3. Lock deepseek-v3 via PUT /pricing, then apply catalog sync selecting both deepseek-v3 & gpt-6.2-cyber
+    r_empty_src = client.post("/pricing/sync/catalog", json={"source": "", "apply": False})
+    assert r_empty_src.status_code == 200
+    assert r_empty_src.json()["source"] == "models_dev"
+
+    # 4. Lock deepseek-v3 via PUT /pricing, then apply catalog sync selecting both deepseek-v3 & gpt-6.2-cyber
     r_put = client.put("/pricing", json={"models": {"deepseek-v3": {"input": 0.17}}})
     assert r_put.status_code == 200
 
     r_apply = client.post(
         "/pricing/sync/catalog",
-        json={"source": "hermes_cache", "apply": True, "selectedKeys": ["deepseek-v3", "gpt-6.2-cyber"]},
+        json={"source": "models_dev", "apply": True, "selectedKeys": ["deepseek-v3", "gpt-6.2-cyber"]},
     )
     assert r_apply.status_code == 200
     applied = r_apply.json()
@@ -372,14 +457,14 @@ def test_fastapi_pricing_and_sync_endpoints(tmp_path: Path, monkeypatch):
     assert applied["config"]["models"]["gpt-6.2-cyber"]["input"] == 40.0
     assert applied["config"]["usageStats"]["unmatchedModels"] == []  # now priced!
 
-    # 4. SSRF blocked on custom_url
+    # 5. SSRF blocked on custom_url (delegated to real api_mod.fetch_catalog_source)
     r_ssrf = client.post(
         "/pricing/sync/catalog",
         json={"source": "custom_url", "customUrl": "http://127.0.0.1:8080/p.json", "apply": False},
     )
     assert r_ssrf.status_code == 400
 
-    # 5. Mocked FX sync dry-run and apply
+    # 6. Mocked FX sync dry-run and apply
     monkeypatch.setattr(
         api_mod,
         "fetch_live_fx",
@@ -404,7 +489,7 @@ def test_fastapi_pricing_and_sync_endpoints(tmp_path: Path, monkeypatch):
     assert fx_applied["config"]["usdToCny"] == 7.1234
     assert fx_applied["config"]["fxMeta"]["source"] == "frankfurter"
 
-    # 6. GET /pricing/export returns portable v2 state
+    # 7. GET /pricing/export returns portable v2 state
     r_exp = client.get("/pricing/export")
     assert r_exp.status_code == 200
     exp = r_exp.json()
@@ -412,7 +497,7 @@ def test_fastapi_pricing_and_sync_endpoints(tmp_path: Path, monkeypatch):
     assert "deepseek-v3" in exp["userOverrides"]
     assert "gpt-6.2-cyber" in exp["syncedCatalog"]["models"]
 
-    # 7. Contract C3: mutating routes enforce Content-Type: application/json (415) & strict booleans (400)
+    # 8. Contract C3: mutating routes enforce Content-Type: application/json (415) & strict booleans (400)
     r_415_missing = client.post("/pricing/sync/fx")
     assert r_415_missing.status_code == 415
     r_415_plain = client.post(
@@ -429,7 +514,7 @@ def test_fastapi_pricing_and_sync_endpoints(tmp_path: Path, monkeypatch):
     # Strict boolean rejects string "false" with HTTP 400
     r_bad_bool = client.post(
         "/pricing/sync/catalog",
-        json={"source": "hermes_cache", "apply": "false"},
+        json={"source": "models_dev", "apply": "false"},
     )
     assert r_bad_bool.status_code == 400
 
@@ -545,7 +630,6 @@ def test_api_omitted_selected_keys_overwrite_locked_upstream_502_and_local_exclu
     data_dir = tmp_path / "am_data2"
     hermes_home.mkdir()
     data_dir.mkdir()
-    _write_sample_hermes_cache(hermes_home)
     _create_minimal_state_db(hermes_home)
 
     # Insert a LOCAL ollama session into state.db
@@ -602,14 +686,20 @@ def test_api_omitted_selected_keys_overwrite_locked_upstream_502_and_local_exclu
     assert "ollama" not in stats["observedChannels"]
 
     # 2. Lock deepseek-v3, then apply catalog sync WITHOUT selectedKeys and overwriteLocked=False
+    sample_models = _sample_models_dev_catalog()
+    monkeypatch.setattr(
+        api_mod,
+        "fetch_catalog_source",
+        lambda source, **kwargs: (sample_models, "2026-12-30T00:00:00Z"),
+    )
     client.put("/pricing", json={"models": {"deepseek-v3": {"input": 0.19}}})
-    r_skip = client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "apply": True, "overwriteLocked": False})
+    r_skip = client.post("/pricing/sync/catalog", json={"source": "models_dev", "apply": True, "overwriteLocked": False})
     assert r_skip.status_code == 200
     assert r_skip.json()["skippedLocked"] == 1
     assert r_skip.json()["config"]["models"]["deepseek-v3"]["input"] == 0.19
 
     # 3. Apply WITHOUT selectedKeys and overwriteLocked=True -> overwrites deepseek-v3!
-    r_ow = client.post("/pricing/sync/catalog", json={"source": "hermes_cache", "apply": True, "overwriteLocked": True})
+    r_ow = client.post("/pricing/sync/catalog", json={"source": "models_dev", "apply": True, "overwriteLocked": True})
     assert r_ow.status_code == 200
     assert r_ow.json()["applied"] >= 1
     assert r_ow.json()["config"]["models"]["deepseek-v3"]["input"] == 0.25
@@ -789,7 +879,6 @@ def test_ssrf_pinned_ip_proxy_bypass_raw_control_char_and_dns_timeout(tmp_path: 
         with pytest.raises(SyncValidationError):
             fetch_catalog_source(
                 "custom_url",
-                hermes_home=tmp_path,
                 custom_url=raw_bad,
                 resolver=public_resolver,
                 fetcher=lambda u, t: {"models": {}},
@@ -976,9 +1065,8 @@ def test_raw_reader_projects_and_store_phase1_invariants(tmp_path: Path, monkeyp
         store.close()
 
 
-def test_phase2_store_analytics_projects_and_local_cache(tmp_path: Path, monkeypatch):
+def test_phase2_store_analytics_and_projects(tmp_path: Path, monkeypatch):
     import time as _time
-    from dashboard.agent_monitor_core.pricing_sync import lookup_local_cache_suggestions
     from dashboard.agent_monitor_core.projects import load_hermes_project_registry
     from dashboard.agent_monitor_core.store import TelemetryStore, compute_cache_hit_pct
 
@@ -987,24 +1075,8 @@ def test_phase2_store_analytics_projects_and_local_cache(tmp_path: Path, monkeyp
     data_dir = tmp_path / "am_p2"
     hermes_home.mkdir()
     data_dir.mkdir()
-    _write_sample_hermes_cache(hermes_home)
 
-    # 1. Local cache parsed index is stat-cached by (mtime_ns, size)
-    parse_calls = 0
-    orig_loads = json.loads
-
-    def counting_loads(s, *args, **kwargs):
-        nonlocal parse_calls
-        parse_calls += 1
-        return orig_loads(s, *args, **kwargs)
-
-    monkeypatch.setattr("dashboard.agent_monitor_core.pricing_sync.json.loads", counting_loads)
-    _ = parse_hermes_local_cache(hermes_home)
-    _ = lookup_local_cache_suggestions(hermes_home, {"gpt-6.2-cyber"})
-    assert parse_calls == 1
-    monkeypatch.setattr("dashboard.agent_monitor_core.pricing_sync.json.loads", orig_loads)
-
-    # 2. Projects: (profile, pid) namespacing + registered project matching profile name + ignored kebab
+    # 1. Projects: (profile, pid) namespacing + registered project matching profile name + ignored kebab
     (hermes_home / "profiles" / "alpha").mkdir(parents=True)
     for prof_dir, pid, slug, path_str in (
         (hermes_home, "1", "alpha", "/tmp/work/alpha"),

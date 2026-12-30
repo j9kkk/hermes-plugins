@@ -371,18 +371,113 @@ test('Funnel3D uses 4 disjoint token buckets, handles empty state without 100% o
   assert.ok(tokText.includes('In 30%'), 'Input+CacheWrite share must be 300/1000 = 30%')
   assert.ok(tokText.includes('Out 20%'), 'Output share must be 200/1000 = 20%')
 
-  // 3) Flow mode: high tool volume must NEVER push gateBarPct > 100%, and autoRate=0 must render 0%
+  // 3) Flow mode: 4-stage execution pipeline renders proportional stacks in [0, 100],
+  //    exact session/call/tool/guard readouts, dash for zero-tool guard, and clickable drill-downs
+  const clicks = []
   const flowTree = Funnel3D({
     pendingApproval: null,
     decidingTaskId: '',
     onDecision: noop,
     recentDone: [],
     funnel: {
+      activeSessions: 2,
+      toolsPerCall: 1.6,
       channels: [],
       topWorkspaces: [],
       topModels: [],
-      stages: { signals: 510, apiCalls: 10, autoPassed: 500, asked: 0, blocked: 0, delivered: 10 },
+      stages: {
+        sessions: 2,
+        endedSessions: 1,
+        runningSessions: 1,
+        rootSessions: 1,
+        subSessions: 1,
+        apiCalls: 10,
+        mainCalls: 8,
+        auxCalls: 2,
+        callsPerSession: 5.0,
+        toolCalls: 16,
+        topConnectors: [
+          { name: 'FILES', calls: 10, pct: 62.5 },
+          { name: 'SHELL', calls: 6, pct: 37.5 },
+        ],
+        guardActions: 20,
+        guardAutoRate: 80.0,
+        guardPassRate: 90.0,
+        autoPassed: 16,
+        asked: 3,
+        approvalApproved: 2,
+        approvalDenied: 1,
+        pendingAsk: 0,
+        policyBlocked: 1,
+        blocked: 2,
+        signals: 26,
+        delivered: 2,
+      },
       tokens: { total: 100, input: 50, cacheRead: 30, cacheWrite: 0, output: 20, reasoning: 0, cacheHitPct: 37.5, cacheSavingsUsd: 0 },
+    },
+    funnelMode: 'flow',
+    kpis: { autoRate: 80.0, activeSessions: 2 },
+    filters: {},
+    currency: 'USD',
+    fx: 7,
+    onNavigateSessions: () => clicks.push('sessions'),
+    onFocusConnectors: () => clicks.push('connectors'),
+    onFocusGuard: (hasAct) => clicks.push(`guard:${hasAct}`),
+    themeMode: 'hermes',
+  })
+  const flowText = extractText(flowTree)
+  assert.ok(flowText.includes('PIPELINE · EXECUTION'), 'Flow mode header should show execution pipeline title')
+  assert.ok(flowText.includes('① Sessions') && flowText.includes('2 · 1 active'), 'Stage 1 should show sessions + active split')
+  assert.ok(flowText.includes('② Model Calls') && flowText.includes('10 · 2 aux'), 'Stage 2 should show model calls + aux split')
+  assert.ok(flowText.includes('③ Tool Execs') && flowText.includes('16 · FILES 63%'), 'Stage 3 should show tool executions + top connector')
+  assert.ok(flowText.includes('④ Guard Gate') && flowText.includes('80.0% · ask 3 · blk 2'), 'Stage 4 should show guard rate + ask/blk')
+  assert.ok(flowText.includes('2 sess → 10 calls · 16 tools'), 'Bottom hint should match sessions -> calls · tools')
+
+  const flowNodes = collectNodes(flowTree)
+  const stackNodes = flowNodes.filter(n => n?.p?.className === 'am-fstack-thin')
+  assert.equal(stackNodes.length, 4, 'All 4 execution pipeline stages must render proportional stack tracks')
+  const barWidths = flowNodes
+    .filter(n => n?.p?.className === 'am-fbar-fill' && typeof n.p?.style?.width === 'string')
+    .map(n => parseFloat(n.p.style.width))
+  assert.ok(barWidths.length >= 4, 'Flow pipeline segments must render')
+  for (const w of barWidths) {
+    assert.ok(w >= 0 && w <= 100, `Segment width must be within [0, 100], got ${w}%`)
+  }
+  const clickableRows = flowNodes.filter(n => n?.p?.className === 'am-frow am-fclick' && typeof n.p?.onClick === 'function')
+  assert.equal(clickableRows.length, 3, 'Sessions, Tool Execs, and Guard Gate rows must be clickable')
+  for (const row of clickableRows) row.p.onClick()
+  assert.deepEqual(clicks, ['sessions', 'connectors', 'guard:true'])
+
+  // 4) Zero-tool flow state: Guard Gate displays dash (never phantom 100%)
+  const zeroToolTree = Funnel3D({
+    pendingApproval: null,
+    decidingTaskId: '',
+    onDecision: noop,
+    recentDone: [],
+    funnel: {
+      activeSessions: 1,
+      toolsPerCall: 0,
+      channels: [],
+      topWorkspaces: [],
+      topModels: [],
+      stages: {
+        sessions: 1,
+        endedSessions: 1,
+        runningSessions: 0,
+        apiCalls: 3,
+        mainCalls: 3,
+        auxCalls: 0,
+        callsPerSession: 3.0,
+        toolCalls: 0,
+        topConnectors: [],
+        guardActions: 0,
+        guardAutoRate: null,
+        guardPassRate: null,
+        autoPassed: 0,
+        asked: 0,
+        blocked: 0,
+      },
+      tokens: { total: 100, input: 80, cacheRead: 0, cacheWrite: 0, output: 20, reasoning: 0, cacheHitPct: 0, cacheSavingsUsd: 0 },
     },
     funnelMode: 'flow',
     kpis: { autoRate: 100 },
@@ -391,17 +486,13 @@ test('Funnel3D uses 4 disjoint token buckets, handles empty state without 100% o
     fx: 7,
     themeMode: 'hermes',
   })
-  const barWidths = collectNodes(flowTree)
-    .filter(n => n?.p?.className === 'am-fbar-fill' && typeof n.p?.style?.width === 'string')
-    .map(n => parseFloat(n.p.style.width))
-  assert.ok(barWidths.length >= 4, 'Flow pipeline bars must render')
-  for (const w of barWidths) {
-    assert.ok(w >= 0 && w <= 100, `Bar width must be within [0, 100], got ${w}%`)
-  }
+  const zeroToolText = extractText(zeroToolTree)
+  assert.ok(zeroToolText.includes('④ Guard Gate') && zeroToolText.includes('—'), 'Zero-tool guard gate should show dash instead of phantom 100%')
+  assert.ok(!zeroToolText.includes('100.0% · blk 0'), 'Zero-tool guard gate must not display 100.0% · blk 0')
 })
 
 test('HudView renders session-level aux/clipped/anomaly chips and uses snap.tasksTotal for truncation count', () => {
-  const { HudView } = loadUiModules(false)
+  const { HudView, Funnel3D } = loadUiModules(false)
   const noop = () => {}
   const tasks = Array.from({ length: 24 }, (_, idx) => ({
     id: `sess:${idx}`,
@@ -420,9 +511,11 @@ test('HudView renders session-level aux/clipped/anomaly chips and uses snap.task
     allTimeCostUsd: idx === 0 ? 4.2 : 1.5,
     reasoningAnomaly: idx === 0,
   }))
+  const navCalls = []
   const tree = HudView({
-    setView: noop,
-    setSettingsTab: noop,
+    setView: v => navCalls.push(`view:${v}`),
+    setSettingsTab: t => navCalls.push(`settings:${t}`),
+    openCostSessions: () => navCalls.push('openCostSessions'),
     currency: 'USD',
     lang: 'zh',
     themeMode: 'hermes',
@@ -443,6 +536,39 @@ test('HudView renders session-level aux/clipped/anomaly chips and uses snap.task
     funnelData: null,
     hudInitialLoading: false,
   })
+  const funnelNode = collectNodes(tree).find(n => n?.t === Funnel3D)
+  assert.ok(funnelNode && typeof funnelNode.p?.onNavigateSessions === 'function', 'HudView must pass onNavigateSessions to Funnel3D')
+  funnelNode.p.onNavigateSessions()
+  assert.deepEqual(navCalls, ['openCostSessions'], 'Clicking active sessions must invoke openCostSessions')
+
+  // Fallback without openCostSessions must navigate to valid view "cost" (never invalid "costs")
+  const fallbackViews = []
+  const fallbackTree = HudView({
+    setView: v => fallbackViews.push(v),
+    setSettingsTab: noop,
+    currency: 'USD',
+    lang: 'zh',
+    themeMode: 'hermes',
+    fx: 7,
+    filters: { range: '24h', workspace: '', provider: '', model: '', agent: '', q: '' },
+    setFilters: noop,
+    decidingTaskId: '',
+    funnelMode: 'flow',
+    setFunnelMode: noop,
+    openSessionSafe: noop,
+    handleApproval: noop,
+    openSessionModal: noop,
+    snap: { tasks: [], tasksTotal: 0, traces: [], sandboxLogs: [], providerMix: [], series: [] },
+    k: { totalTasks: 0, totalCostUsd: 0, totalCacheSavingsUsd: 0, autoRate: 100 },
+    isHistory: true,
+    pendingApproval: null,
+    recentDone: [],
+    funnelData: null,
+    hudInitialLoading: false,
+  })
+  const fallbackFunnel = collectNodes(fallbackTree).find(n => n?.t === Funnel3D)
+  fallbackFunnel.p.onNavigateSessions()
+  assert.deepEqual(fallbackViews, ['cost'], 'Fallback navigation must target valid "cost" view')
   const text = extractText(tree)
   assert.ok(text.includes('+31 辅助'), 'Session card must display aux calls chip')
   assert.ok(text.includes('窗口截断'), 'Clipped session card must display windowClipped chip')
@@ -750,14 +876,21 @@ test('AgentMonitorPage: scoped openSessionModal, approval-free recentDone, and v
   assert.equal(hudComp.p.recentDone[0].sessionId, 's-1')
 
   // 2) openSessionModal passes active range filter when scoped (default), and omits filter params when scoped=false
+  //    Must use `sessionProfile=` (never Hermes gateway-reserved `profile=`).
   await hudComp.p.openSessionModal('s-1', 'hermes:default')
   const scopedCall = restCalls.find(u => u.startsWith('/sessions/s-1'))
-  assert.ok(scopedCall && scopedCall.includes('profile=default') && scopedCall.includes('range='), `Expected scoped session URL, got ${scopedCall}`)
+  assert.ok(
+    scopedCall &&
+    scopedCall.includes('sessionProfile=default') &&
+    scopedCall.includes('range=') &&
+    !/(?:^|[?&])profile=/.test(scopedCall),
+    `Expected scoped session URL with sessionProfile (no gateway profile=), got ${scopedCall}`
+  )
 
   restCalls.length = 0
   await hudComp.p.openSessionModal('s-1', 'hermes:default', { scoped: false, contextNote: 'workflow' })
   const unscopedCall = restCalls.find(u => u.startsWith('/sessions/s-1'))
-  assert.equal(unscopedCall, '/sessions/s-1?profile=default', `Expected unscoped workflow session URL, got ${unscopedCall}`)
+  assert.equal(unscopedCall, '/sessions/s-1?sessionProfile=default', `Expected unscoped workflow session URL, got ${unscopedCall}`)
 
   // 3) Switch to Cost Ledger view: topbar 4th KPI must show 已定价率 (87.5%) instead of stale HUD approvedPct (91.5%)
   const costTabBtn = collectNodes(renderTree).find(
