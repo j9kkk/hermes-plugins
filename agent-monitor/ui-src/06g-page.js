@@ -993,22 +993,44 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [ctx, lang, costFocus, invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings, view, scheduleFeedbackClear])
 
-  const openSessionModal = useCallback(async (sessionId, agentOrProfile) => {
+  const openSessionModal = useCallback(async (sessionId, agentOrProfile, opts = {}) => {
     if (!sessionId) return
     const seq = ++reqSeqRef.current.sessionModal
     sessionModalOpenRef.current = true
-    setSessionModal({ loading: true, sessionId, agent: agentOrProfile })
+    const scoped = opts?.scoped !== false
+    setSessionModal({ loading: true, sessionId, agent: agentOrProfile, opts })
     const profParam = extractProfileParam(agentOrProfile)
-    const endpoint = '/sessions/' + encodeURIComponent(sessionId) + (profParam ? `?profile=${encodeURIComponent(profParam)}` : '')
+    const sp = new URLSearchParams()
+    if (profParam) sp.set('profile', profParam)
+    const activeRange = filters.range || DEFAULT_RANGE
+    const hasScopedFilter = Boolean(
+      (activeRange && activeRange !== 'all') ||
+      filters.workspace ||
+      filters.provider ||
+      filters.model ||
+      filters.agent ||
+      filters.q
+    )
+    if (scoped && hasScopedFilter) {
+      sp.set('range', activeRange)
+      if (filters.workspace) sp.set('workspace', filters.workspace)
+      if (filters.provider) sp.set('provider', filters.provider)
+      if (filters.model) sp.set('model', filters.model)
+      if (filters.agent) sp.set('agent', filters.agent)
+      if (filters.q) sp.set('q', filters.q)
+    }
+    const qsStr = sp.toString()
+    const endpoint = '/sessions/' + encodeURIComponent(sessionId) + (qsStr ? `?${qsStr}` : '')
     try {
       const data = await ctx.rest(endpoint)
       if (!mountedRef.current || reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
-      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, data })
+      const initialScope = data?.scope === 'filtered' ? 'filtered' : 'all'
+      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, opts, viewScope: initialScope, data })
     } catch (err) {
       if (!mountedRef.current || reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
-      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, error: classifyApiError(err, '/sessions/' + sessionId) })
+      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, opts, error: classifyApiError(err, '/sessions/' + sessionId) })
     }
-  }, [ctx])
+  }, [ctx, filters])
 
   const refreshAfterPricingMutation = useCallback(async (nextConfig, feedbackMsg) => {
     if (nextConfig) {
@@ -1779,7 +1801,7 @@ function AgentMonitorPage({ ctx }) {
   const pendingApproval = (snap?.pendingApprovals || []).find(a => a.kind === 'gate' && a.actionable && a.command)
     || snap?.pendingApprovals?.[0]
     || null
-  const recentDone = (snap?.tasks || []).filter(t => t.status === 'DONE' || t.status === 'SENT').slice(0, 2)
+  const recentDone = (snap?.tasks || []).filter(t => t.recordKind !== 'approval' && (t.status === 'DONE' || t.status === 'SENT')).slice(0, 2)
   const funnelData = snap?.funnel || null
 
   // Derive view-scoped error & header health badge (never clobbered by unrelated endpoints)
@@ -2003,7 +2025,20 @@ function AgentMonitorPage({ ctx }) {
                                   jsx('div', { className: 'am-kpi-v am-orange', children: formatMoney(headerCostUsd, currency, fx) })
                                 ]
                               }),
-                          jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiApproved', lang) }), jsx('div', { className: 'am-kpi-v am-amber', children: Number(k.approvedPct ?? 100).toFixed(1) + '%' })] }),
+                          view === 'cost'
+                            ? jsxs('div', {
+                                className: 'am-kpi',
+                                children: [
+                                  jsx('div', { className: 'am-kpi-l', children: tr('kpiPriced', lang) }),
+                                  jsx('div', {
+                                    className: 'am-kpi-v am-amber',
+                                    children: costSummary?.totals?.pricedCoveragePct != null
+                                      ? Number(costSummary.totals.pricedCoveragePct).toFixed(1) + '%'
+                                      : '—'
+                                  })
+                                ]
+                              })
+                            : jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiApproved', lang) }), jsx('div', { className: 'am-kpi-v am-amber', children: Number(k.approvedPct ?? 100).toFixed(1) + '%' })] }),
                         ]
                       })
                     ]
@@ -2396,6 +2431,12 @@ function AgentMonitorPage({ ctx }) {
             costProfiles,
             costSessions,
             currentQs: qs,
+            includeAllProfiles: Boolean(
+              costDiagnostics?.includeAllProfiles ??
+              workflowsData?.includeAllProfiles ??
+              settingsMeta?.config?.include_all_profiles ??
+              false
+            ),
           }) : null,
 
           // VIEW 3: STANDALONE PLUGIN SETTINGS (Guard & Approvals + Model Pricing + UI Surfaces & Data Sources)

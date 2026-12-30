@@ -17,7 +17,8 @@ function buildKanbanCardBadges(card) {
   if (pulse?.uiPrefs && pulse.uiPrefs.showKanbanBadges === false) return null
 
   const map = $kanbanBadges.get()
-  const entry = map?.tasks?.[card.id]
+  const boardKey = card.board || card.boardName || card.boardId || ''
+  const entry = (boardKey && map?.byBoardTask?.[`${boardKey}:${card.id}`]) || map?.tasks?.[card.id]
   if (!entry) return null
 
   const displayCost = entry.isChainRoot ? Number(entry.chainCostUsd || 0) : Number(entry.costUsd || 0)
@@ -301,7 +302,7 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
         ? `Agent Monitor: ${tr('statusLegacyFallback', lang)}`
         : hasAsk
           ? `Agent Monitor: ${pending.length} pending · ${tr('statusReady', lang)} ${formatMoney(today.costUsd, cur, fx)}`
-          : `Agent Monitor · ${tr('statusReady', lang)} ${formatMoney(today.costUsd, cur, fx)} (${today.cacheHitPct || 0}% cache)`,
+          : `Agent Monitor · ${tr('statusReady', lang)} ${formatMoney(today.costUsd, cur, fx)} (${Number(today.cacheHitPct || 0).toFixed(1)}% cache)`,
     style: {
       display: 'inline-flex',
       alignItems: 'center',
@@ -540,7 +541,7 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
                     title: tr('cacheHitFormulaTip', lang),
                     children: [
                       jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: tr('sbCacheHit', lang) }),
-                      jsx('div', { style: { fontSize: '13px', fontWeight: 700 }, children: `${Number(today.cacheHitPct || 0).toFixed(0)}%` }),
+                      jsx('div', { style: { fontSize: '13px', fontWeight: 700 }, children: `${Number(today.cacheHitPct || 0).toFixed(1)}%` }),
                     ],
                   }),
                   jsxs('div', {

@@ -3,6 +3,18 @@
 // Hero 4 Cards (with Deduplicated Optimization Hints) + Expandable Waste Strip
 // + Cost Trend & Model Mix + 4 Tabs (Workflows | Projects | Profiles | Sessions)
 // ---------------------------------------------------------------------------
+function resolvePricingSourcesLabel(sources, lang) {
+  if (!Array.isArray(sources) || sources.length === 0) return tr('officialList', lang)
+  if (sources.length > 1) return tr('pricingSourceMixed', lang)
+  const src = String(sources[0] || '')
+  if (src === 'actual') return tr('pricingSourceActual', lang)
+  if (src === 'included') return tr('pricingSourceIncluded', lang)
+  if (src === 'local') return tr('pricingSourceLocal', lang)
+  if (src === 'hermes_estimate') return tr('pricingSourceEstimate', lang)
+  if (src === 'unpriced') return tr('pricingSourceUnpriced', lang)
+  return tr('officialList', lang)
+}
+
 function CostLedgerView({
   costTab,
   setCostTab,
@@ -48,6 +60,7 @@ function CostLedgerView({
   costProfiles,
   costSessions,
   currentQs = '',
+  includeAllProfiles,
 }) {
   const activeTab = costTab === 'kanban' ? 'workflows' : (costTab || 'workflows')
 
@@ -123,7 +136,12 @@ function CostLedgerView({
                 className: 'am-phead',
                 children: [
                   jsx('div', { className: 'am-ptitle', children: tr('costTotalTitle', lang) }),
-                  jsx('span', { className: 'am-mono', children: tr('pricedSuffix', lang, { pct: costSummary?.totals?.pricedCoveragePct ?? 100 }) })
+                  jsx('span', {
+                    className: 'am-mono',
+                    children: costSummary?.totals?.pricedCoveragePct != null
+                      ? tr('pricedSuffix', lang, { pct: costSummary.totals.pricedCoveragePct })
+                      : '—',
+                  })
                 ]
               }),
               jsx('div', { className: 'am-cost-hero am-orange', children: formatMoney(costSummary?.totals?.totalCostUsd, currency, fx) }),
@@ -135,7 +153,7 @@ function CostLedgerView({
           }),
           jsxs('div', {
             className: 'am-panel',
-            title: tr('cacheHitFormulaTip', lang),
+            title: tr('cacheSavingsEstTip', lang),
             children: [
               jsxs('div', {
                 className: 'am-phead',
@@ -234,7 +252,7 @@ function CostLedgerView({
                 className: 'am-phead',
                 children: [
                   jsx('div', { className: 'am-ptitle', children: tr('modelCostTitle', lang) }),
-                  jsx('span', { className: 'am-mono', children: tr('officialList', lang) })
+                  jsx('span', { className: 'am-mono', children: resolvePricingSourcesLabel(costSummary?.totals?.pricingSources, lang) })
                 ]
               }),
               jsxs('div', {
@@ -301,10 +319,16 @@ function CostLedgerView({
               jsx('span', {
                 className: 'am-mono',
                 children: activeTab === 'projects'
-                  ? tr('crossProfileNote', lang, {
-                      n: costProjects?.projects?.length || 0,
-                      extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
-                    })
+                  ? tr(
+                      Boolean(includeAllProfiles ?? freshDiag?.includeAllProfiles ?? freshWf?.includeAllProfiles ?? false)
+                        ? 'crossProfileNote'
+                        : 'projectDimSingleNote',
+                      lang,
+                      {
+                        n: costProjects?.projects?.length || 0,
+                        extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
+                      }
+                    )
                   : activeTab === 'profiles'
                     ? tr('profileDimNote', lang, { n: (costProfiles?.profiles || costSummary?.byAgent || []).length })
                     : tr('clickChatHint', lang)

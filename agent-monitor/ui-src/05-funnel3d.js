@@ -486,23 +486,31 @@ function Funnel3D({
   const maxWsCalls = Math.max(1, ...topWs.map(w => w.calls || 0))
   const maxModelCost = Math.max(0.0001, ...topModels.map(m => m.costUsd || 0))
 
-  const tokSum = Math.max(1, tok.cacheRead + tok.input + tok.cacheWrite + tok.output + tok.reasoning)
-  const cacheShare = Math.round((tok.cacheRead / tokSum) * 100)
-  const inputShare = Math.round(((tok.input + tok.cacheWrite) / tokSum) * 100)
-  const outputShare = Math.max(0, 100 - cacheShare - inputShare)
+  // 4 disjoint token buckets (Hermes output_tokens already includes reasoning_tokens)
+  const rawTokSum = Number(tok.cacheRead || 0) + Number(tok.input || 0) + Number(tok.cacheWrite || 0) + Number(tok.output || 0)
+  const hasTokens = rawTokSum > 0
+  const tokSum = hasTokens ? rawTokSum : 0
+  const cacheShare = hasTokens ? Math.round((Number(tok.cacheRead || 0) / tokSum) * 100) : 0
+  const inputShare = hasTokens ? Math.round(((Number(tok.input || 0) + Number(tok.cacheWrite || 0)) / tokSum) * 100) : 0
+  const outputShare = hasTokens ? Math.max(0, 100 - cacheShare - inputShare) : 0
 
   const sigBase = Math.max(1, stages.signals)
   const callBarPct = stages.apiCalls > 0 ? Math.max(22, Math.min(86, Math.round((stages.apiCalls / sigBase) * 100))) : 0
-  const gateBarPct = stages.apiCalls > 0 ? Math.max(18, Math.round((stages.autoPassed / Math.max(1, stages.apiCalls)) * callBarPct)) : 0
-  const delivBarPct = stages.delivered > 0 ? Math.max(16, Math.round((stages.delivered / Math.max(1, stages.apiCalls)) * callBarPct)) : 0
+  const autoRateRatio = Math.max(0, Math.min(1, Number(kpis?.autoRate ?? 100) / 100))
+  const gateBarPct = (stages.apiCalls > 0 && autoRateRatio > 0) ? Math.min(100, Math.max(12, Math.round(autoRateRatio * callBarPct))) : 0
+  const delivBarPct = stages.delivered > 0 ? Math.min(100, Math.max(16, Math.round((stages.delivered / Math.max(1, stages.apiCalls)) * callBarPct))) : 0
 
   const tokenBreakdown = [
-    { key: 'cacheRead', label: tr('tokCacheRead', lang), val: tok.cacheRead, color: 'var(--am-green)' },
-    { key: 'input', label: tr('tokNewInput', lang), val: tok.input, color: 'var(--am-accent)' },
-    { key: 'output', label: tr('tokOutput', lang), val: tok.output, color: 'var(--am-chart-3)' },
-    tok.reasoning > 0
-      ? { key: 'reasoning', label: tr('tokReasoning', lang), val: tok.reasoning, color: 'var(--am-chart-4)' }
-      : { key: 'cacheWrite', label: tr('tokCacheWrite', lang), val: tok.cacheWrite, color: 'var(--am-chart-4)' },
+    { key: 'cacheRead', label: tr('tokCacheRead', lang), val: Number(tok.cacheRead || 0), color: 'var(--am-green)' },
+    { key: 'input', label: tr('tokNewInput', lang), val: Number(tok.input || 0), color: 'var(--am-accent)' },
+    { key: 'cacheWrite', label: tr('tokCacheWrite', lang), val: Number(tok.cacheWrite || 0), color: 'var(--am-chart-4)' },
+    {
+      key: 'output',
+      label: tr('tokOutput', lang),
+      val: Number(tok.output || 0),
+      reasoning: Number(tok.reasoning || 0),
+      color: 'var(--am-chart-3)',
+    },
   ]
 
   return jsxs('div', {
@@ -528,14 +536,21 @@ function Funnel3D({
                   ...tokenBreakdown.map(item => {
                     const pct = tokSum > 0 ? ((item.val / tokSum) * 100) : 0
                     const w = item.val > 0 ? Math.max(3, Math.round(pct)) : 0
+                    const valDisplay = item.key === 'output' && item.reasoning > 0
+                      ? tr('funnelOutInclReas', lang, { out: formatCount(item.val), reas: formatCount(item.reasoning) })
+                      : formatCount(item.val)
+                    const rowTip = item.key === 'output' && item.reasoning > 0
+                      ? `${item.label}: ${formatCount(item.val)} · ${tr('tokReasoning', lang)}: ${formatCount(item.reasoning)}`
+                      : undefined
                     return jsxs('div', {
                       className: 'am-frow',
+                      title: rowTip,
                       children: [
                         jsxs('div', {
                           className: 'am-frow-top',
                           children: [
                             jsx('span', { className: 'am-fname', children: item.label }),
-                            jsx('span', { className: 'am-fval', children: `${formatCount(item.val)} · ${pct >= 1 ? pct.toFixed(0) : pct.toFixed(1)}%` })
+                            jsx('span', { className: 'am-fval', children: `${valDisplay} · ${pct >= 1 ? pct.toFixed(0) : pct.toFixed(1)}%` })
                           ]
                         }),
                         jsx('div', {
@@ -730,7 +745,7 @@ function Funnel3D({
                       style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', margin: '1px 0 2px' },
                       title: tr('cacheHitFormulaTip', lang),
                       children: [
-                        jsx('span', { className: 'am-green', style: { fontFamily: 'var(--am-mono)', fontSize: 19, fontWeight: 800 }, children: `${Number(tok.cacheHitPct || 0).toFixed(1)}%` }),
+                        jsx('span', { className: 'am-green', style: { fontFamily: 'var(--am-mono)', fontSize: 19, fontWeight: 800 }, children: hasTokens ? `${Number(tok.cacheHitPct || 0).toFixed(1)}%` : '—' }),
                         jsx('span', { className: 'am-mono', children: tr('funnelPromptCacheHit', lang) })
                       ]
                     }),

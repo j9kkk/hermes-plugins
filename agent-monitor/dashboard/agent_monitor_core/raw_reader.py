@@ -715,6 +715,11 @@ class RawHermesReader:
             links: list[dict[str, Any]] = []
             run_sessions: list[dict[str, Any]] = []
             ws = normalize_workspace("", board)
+            if db_path.parent.parent.name == "boards" and db_path.parent.parent.parent.name == "kanban":
+                kb_base_dir = db_path.parent.parent.parent.parent
+            else:
+                kb_base_dir = db_path.parent
+            kb_owner_prof = detect_active_profile_name(kb_base_dir)
             read_ok = False
             content_stamp: Optional[tuple[Any, ...]] = None
 
@@ -751,6 +756,7 @@ class RawHermesReader:
                             ).fetchall():
                                 td = {
                                     "board": board,
+                                    "owner_profile": kb_owner_prof,
                                     "task_id": str(t["id"]),
                                     "workspace": ws,
                                     "title": str(t["title"] or t["id"])[:140],
@@ -768,6 +774,7 @@ class RawHermesReader:
                                     run_sessions.append(
                                         {
                                             "board": board,
+                                            "owner_profile": kb_owner_prof,
                                             "task_id": td["task_id"],
                                             "run_id": 0,
                                             "profile": str(td["assignee"] or ""),
@@ -807,6 +814,7 @@ class RawHermesReader:
                                     run_sessions.append(
                                         {
                                             "board": board,
+                                            "owner_profile": kb_owner_prof,
                                             "task_id": str(r["task_id"]),
                                             "run_id": safe_int(r["id"], 0),
                                             "profile": str(r["profile"] or ""),

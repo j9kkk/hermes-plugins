@@ -91,6 +91,7 @@ const I18N = {
     kpiTokens: 'TOKENS',
     kpiEstCost: 'EST. COST',
     kpiApproved: 'APPROVED',
+    kpiPriced: 'PRICED',
     costKpiTooltip: 'Switch to multi-dimensional Cost Ledger',
     workerLabel: 'WORKER',
     liveBadge: '● LIVE',
@@ -173,8 +174,21 @@ const I18N = {
     directCost: 'Session Direct Cost:',
     totalTokens: 'Total Tokens:',
     cacheSaved: 'Cache Saved:',
-    modelCallsTitle: 'MODEL CALLS',
+    modelCallsTitle: 'MODEL USAGE SUMMARY',
     toolsTitle: 'TOOLS',
+    sessScopeFiltered: 'Filtered Scope',
+    sessScopeAllTime: 'All-Time Session',
+    sessWindowClippedBadge: 'Clipped',
+    sessWindowClippedTip: 'Showing usage within active filter range only (all-time: {allCost})',
+    sessWorkflowScopeNote: 'Opened from Workflow Run — showing full session usage (Workflow Run cost may be an allocated share)',
+    sessAuxBadge: '+{n} aux',
+    sessMainLoopTag: 'main',
+    sessGroupsCallsMeta: '{groups} groups · {calls} calls',
+    sessCacheWritePart: ' / write {writeTok}',
+    sessReasoningSubPart: ' (incl. {reasTok} reas)',
+    sessReasoningAnomalyBadge: 'Reasoning anomaly',
+    sessReasoningAnomalyTip: 'Stored reasoning_tokens exceeded output_tokens (historical provider quirk); billed strictly by output_tokens',
+    sessToolDeniedTag: 'ERR',
     noModelCalls: 'No model calls recorded for this session',
     noToolCalls: 'No tool calls recorded for this session',
     currentSession: 'Focused session',
@@ -272,7 +286,9 @@ const I18N = {
     funnelSessUnit: 'SESS',
     funnelSpinReadout: 'SPIN {deg}°',
     funnelSummaryLine: '{sess} SESS · {pct}% CACHE · {tools} TOOLS/CALL',
+    funnelOutInclReas: '{out} (incl. {reas} reas)',
     cacheHitFormulaTip: 'Prompt cache hit ratio: cacheRead / (input + cacheRead + cacheWrite)',
+    cacheSavingsEstTip: 'Estimated prompt cache read discount savings (cacheRead × (inputRate − cacheReadRate))',
     promptCacheBadge: 'PROMPT CACHE',
     sessUnitShort: 'sess',
     subUnitShort: 'sub',
@@ -329,8 +345,15 @@ const I18N = {
     costTrendLegend: 'BAR=Bucket · LINE=Cumulative',
     modelCostTitle: 'MODEL COST SHARE',
     officialList: 'OFFICIAL LIST',
+    pricingSourceMixed: 'MIXED SOURCES',
+    pricingSourceActual: 'PROVIDER ACTUAL',
+    pricingSourceIncluded: 'SUBSCRIPTION',
+    pricingSourceLocal: 'LOCAL FREE',
+    pricingSourceEstimate: 'HERMES ESTIMATE',
+    pricingSourceUnpriced: 'UNPRICED',
     noModelCostData: 'No model spend in selected range',
     crossProfileNote: 'Cross-profile project totals ({n} projects{extra}) · Click row to filter',
+    projectDimSingleNote: 'Active-profile project totals ({n} projects{extra}) · Click row to filter',
     unassignedExcluded: ' · non-project {cost} excluded',
     profileDimNote: 'Grouped by Agent / Profile ({n} profiles) · Click row to filter',
     clickChatHint: 'Click "Chat ↗" to jump directly to the Hermes session',
@@ -665,7 +688,8 @@ const I18N = {
     kpiCalls: '调用次数',
     kpiTokens: 'TOKEN 量',
     kpiEstCost: '估算成本',
-    kpiApproved: '自动放行',
+    kpiApproved: '审批通过率',
+    kpiPriced: '已定价率',
     costKpiTooltip: '点击切换多维成本账本',
     workerLabel: '工作节点',
     liveBadge: '● 实时',
@@ -748,8 +772,21 @@ const I18N = {
     directCost: '本会话直接成本:',
     totalTokens: '总 Token:',
     cacheSaved: '缓存节省:',
-    modelCallsTitle: '模型调用记录',
+    modelCallsTitle: '模型用量汇总',
     toolsTitle: '工具调用记录',
+    sessScopeFiltered: '当前筛选范围',
+    sessScopeAllTime: '会话全周期',
+    sessWindowClippedBadge: '窗口截断',
+    sessWindowClippedTip: '当前仅统计所选时间/筛选范围内的用量（全周期：{allCost}）',
+    sessWorkflowScopeNote: '从工作流 Run 进入 — 下方展示该会话完整用量（工作流节点成本可能为按次/按段分摊值）',
+    sessAuxBadge: '+{n} 辅助',
+    sessMainLoopTag: '主循环',
+    sessGroupsCallsMeta: '{groups} 组 · {calls} 次调用',
+    sessCacheWritePart: ' / 缓存写 {writeTok}',
+    sessReasoningSubPart: ' (含思考 {reasTok})',
+    sessReasoningAnomalyBadge: '思考计数异常',
+    sessReasoningAnomalyTip: '原始库 reasoning_tokens 大于 output_tokens（历史模型回报异常）；已严格按 output_tokens 计费，不重复放大',
+    sessToolDeniedTag: '异常',
     noModelCalls: '该会话暂无模型调用记录',
     noToolCalls: '该会话暂无工具调用记录',
     currentSession: '当前会话',
@@ -847,7 +884,9 @@ const I18N = {
     funnelSessUnit: '会话',
     funnelSpinReadout: '旋转 {deg}°',
     funnelSummaryLine: '{sess} 会话 · {pct}% 缓存 · {tools} 工具/次',
+    funnelOutInclReas: '{out} (含思考 {reas})',
     cacheHitFormulaTip: '提示词缓存命中率：cacheRead / (input + cacheRead + cacheWrite)',
+    cacheSavingsEstTip: '估算提示词缓存读取折扣节省（缓存读取 × (输入单价 − 缓存读单价)）',
     promptCacheBadge: '提示词缓存',
     sessUnitShort: '会话',
     subUnitShort: '子卡',
@@ -904,8 +943,15 @@ const I18N = {
     costTrendLegend: 'BAR=分段 · LINE=累计',
     modelCostTitle: 'MODEL COST · 模型花费占比',
     officialList: '官方目录价',
+    pricingSourceMixed: '混合计价来源',
+    pricingSourceActual: '服务商实付',
+    pricingSourceIncluded: '订阅包含',
+    pricingSourceLocal: '本地免费',
+    pricingSourceEstimate: 'Hermes 估算',
+    pricingSourceUnpriced: '未定价',
     noModelCostData: '当前范围内暂无模型花费',
     crossProfileNote: '按项目跨 Profile 汇总（{n} 个项目{extra}）· 点击行筛选',
+    projectDimSingleNote: '当前 Profile 按项目汇总（{n} 个项目{extra}）· 点击行筛选',
     unassignedExcluded: ' · 非项目对话 {cost} 已排除',
     profileDimNote: '按 Agent / Profile 维度统计（{n} 个 Profile）· 点击行筛选',
     clickChatHint: '点击「对话 ↗」可直接跳转 Hermes Desktop 原对话',
@@ -2450,7 +2496,7 @@ const SCOPED_CSS = `
 // === module: ui-src/03-state.js ===
 const ROUTE = '/agent-monitor'
 const PLUGIN_VERSION = "1.9.0"
-const UI_BUILD = "bf5de1103993"
+const UI_BUILD = "1a93d07e050b"
 const EXPECTED_API_VERSION = 2
 const POLL_LIVE_MS = 5000
 const PULSE_FALLBACK_MS = 12000
@@ -4907,23 +4953,31 @@ function Funnel3D({
   const maxWsCalls = Math.max(1, ...topWs.map(w => w.calls || 0))
   const maxModelCost = Math.max(0.0001, ...topModels.map(m => m.costUsd || 0))
 
-  const tokSum = Math.max(1, tok.cacheRead + tok.input + tok.cacheWrite + tok.output + tok.reasoning)
-  const cacheShare = Math.round((tok.cacheRead / tokSum) * 100)
-  const inputShare = Math.round(((tok.input + tok.cacheWrite) / tokSum) * 100)
-  const outputShare = Math.max(0, 100 - cacheShare - inputShare)
+  // 4 disjoint token buckets (Hermes output_tokens already includes reasoning_tokens)
+  const rawTokSum = Number(tok.cacheRead || 0) + Number(tok.input || 0) + Number(tok.cacheWrite || 0) + Number(tok.output || 0)
+  const hasTokens = rawTokSum > 0
+  const tokSum = hasTokens ? rawTokSum : 0
+  const cacheShare = hasTokens ? Math.round((Number(tok.cacheRead || 0) / tokSum) * 100) : 0
+  const inputShare = hasTokens ? Math.round(((Number(tok.input || 0) + Number(tok.cacheWrite || 0)) / tokSum) * 100) : 0
+  const outputShare = hasTokens ? Math.max(0, 100 - cacheShare - inputShare) : 0
 
   const sigBase = Math.max(1, stages.signals)
   const callBarPct = stages.apiCalls > 0 ? Math.max(22, Math.min(86, Math.round((stages.apiCalls / sigBase) * 100))) : 0
-  const gateBarPct = stages.apiCalls > 0 ? Math.max(18, Math.round((stages.autoPassed / Math.max(1, stages.apiCalls)) * callBarPct)) : 0
-  const delivBarPct = stages.delivered > 0 ? Math.max(16, Math.round((stages.delivered / Math.max(1, stages.apiCalls)) * callBarPct)) : 0
+  const autoRateRatio = Math.max(0, Math.min(1, Number(kpis?.autoRate ?? 100) / 100))
+  const gateBarPct = (stages.apiCalls > 0 && autoRateRatio > 0) ? Math.min(100, Math.max(12, Math.round(autoRateRatio * callBarPct))) : 0
+  const delivBarPct = stages.delivered > 0 ? Math.min(100, Math.max(16, Math.round((stages.delivered / Math.max(1, stages.apiCalls)) * callBarPct))) : 0
 
   const tokenBreakdown = [
-    { key: 'cacheRead', label: tr('tokCacheRead', lang), val: tok.cacheRead, color: 'var(--am-green)' },
-    { key: 'input', label: tr('tokNewInput', lang), val: tok.input, color: 'var(--am-accent)' },
-    { key: 'output', label: tr('tokOutput', lang), val: tok.output, color: 'var(--am-chart-3)' },
-    tok.reasoning > 0
-      ? { key: 'reasoning', label: tr('tokReasoning', lang), val: tok.reasoning, color: 'var(--am-chart-4)' }
-      : { key: 'cacheWrite', label: tr('tokCacheWrite', lang), val: tok.cacheWrite, color: 'var(--am-chart-4)' },
+    { key: 'cacheRead', label: tr('tokCacheRead', lang), val: Number(tok.cacheRead || 0), color: 'var(--am-green)' },
+    { key: 'input', label: tr('tokNewInput', lang), val: Number(tok.input || 0), color: 'var(--am-accent)' },
+    { key: 'cacheWrite', label: tr('tokCacheWrite', lang), val: Number(tok.cacheWrite || 0), color: 'var(--am-chart-4)' },
+    {
+      key: 'output',
+      label: tr('tokOutput', lang),
+      val: Number(tok.output || 0),
+      reasoning: Number(tok.reasoning || 0),
+      color: 'var(--am-chart-3)',
+    },
   ]
 
   return jsxs('div', {
@@ -4949,14 +5003,21 @@ function Funnel3D({
                   ...tokenBreakdown.map(item => {
                     const pct = tokSum > 0 ? ((item.val / tokSum) * 100) : 0
                     const w = item.val > 0 ? Math.max(3, Math.round(pct)) : 0
+                    const valDisplay = item.key === 'output' && item.reasoning > 0
+                      ? tr('funnelOutInclReas', lang, { out: formatCount(item.val), reas: formatCount(item.reasoning) })
+                      : formatCount(item.val)
+                    const rowTip = item.key === 'output' && item.reasoning > 0
+                      ? `${item.label}: ${formatCount(item.val)} · ${tr('tokReasoning', lang)}: ${formatCount(item.reasoning)}`
+                      : undefined
                     return jsxs('div', {
                       className: 'am-frow',
+                      title: rowTip,
                       children: [
                         jsxs('div', {
                           className: 'am-frow-top',
                           children: [
                             jsx('span', { className: 'am-fname', children: item.label }),
-                            jsx('span', { className: 'am-fval', children: `${formatCount(item.val)} · ${pct >= 1 ? pct.toFixed(0) : pct.toFixed(1)}%` })
+                            jsx('span', { className: 'am-fval', children: `${valDisplay} · ${pct >= 1 ? pct.toFixed(0) : pct.toFixed(1)}%` })
                           ]
                         }),
                         jsx('div', {
@@ -5151,7 +5212,7 @@ function Funnel3D({
                       style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', margin: '1px 0 2px' },
                       title: tr('cacheHitFormulaTip', lang),
                       children: [
-                        jsx('span', { className: 'am-green', style: { fontFamily: 'var(--am-mono)', fontSize: 19, fontWeight: 800 }, children: `${Number(tok.cacheHitPct || 0).toFixed(1)}%` }),
+                        jsx('span', { className: 'am-green', style: { fontFamily: 'var(--am-mono)', fontSize: 19, fontWeight: 800 }, children: hasTokens ? `${Number(tok.cacheHitPct || 0).toFixed(1)}%` : '—' }),
                         jsx('span', { className: 'am-mono', children: tr('funnelPromptCacheHit', lang) })
                       ]
                     }),
@@ -5972,6 +6033,8 @@ function HudView({
                             const isNativeMirror = isAsk && !isActionableGate
                             const cleanTitle = sanitizeDisplayTitle(t.title)
                             const wsLabel = formatWorkspaceLabel(t.workspace, lang)
+                            const auxCalls = Number(t.auxCalls || 0)
+                            const auxTitle = Array.isArray(t.auxTasks) && t.auxTasks.length > 0 ? t.auxTasks.join(', ') : undefined
                             return jsxs('div', {
                               className: `am-task ${t.status}`,
                               children: [
@@ -5983,6 +6046,9 @@ function HudView({
                                       children: [
                                         jsx('span', { className: 'am-chip', children: wsLabel }),
                                         isNativeMirror ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('nativeMirrorBadge', lang) }) : null,
+                                        !isAsk && auxCalls > 0 ? jsx('span', { className: 'am-chip', title: auxTitle, children: tr('sessAuxBadge', lang, { n: auxCalls }) }) : null,
+                                        !isAsk && t.windowClipped ? jsx('span', { className: 'am-chip am-chip-warn', title: tr('sessWindowClippedTip', lang, { allCost: formatMoney(t.allTimeCostUsd, currency, fx) }), children: tr('sessWindowClippedBadge', lang) }) : null,
+                                        !isAsk && t.reasoningAnomaly ? jsx('span', { className: 'am-chip am-chip-warn', title: tr('sessReasoningAnomalyTip', lang), children: tr('sessReasoningAnomalyBadge', lang) }) : null,
                                         jsx('span', { className: 'am-mono am-ellipsis', children: `${t.agent} · ${fmtTime(t.ts, isHistory)}` })
                                       ]
                                     }),
@@ -6019,9 +6085,13 @@ function HudView({
                               ]
                             }, t.id)
                           }),
-                          (snap?.tasks?.length || 0) > 14
-                            ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '4px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 14, total: snap.tasks.length }) }, 'tasks-trunc')
-                            : null
+                          (() => {
+                            const totalTasksCount = Number(snap?.tasksTotal ?? snap?.tasks?.length ?? 0)
+                            const shownTasksCount = Math.min(14, (snap?.tasks || []).length)
+                            return totalTasksCount > shownTasksCount
+                              ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '4px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: shownTasksCount, total: totalTasksCount }) }, 'tasks-trunc')
+                              : null
+                          })()
                         ]
                       : [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noTasksData', lang), lang }, 'tasks-empty')]
                   })
@@ -6176,6 +6246,18 @@ function HudView({
 // Hero 4 Cards (with Deduplicated Optimization Hints) + Expandable Waste Strip
 // + Cost Trend & Model Mix + 4 Tabs (Workflows | Projects | Profiles | Sessions)
 // ---------------------------------------------------------------------------
+function resolvePricingSourcesLabel(sources, lang) {
+  if (!Array.isArray(sources) || sources.length === 0) return tr('officialList', lang)
+  if (sources.length > 1) return tr('pricingSourceMixed', lang)
+  const src = String(sources[0] || '')
+  if (src === 'actual') return tr('pricingSourceActual', lang)
+  if (src === 'included') return tr('pricingSourceIncluded', lang)
+  if (src === 'local') return tr('pricingSourceLocal', lang)
+  if (src === 'hermes_estimate') return tr('pricingSourceEstimate', lang)
+  if (src === 'unpriced') return tr('pricingSourceUnpriced', lang)
+  return tr('officialList', lang)
+}
+
 function CostLedgerView({
   costTab,
   setCostTab,
@@ -6221,6 +6303,7 @@ function CostLedgerView({
   costProfiles,
   costSessions,
   currentQs = '',
+  includeAllProfiles,
 }) {
   const activeTab = costTab === 'kanban' ? 'workflows' : (costTab || 'workflows')
 
@@ -6296,7 +6379,12 @@ function CostLedgerView({
                 className: 'am-phead',
                 children: [
                   jsx('div', { className: 'am-ptitle', children: tr('costTotalTitle', lang) }),
-                  jsx('span', { className: 'am-mono', children: tr('pricedSuffix', lang, { pct: costSummary?.totals?.pricedCoveragePct ?? 100 }) })
+                  jsx('span', {
+                    className: 'am-mono',
+                    children: costSummary?.totals?.pricedCoveragePct != null
+                      ? tr('pricedSuffix', lang, { pct: costSummary.totals.pricedCoveragePct })
+                      : '—',
+                  })
                 ]
               }),
               jsx('div', { className: 'am-cost-hero am-orange', children: formatMoney(costSummary?.totals?.totalCostUsd, currency, fx) }),
@@ -6308,7 +6396,7 @@ function CostLedgerView({
           }),
           jsxs('div', {
             className: 'am-panel',
-            title: tr('cacheHitFormulaTip', lang),
+            title: tr('cacheSavingsEstTip', lang),
             children: [
               jsxs('div', {
                 className: 'am-phead',
@@ -6407,7 +6495,7 @@ function CostLedgerView({
                 className: 'am-phead',
                 children: [
                   jsx('div', { className: 'am-ptitle', children: tr('modelCostTitle', lang) }),
-                  jsx('span', { className: 'am-mono', children: tr('officialList', lang) })
+                  jsx('span', { className: 'am-mono', children: resolvePricingSourcesLabel(costSummary?.totals?.pricingSources, lang) })
                 ]
               }),
               jsxs('div', {
@@ -6474,10 +6562,16 @@ function CostLedgerView({
               jsx('span', {
                 className: 'am-mono',
                 children: activeTab === 'projects'
-                  ? tr('crossProfileNote', lang, {
-                      n: costProjects?.projects?.length || 0,
-                      extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
-                    })
+                  ? tr(
+                      Boolean(includeAllProfiles ?? freshDiag?.includeAllProfiles ?? freshWf?.includeAllProfiles ?? false)
+                        ? 'crossProfileNote'
+                        : 'projectDimSingleNote',
+                      lang,
+                      {
+                        n: costProjects?.projects?.length || 0,
+                        extra: costProjects?.unassignedCostUsd > 0 ? tr('unassignedExcluded', lang, { cost: formatMoney(costProjects.unassignedCostUsd, currency, fx) }) : '',
+                      }
+                    )
                   : activeTab === 'profiles'
                     ? tr('profileDimNote', lang, { n: (costProfiles?.profiles || costSummary?.byAgent || []).length })
                     : tr('clickChatHint', lang)
@@ -6892,6 +6986,10 @@ function SessionsTable({
                 const hints = Array.isArray(s.hints) ? s.hints : []
                 const profileTarget = s.profile || s.agent
                 const hasCachePct = s.cachePct !== null && s.cachePct !== undefined
+                const displayCachePct = hasCachePct
+                  ? (hints.includes('lowCache') && Number(s.cachePct) >= 80 ? '79.9' : s.cachePct)
+                  : null
+                const lowCacheChipText = displayCachePct !== null ? `${displayCachePct}%` : '<80%'
                 return jsxs('tr', {
                   children: [
                     jsxs('td', {
@@ -6903,13 +7001,13 @@ function SessionsTable({
                           children: [
                             jsx('strong', { className: 'am-ellipsis', children: cleanTitle }),
                             hints.includes('longSession') ? jsx('span', { className: 'am-chip am-chip-warn', children: '≥60c' }) : null,
-                            hints.includes('lowCache') ? jsx('span', { className: 'am-chip am-chip-err', children: hasCachePct ? `${s.cachePct}%` : '<80%' }) : null,
+                            hints.includes('lowCache') ? jsx('span', { className: 'am-chip am-chip-err', children: lowCacheChipText }) : null,
                             s.channel === 'cron' ? jsx('span', { className: 'am-chip', children: 'cron' }) : null,
                           ]
                         }),
                         jsx('div', {
                           className: 'am-mono',
-                          children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} ${tr('subUnitShort', lang)}` : ''}${hasCachePct ? ` · ${tr('sessCacheShort', lang, { pct: s.cachePct })}` : ''}`
+                          children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} ${tr('subUnitShort', lang)}` : ''}${displayCachePct !== null ? ` · ${tr('sessCacheShort', lang, { pct: displayCachePct })}` : ''}`
                         })
                       ]
                     }),
@@ -7610,7 +7708,7 @@ function WorkflowDetail({
           jsx('button', {
             type: 'button',
             className: 'am-btn',
-            onClick: () => openSessionModal(detail.originSession.sessionId, detail.originSession.profile),
+            onClick: () => openSessionModal(detail.originSession.sessionId, detail.originSession.profile, { scoped: false, contextNote: 'workflow' }),
             children: tr('detailBtn', lang)
           })
         ]
@@ -7999,7 +8097,7 @@ function WorkflowDetail({
                                 style: { display: 'inline-flex', gap: 4, flexShrink: 0 },
                                 children: [
                                   jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(run.sessionId, targetProf), children: tr('openChat', lang) }),
-                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf), children: tr('detailBtn', lang) })
+                                  jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf, { scoped: false, contextNote: 'workflow' }), children: tr('detailBtn', lang) })
                                 ]
                               }) : null
                             ]
@@ -9049,7 +9147,7 @@ function WorkflowSwimlaneView({
                                     style: { display: 'inline-flex', gap: 4, flexShrink: 0 },
                                     children: [
                                       jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(run.sessionId, targetProf), children: tr('openChat', lang) }),
-                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf), children: tr('detailBtn', lang) }),
+                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf, { scoped: false, contextNote: 'workflow' }), children: tr('detailBtn', lang) }),
                                     ],
                                   }) : null,
                                 ],
@@ -10367,6 +10465,24 @@ const SyncDiffRow = memo(function SyncDiffRow({ item, checked, disabledLocked, l
   })
 })
 
+function formatSessionTokenBreakdown(lang, inTok, cacheReadTok, cacheWriteTok, outTok, reasTok) {
+  const cachePart = formatCount(cacheReadTok || 0) + (
+    Number(cacheWriteTok || 0) > 0
+      ? tr('sessCacheWritePart', lang, { writeTok: formatCount(cacheWriteTok) })
+      : ''
+  )
+  const outPart = formatCount(outTok || 0) + (
+    Number(reasTok || 0) > 0
+      ? tr('sessReasoningSubPart', lang, { reasTok: formatCount(reasTok) })
+      : ''
+  )
+  return tr('sessTokenBreakdown', lang, {
+    inTok: formatCount(inTok || 0),
+    cacheTok: cachePart,
+    outTok: outPart,
+  })
+}
+
 function SessionDetailModal({
   currency,
   lang,
@@ -10376,6 +10492,23 @@ function SessionDetailModal({
   openSessionSafe,
   openSessionModal,
 }) {
+  const rawData = sessionModal?.data || null
+  const isFilteredResponse = rawData?.scope === 'filtered'
+  const activeScope = (isFilteredResponse && sessionModal?.viewScope !== 'all') ? 'filtered' : 'all'
+  const viewData = (activeScope === 'all' && rawData?.allTime) ? rawData.allTime : rawData
+  const modalTitleText = sanitizeDisplayTitle(rawData?.title || '')
+  const showSubtitle = Boolean(modalTitleText && modalTitleText !== sessionModal?.sessionId)
+  const connList = rawData?.connectorCalls || []
+  const connTotal = Number(rawData?.totalConnectorCalls ?? connList.length)
+  const anomalyCount = Number(viewData?.reasoningAnomalyCount || 0)
+  const taskRows = viewData?.tasks || []
+  const totalTaskRows = Number(viewData?.totalTaskRows ?? taskRows.length)
+  const setModalScope = (nextScope) => {
+    if (typeof setSessionModal === 'function') {
+      setSessionModal(prev => (prev ? { ...prev, viewScope: nextScope } : prev))
+    }
+  }
+
   return jsx(DialogShell, {
     open: Boolean(sessionModal),
     onClose: () => setSessionModal(null),
@@ -10386,10 +10519,32 @@ function SessionDetailModal({
           style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 10, marginBottom: 10, borderBottom: '1px solid var(--am-border)' },
           children: [
             jsxs('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' },
               children: [
                 jsx('strong', { id: 'am-session-modal-title', className: 'am-mono am-ellipsis', children: `${tr('sessionDetailTitle', lang)} · ${sessionModal.sessionId}` }),
-                sessionModal.agent ? jsx('span', { className: 'am-chip', children: extractProfileParam(sessionModal.agent) || sessionModal.agent }) : null
+                sessionModal.agent ? jsx('span', { className: 'am-chip', children: extractProfileParam(sessionModal.agent) || sessionModal.agent }) : null,
+                isFilteredResponse && rawData?.windowClipped ? jsxs('div', {
+                  className: 'am-ftabs',
+                  role: 'tablist',
+                  children: [
+                    jsx('button', {
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': activeScope === 'filtered',
+                      className: activeScope === 'filtered' ? 'active' : '',
+                      onClick: () => setModalScope('filtered'),
+                      children: tr('sessScopeFiltered', lang),
+                    }, 'filtered'),
+                    jsx('button', {
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': activeScope === 'all',
+                      className: activeScope === 'all' ? 'active' : '',
+                      onClick: () => setModalScope('all'),
+                      children: tr('sessScopeAllTime', lang),
+                    }, 'all'),
+                  ]
+                }) : (rawData ? jsx('span', { className: 'am-chip', children: tr(activeScope === 'filtered' ? 'sessScopeFiltered' : 'sessScopeAllTime', lang) }) : null)
               ]
             }),
             jsxs('div', {
@@ -10404,30 +10559,47 @@ function SessionDetailModal({
         sessionModal.loading
           ? jsx(PanelState, { status: 'loading', compact: true, lang })
           : sessionModal.error
-            ? jsx(PanelState, { status: 'error', compact: true, error: sessionModal.error, onRetry: () => openSessionModal(sessionModal.sessionId, sessionModal.agent), lang })
+            ? jsx(PanelState, { status: 'error', compact: true, error: sessionModal.error, onRetry: () => openSessionModal(sessionModal.sessionId, sessionModal.agent, sessionModal.opts), lang })
             : jsxs('div', {
                 style: { display: 'flex', flexDirection: 'column', gap: 10 },
                 children: [
+                  showSubtitle ? jsx('div', { className: 'am-ellipsis', style: { fontSize: 12, fontWeight: 600, color: 'var(--am-text)' }, title: modalTitleText, children: modalTitleText }) : null,
+                  sessionModal.opts?.contextNote === 'workflow' ? jsx('div', {
+                    className: 'am-bar am-info-banner',
+                    children: jsx('span', { className: 'am-mono', style: { color: 'var(--am-text-2)' }, children: tr('sessWorkflowScopeNote', lang) })
+                  }) : null,
                   jsxs('div', {
                     className: 'am-bar',
                     style: { flexWrap: 'wrap' },
                     children: [
-                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('directCost', lang) + ' ', jsx('strong', { className: 'am-orange', children: formatMoney(sessionModal.data?.totalCostUsd, currency, fx) })] }) }),
+                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('directCost', lang) + ' ', jsx('strong', { className: 'am-orange', children: formatMoney(viewData?.totalCostUsd, currency, fx) })] }) }),
                       jsx('span', {
                         className: 'am-mono',
                         children: jsxs(React.Fragment, {
                           children: [
                             tr('totalTokens', lang) + ' ',
-                            jsx('strong', { children: formatCount(sessionModal.data?.totalTokens || 0, { unit: 'tok' }) }),
-                            ` (${formatCount(sessionModal.data?.totalApiCalls || 0)}c · ${tr('sessTokenBreakdown', lang, {
-                              inTok: formatCount(sessionModal.data?.totalInputTokens || 0),
-                              cacheTok: formatCount(sessionModal.data?.totalCacheReadTokens || 0),
-                              outTok: formatCount(sessionModal.data?.totalOutputTokens || 0),
-                            })})`
+                            jsx('strong', { children: formatCount(viewData?.totalTokens || 0, { unit: 'tok' }) }),
+                            ` (${formatCount(viewData?.totalApiCalls || 0)}c · ${formatSessionTokenBreakdown(
+                              lang,
+                              viewData?.totalInputTokens,
+                              viewData?.totalCacheReadTokens,
+                              viewData?.totalCacheWriteTokens,
+                              viewData?.totalOutputTokens,
+                              viewData?.totalReasoningTokens
+                            )})`
                           ]
                         })
                       }),
-                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('cacheSaved', lang) + ' ', jsx('strong', { className: 'am-green', children: formatMoney(sessionModal.data?.totalCacheSavingsUsd, currency, fx) })] }) })
+                      jsx('span', {
+                        className: 'am-mono',
+                        title: tr('cacheSavingsEstTip', lang),
+                        children: jsxs(React.Fragment, { children: [tr('cacheSaved', lang) + ' ', jsx('strong', { className: 'am-green', children: formatMoney(viewData?.totalCacheSavingsUsd, currency, fx) })] })
+                      }),
+                      anomalyCount > 0 ? jsx('span', {
+                        className: 'am-chip am-chip-warn',
+                        title: tr('sessReasoningAnomalyTip', lang),
+                        children: tr('sessReasoningAnomalyBadge', lang),
+                      }) : null
                     ]
                   }),
                   jsxs('div', {
@@ -10437,19 +10609,40 @@ function SessionDetailModal({
                         className: 'am-panel',
                         style: { maxHeight: 320 },
                         children: [
-                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('modelCallsTitle', lang)} (${sessionModal.data?.tasks?.length || 0}${(sessionModal.data?.totalTaskRows || 0) > (sessionModal.data?.tasks?.length || 0) ? ` / ${sessionModal.data.totalTaskRows}` : ''})` }),
+                          jsx('div', {
+                            className: 'am-ptitle',
+                            style: { marginBottom: 6 },
+                            children: `${tr('modelCallsTitle', lang)} (${tr('sessGroupsCallsMeta', lang, {
+                              groups: totalTaskRows > taskRows.length ? `${taskRows.length}/${totalTaskRows}` : totalTaskRows,
+                              calls: formatCount(viewData?.totalApiCalls || 0),
+                            })})`
+                          }),
                           jsx('div', {
                             className: 'am-scroll',
                             style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                            children: (sessionModal.data?.tasks || []).length > 0
-                              ? (sessionModal.data?.tasks || []).map(t =>
-                                  jsxs('div', {
+                            children: taskRows.length > 0
+                              ? taskRows.map(t => {
+                                  const isAux = t.recordKind === 'aux' || Boolean(t.taskTag)
+                                  const kindTag = isAux ? `aux:${t.taskTag || 'aux'}` : tr('sessMainLoopTag', lang)
+                                  const strippedTitle = isAux
+                                    ? String(t.title || '').replace(/^\[aux:[^\]]+\]\s*/i, '')
+                                    : String(t.title || '')
+                                  const cleanRowTitle = sanitizeDisplayTitle(strippedTitle)
+                                  return jsxs('div', {
                                     style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 0', borderBottom: '1px solid var(--am-row-divider)' },
                                     children: [
                                       jsxs('div', {
-                                        style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
+                                        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
                                         children: [
-                                          jsx('span', { className: 'am-ellipsis', children: `${fmtTime(t.ts, true)} [${t.canonicalModel || t.model}] ${sanitizeDisplayTitle(t.title)}` }),
+                                          jsxs('span', {
+                                            className: 'am-ellipsis',
+                                            style: { display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 },
+                                            children: [
+                                              jsx('span', { className: 'am-chip', style: { flexShrink: 0 }, children: kindTag }),
+                                              t.reasoningAnomaly ? jsx('span', { className: 'am-chip am-chip-warn', style: { flexShrink: 0 }, title: tr('sessReasoningAnomalyTip', lang), children: tr('sessReasoningAnomalyBadge', lang) }) : null,
+                                              jsx('span', { className: 'am-ellipsis', children: `${fmtTime(t.ts, true)} [${t.canonicalModel || t.model}] ${cleanRowTitle}` })
+                                            ]
+                                          }),
                                           jsx('span', { className: 'am-orange', style: { flexShrink: 0, whiteSpace: 'nowrap' }, children: `${formatMoney(t.costUsd, currency, fx)} · ${formatCount(t.tokens, { unit: 'tok' })}` })
                                         ]
                                       }),
@@ -10459,17 +10652,20 @@ function SessionDetailModal({
                                           jsx('span', { className: 'am-ellipsis', children: t.detail || '' }),
                                           jsx('span', {
                                             style: { flexShrink: 0, whiteSpace: 'nowrap' },
-                                            children: tr('sessTokenBreakdown', lang, {
-                                              inTok: formatCount(t.inputTokens || 0),
-                                              cacheTok: formatCount(t.cacheReadTokens || 0),
-                                              outTok: formatCount(t.outputTokens || 0),
-                                            })
+                                            children: formatSessionTokenBreakdown(
+                                              lang,
+                                              t.inputTokens,
+                                              t.cacheReadTokens,
+                                              t.cacheWriteTokens,
+                                              t.outputTokens,
+                                              t.reasoningTokens
+                                            )
                                           })
                                         ]
                                       })
                                     ]
                                   }, t.id)
-                                )
+                                })
                               : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCalls', lang), lang })
                           })
                         ]
@@ -10478,20 +10674,28 @@ function SessionDetailModal({
                         className: 'am-panel',
                         style: { maxHeight: 320 },
                         children: [
-                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('toolsTitle', lang)} (${sessionModal.data?.connectorCalls?.length || 0})` }),
+                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('toolsTitle', lang)} (${connList.length}${connTotal > connList.length ? ` / ${connTotal}` : ''})` }),
                           jsx('div', {
                             className: 'am-scroll',
                             style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                            children: (sessionModal.data?.connectorCalls || []).length > 0
-                              ? (sessionModal.data?.connectorCalls || []).slice(0, 60).map(c =>
-                                  jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--am-row-divider)' },
+                            children: connList.length > 0
+                              ? connList.map(c => {
+                                  const isErr = c.ok === 0 || c.ok === false
+                                  return jsxs('div', {
+                                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--am-row-divider)' },
                                     children: [
                                       jsx('span', { className: 'am-ellipsis', children: `${fmtTime(c.ts, true)} · ${c.connector} · ${c.action}` }),
-                                      jsx('span', { className: 'am-mono', style: { flexShrink: 0 }, children: `×${c.call_count || 1}` })
+                                      jsxs('span', {
+                                        className: 'am-mono',
+                                        style: { display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 },
+                                        children: [
+                                          isErr ? jsx('span', { className: 'am-chip am-chip-err', children: tr('sessToolDeniedTag', lang) }) : null,
+                                          `×${c.call_count || 1}`
+                                        ]
+                                      })
                                     ]
                                   }, c.id)
-                                )
+                                })
                               : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noToolCalls', lang), lang })
                           })
                         ]
@@ -11918,22 +12122,44 @@ function AgentMonitorPage({ ctx }) {
     }
   }, [ctx, lang, costFocus, invalidateWorkflowPageCache, loadFacets, loadHud, loadCostBase, loadCostTab, loadWorkflowDetail, loadSettings, view, scheduleFeedbackClear])
 
-  const openSessionModal = useCallback(async (sessionId, agentOrProfile) => {
+  const openSessionModal = useCallback(async (sessionId, agentOrProfile, opts = {}) => {
     if (!sessionId) return
     const seq = ++reqSeqRef.current.sessionModal
     sessionModalOpenRef.current = true
-    setSessionModal({ loading: true, sessionId, agent: agentOrProfile })
+    const scoped = opts?.scoped !== false
+    setSessionModal({ loading: true, sessionId, agent: agentOrProfile, opts })
     const profParam = extractProfileParam(agentOrProfile)
-    const endpoint = '/sessions/' + encodeURIComponent(sessionId) + (profParam ? `?profile=${encodeURIComponent(profParam)}` : '')
+    const sp = new URLSearchParams()
+    if (profParam) sp.set('profile', profParam)
+    const activeRange = filters.range || DEFAULT_RANGE
+    const hasScopedFilter = Boolean(
+      (activeRange && activeRange !== 'all') ||
+      filters.workspace ||
+      filters.provider ||
+      filters.model ||
+      filters.agent ||
+      filters.q
+    )
+    if (scoped && hasScopedFilter) {
+      sp.set('range', activeRange)
+      if (filters.workspace) sp.set('workspace', filters.workspace)
+      if (filters.provider) sp.set('provider', filters.provider)
+      if (filters.model) sp.set('model', filters.model)
+      if (filters.agent) sp.set('agent', filters.agent)
+      if (filters.q) sp.set('q', filters.q)
+    }
+    const qsStr = sp.toString()
+    const endpoint = '/sessions/' + encodeURIComponent(sessionId) + (qsStr ? `?${qsStr}` : '')
     try {
       const data = await ctx.rest(endpoint)
       if (!mountedRef.current || reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
-      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, data })
+      const initialScope = data?.scope === 'filtered' ? 'filtered' : 'all'
+      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, opts, viewScope: initialScope, data })
     } catch (err) {
       if (!mountedRef.current || reqSeqRef.current.sessionModal !== seq || !sessionModalOpenRef.current) return
-      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, error: classifyApiError(err, '/sessions/' + sessionId) })
+      setSessionModal({ loading: false, sessionId, agent: agentOrProfile, opts, error: classifyApiError(err, '/sessions/' + sessionId) })
     }
-  }, [ctx])
+  }, [ctx, filters])
 
   const refreshAfterPricingMutation = useCallback(async (nextConfig, feedbackMsg) => {
     if (nextConfig) {
@@ -12704,7 +12930,7 @@ function AgentMonitorPage({ ctx }) {
   const pendingApproval = (snap?.pendingApprovals || []).find(a => a.kind === 'gate' && a.actionable && a.command)
     || snap?.pendingApprovals?.[0]
     || null
-  const recentDone = (snap?.tasks || []).filter(t => t.status === 'DONE' || t.status === 'SENT').slice(0, 2)
+  const recentDone = (snap?.tasks || []).filter(t => t.recordKind !== 'approval' && (t.status === 'DONE' || t.status === 'SENT')).slice(0, 2)
   const funnelData = snap?.funnel || null
 
   // Derive view-scoped error & header health badge (never clobbered by unrelated endpoints)
@@ -12928,7 +13154,20 @@ function AgentMonitorPage({ ctx }) {
                                   jsx('div', { className: 'am-kpi-v am-orange', children: formatMoney(headerCostUsd, currency, fx) })
                                 ]
                               }),
-                          jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiApproved', lang) }), jsx('div', { className: 'am-kpi-v am-amber', children: Number(k.approvedPct ?? 100).toFixed(1) + '%' })] }),
+                          view === 'cost'
+                            ? jsxs('div', {
+                                className: 'am-kpi',
+                                children: [
+                                  jsx('div', { className: 'am-kpi-l', children: tr('kpiPriced', lang) }),
+                                  jsx('div', {
+                                    className: 'am-kpi-v am-amber',
+                                    children: costSummary?.totals?.pricedCoveragePct != null
+                                      ? Number(costSummary.totals.pricedCoveragePct).toFixed(1) + '%'
+                                      : '—'
+                                  })
+                                ]
+                              })
+                            : jsxs('div', { className: 'am-kpi', children: [jsx('div', { className: 'am-kpi-l', children: tr('kpiApproved', lang) }), jsx('div', { className: 'am-kpi-v am-amber', children: Number(k.approvedPct ?? 100).toFixed(1) + '%' })] }),
                         ]
                       })
                     ]
@@ -13321,6 +13560,12 @@ function AgentMonitorPage({ ctx }) {
             costProfiles,
             costSessions,
             currentQs: qs,
+            includeAllProfiles: Boolean(
+              costDiagnostics?.includeAllProfiles ??
+              workflowsData?.includeAllProfiles ??
+              settingsMeta?.config?.include_all_profiles ??
+              false
+            ),
           }) : null,
 
           // VIEW 3: STANDALONE PLUGIN SETTINGS (Guard & Approvals + Model Pricing + UI Surfaces & Data Sources)
@@ -13593,7 +13838,8 @@ function buildKanbanCardBadges(card) {
   if (pulse?.uiPrefs && pulse.uiPrefs.showKanbanBadges === false) return null
 
   const map = $kanbanBadges.get()
-  const entry = map?.tasks?.[card.id]
+  const boardKey = card.board || card.boardName || card.boardId || ''
+  const entry = (boardKey && map?.byBoardTask?.[`${boardKey}:${card.id}`]) || map?.tasks?.[card.id]
   if (!entry) return null
 
   const displayCost = entry.isChainRoot ? Number(entry.chainCostUsd || 0) : Number(entry.costUsd || 0)
@@ -13877,7 +14123,7 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
         ? `Agent Monitor: ${tr('statusLegacyFallback', lang)}`
         : hasAsk
           ? `Agent Monitor: ${pending.length} pending · ${tr('statusReady', lang)} ${formatMoney(today.costUsd, cur, fx)}`
-          : `Agent Monitor · ${tr('statusReady', lang)} ${formatMoney(today.costUsd, cur, fx)} (${today.cacheHitPct || 0}% cache)`,
+          : `Agent Monitor · ${tr('statusReady', lang)} ${formatMoney(today.costUsd, cur, fx)} (${Number(today.cacheHitPct || 0).toFixed(1)}% cache)`,
     style: {
       display: 'inline-flex',
       alignItems: 'center',
@@ -14116,7 +14362,7 @@ function AgentMonitorStatusChip({ ctx, onRefreshAll }) {
                     title: tr('cacheHitFormulaTip', lang),
                     children: [
                       jsx('div', { style: { fontSize: '9px', color: 'var(--ui-text-tertiary, #7a8390)' }, children: tr('sbCacheHit', lang) }),
-                      jsx('div', { style: { fontSize: '13px', fontWeight: 700 }, children: `${Number(today.cacheHitPct || 0).toFixed(0)}%` }),
+                      jsx('div', { style: { fontSize: '13px', fontWeight: 700 }, children: `${Number(today.cacheHitPct || 0).toFixed(1)}%` }),
                     ],
                   }),
                   jsxs('div', {

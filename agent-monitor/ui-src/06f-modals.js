@@ -44,6 +44,24 @@ const SyncDiffRow = memo(function SyncDiffRow({ item, checked, disabledLocked, l
   })
 })
 
+function formatSessionTokenBreakdown(lang, inTok, cacheReadTok, cacheWriteTok, outTok, reasTok) {
+  const cachePart = formatCount(cacheReadTok || 0) + (
+    Number(cacheWriteTok || 0) > 0
+      ? tr('sessCacheWritePart', lang, { writeTok: formatCount(cacheWriteTok) })
+      : ''
+  )
+  const outPart = formatCount(outTok || 0) + (
+    Number(reasTok || 0) > 0
+      ? tr('sessReasoningSubPart', lang, { reasTok: formatCount(reasTok) })
+      : ''
+  )
+  return tr('sessTokenBreakdown', lang, {
+    inTok: formatCount(inTok || 0),
+    cacheTok: cachePart,
+    outTok: outPart,
+  })
+}
+
 function SessionDetailModal({
   currency,
   lang,
@@ -53,6 +71,23 @@ function SessionDetailModal({
   openSessionSafe,
   openSessionModal,
 }) {
+  const rawData = sessionModal?.data || null
+  const isFilteredResponse = rawData?.scope === 'filtered'
+  const activeScope = (isFilteredResponse && sessionModal?.viewScope !== 'all') ? 'filtered' : 'all'
+  const viewData = (activeScope === 'all' && rawData?.allTime) ? rawData.allTime : rawData
+  const modalTitleText = sanitizeDisplayTitle(rawData?.title || '')
+  const showSubtitle = Boolean(modalTitleText && modalTitleText !== sessionModal?.sessionId)
+  const connList = rawData?.connectorCalls || []
+  const connTotal = Number(rawData?.totalConnectorCalls ?? connList.length)
+  const anomalyCount = Number(viewData?.reasoningAnomalyCount || 0)
+  const taskRows = viewData?.tasks || []
+  const totalTaskRows = Number(viewData?.totalTaskRows ?? taskRows.length)
+  const setModalScope = (nextScope) => {
+    if (typeof setSessionModal === 'function') {
+      setSessionModal(prev => (prev ? { ...prev, viewScope: nextScope } : prev))
+    }
+  }
+
   return jsx(DialogShell, {
     open: Boolean(sessionModal),
     onClose: () => setSessionModal(null),
@@ -63,10 +98,32 @@ function SessionDetailModal({
           style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 10, marginBottom: 10, borderBottom: '1px solid var(--am-border)' },
           children: [
             jsxs('div', {
-              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+              style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' },
               children: [
                 jsx('strong', { id: 'am-session-modal-title', className: 'am-mono am-ellipsis', children: `${tr('sessionDetailTitle', lang)} · ${sessionModal.sessionId}` }),
-                sessionModal.agent ? jsx('span', { className: 'am-chip', children: extractProfileParam(sessionModal.agent) || sessionModal.agent }) : null
+                sessionModal.agent ? jsx('span', { className: 'am-chip', children: extractProfileParam(sessionModal.agent) || sessionModal.agent }) : null,
+                isFilteredResponse && rawData?.windowClipped ? jsxs('div', {
+                  className: 'am-ftabs',
+                  role: 'tablist',
+                  children: [
+                    jsx('button', {
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': activeScope === 'filtered',
+                      className: activeScope === 'filtered' ? 'active' : '',
+                      onClick: () => setModalScope('filtered'),
+                      children: tr('sessScopeFiltered', lang),
+                    }, 'filtered'),
+                    jsx('button', {
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': activeScope === 'all',
+                      className: activeScope === 'all' ? 'active' : '',
+                      onClick: () => setModalScope('all'),
+                      children: tr('sessScopeAllTime', lang),
+                    }, 'all'),
+                  ]
+                }) : (rawData ? jsx('span', { className: 'am-chip', children: tr(activeScope === 'filtered' ? 'sessScopeFiltered' : 'sessScopeAllTime', lang) }) : null)
               ]
             }),
             jsxs('div', {
@@ -81,30 +138,47 @@ function SessionDetailModal({
         sessionModal.loading
           ? jsx(PanelState, { status: 'loading', compact: true, lang })
           : sessionModal.error
-            ? jsx(PanelState, { status: 'error', compact: true, error: sessionModal.error, onRetry: () => openSessionModal(sessionModal.sessionId, sessionModal.agent), lang })
+            ? jsx(PanelState, { status: 'error', compact: true, error: sessionModal.error, onRetry: () => openSessionModal(sessionModal.sessionId, sessionModal.agent, sessionModal.opts), lang })
             : jsxs('div', {
                 style: { display: 'flex', flexDirection: 'column', gap: 10 },
                 children: [
+                  showSubtitle ? jsx('div', { className: 'am-ellipsis', style: { fontSize: 12, fontWeight: 600, color: 'var(--am-text)' }, title: modalTitleText, children: modalTitleText }) : null,
+                  sessionModal.opts?.contextNote === 'workflow' ? jsx('div', {
+                    className: 'am-bar am-info-banner',
+                    children: jsx('span', { className: 'am-mono', style: { color: 'var(--am-text-2)' }, children: tr('sessWorkflowScopeNote', lang) })
+                  }) : null,
                   jsxs('div', {
                     className: 'am-bar',
                     style: { flexWrap: 'wrap' },
                     children: [
-                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('directCost', lang) + ' ', jsx('strong', { className: 'am-orange', children: formatMoney(sessionModal.data?.totalCostUsd, currency, fx) })] }) }),
+                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('directCost', lang) + ' ', jsx('strong', { className: 'am-orange', children: formatMoney(viewData?.totalCostUsd, currency, fx) })] }) }),
                       jsx('span', {
                         className: 'am-mono',
                         children: jsxs(React.Fragment, {
                           children: [
                             tr('totalTokens', lang) + ' ',
-                            jsx('strong', { children: formatCount(sessionModal.data?.totalTokens || 0, { unit: 'tok' }) }),
-                            ` (${formatCount(sessionModal.data?.totalApiCalls || 0)}c · ${tr('sessTokenBreakdown', lang, {
-                              inTok: formatCount(sessionModal.data?.totalInputTokens || 0),
-                              cacheTok: formatCount(sessionModal.data?.totalCacheReadTokens || 0),
-                              outTok: formatCount(sessionModal.data?.totalOutputTokens || 0),
-                            })})`
+                            jsx('strong', { children: formatCount(viewData?.totalTokens || 0, { unit: 'tok' }) }),
+                            ` (${formatCount(viewData?.totalApiCalls || 0)}c · ${formatSessionTokenBreakdown(
+                              lang,
+                              viewData?.totalInputTokens,
+                              viewData?.totalCacheReadTokens,
+                              viewData?.totalCacheWriteTokens,
+                              viewData?.totalOutputTokens,
+                              viewData?.totalReasoningTokens
+                            )})`
                           ]
                         })
                       }),
-                      jsx('span', { className: 'am-mono', children: jsxs(React.Fragment, { children: [tr('cacheSaved', lang) + ' ', jsx('strong', { className: 'am-green', children: formatMoney(sessionModal.data?.totalCacheSavingsUsd, currency, fx) })] }) })
+                      jsx('span', {
+                        className: 'am-mono',
+                        title: tr('cacheSavingsEstTip', lang),
+                        children: jsxs(React.Fragment, { children: [tr('cacheSaved', lang) + ' ', jsx('strong', { className: 'am-green', children: formatMoney(viewData?.totalCacheSavingsUsd, currency, fx) })] })
+                      }),
+                      anomalyCount > 0 ? jsx('span', {
+                        className: 'am-chip am-chip-warn',
+                        title: tr('sessReasoningAnomalyTip', lang),
+                        children: tr('sessReasoningAnomalyBadge', lang),
+                      }) : null
                     ]
                   }),
                   jsxs('div', {
@@ -114,19 +188,40 @@ function SessionDetailModal({
                         className: 'am-panel',
                         style: { maxHeight: 320 },
                         children: [
-                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('modelCallsTitle', lang)} (${sessionModal.data?.tasks?.length || 0}${(sessionModal.data?.totalTaskRows || 0) > (sessionModal.data?.tasks?.length || 0) ? ` / ${sessionModal.data.totalTaskRows}` : ''})` }),
+                          jsx('div', {
+                            className: 'am-ptitle',
+                            style: { marginBottom: 6 },
+                            children: `${tr('modelCallsTitle', lang)} (${tr('sessGroupsCallsMeta', lang, {
+                              groups: totalTaskRows > taskRows.length ? `${taskRows.length}/${totalTaskRows}` : totalTaskRows,
+                              calls: formatCount(viewData?.totalApiCalls || 0),
+                            })})`
+                          }),
                           jsx('div', {
                             className: 'am-scroll',
                             style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                            children: (sessionModal.data?.tasks || []).length > 0
-                              ? (sessionModal.data?.tasks || []).map(t =>
-                                  jsxs('div', {
+                            children: taskRows.length > 0
+                              ? taskRows.map(t => {
+                                  const isAux = t.recordKind === 'aux' || Boolean(t.taskTag)
+                                  const kindTag = isAux ? `aux:${t.taskTag || 'aux'}` : tr('sessMainLoopTag', lang)
+                                  const strippedTitle = isAux
+                                    ? String(t.title || '').replace(/^\[aux:[^\]]+\]\s*/i, '')
+                                    : String(t.title || '')
+                                  const cleanRowTitle = sanitizeDisplayTitle(strippedTitle)
+                                  return jsxs('div', {
                                     style: { display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 0', borderBottom: '1px solid var(--am-row-divider)' },
                                     children: [
                                       jsxs('div', {
-                                        style: { display: 'flex', justifyContent: 'space-between', gap: 6 },
+                                        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
                                         children: [
-                                          jsx('span', { className: 'am-ellipsis', children: `${fmtTime(t.ts, true)} [${t.canonicalModel || t.model}] ${sanitizeDisplayTitle(t.title)}` }),
+                                          jsxs('span', {
+                                            className: 'am-ellipsis',
+                                            style: { display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 },
+                                            children: [
+                                              jsx('span', { className: 'am-chip', style: { flexShrink: 0 }, children: kindTag }),
+                                              t.reasoningAnomaly ? jsx('span', { className: 'am-chip am-chip-warn', style: { flexShrink: 0 }, title: tr('sessReasoningAnomalyTip', lang), children: tr('sessReasoningAnomalyBadge', lang) }) : null,
+                                              jsx('span', { className: 'am-ellipsis', children: `${fmtTime(t.ts, true)} [${t.canonicalModel || t.model}] ${cleanRowTitle}` })
+                                            ]
+                                          }),
                                           jsx('span', { className: 'am-orange', style: { flexShrink: 0, whiteSpace: 'nowrap' }, children: `${formatMoney(t.costUsd, currency, fx)} · ${formatCount(t.tokens, { unit: 'tok' })}` })
                                         ]
                                       }),
@@ -136,17 +231,20 @@ function SessionDetailModal({
                                           jsx('span', { className: 'am-ellipsis', children: t.detail || '' }),
                                           jsx('span', {
                                             style: { flexShrink: 0, whiteSpace: 'nowrap' },
-                                            children: tr('sessTokenBreakdown', lang, {
-                                              inTok: formatCount(t.inputTokens || 0),
-                                              cacheTok: formatCount(t.cacheReadTokens || 0),
-                                              outTok: formatCount(t.outputTokens || 0),
-                                            })
+                                            children: formatSessionTokenBreakdown(
+                                              lang,
+                                              t.inputTokens,
+                                              t.cacheReadTokens,
+                                              t.cacheWriteTokens,
+                                              t.outputTokens,
+                                              t.reasoningTokens
+                                            )
                                           })
                                         ]
                                       })
                                     ]
                                   }, t.id)
-                                )
+                                })
                               : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noModelCalls', lang), lang })
                           })
                         ]
@@ -155,20 +253,28 @@ function SessionDetailModal({
                         className: 'am-panel',
                         style: { maxHeight: 320 },
                         children: [
-                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('toolsTitle', lang)} (${sessionModal.data?.connectorCalls?.length || 0})` }),
+                          jsx('div', { className: 'am-ptitle', style: { marginBottom: 6 }, children: `${tr('toolsTitle', lang)} (${connList.length}${connTotal > connList.length ? ` / ${connTotal}` : ''})` }),
                           jsx('div', {
                             className: 'am-scroll',
                             style: { fontFamily: 'var(--am-mono)', fontSize: 10 },
-                            children: (sessionModal.data?.connectorCalls || []).length > 0
-                              ? (sessionModal.data?.connectorCalls || []).slice(0, 60).map(c =>
-                                  jsxs('div', {
-                                    style: { display: 'flex', justifyContent: 'space-between', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--am-row-divider)' },
+                            children: connList.length > 0
+                              ? connList.map(c => {
+                                  const isErr = c.ok === 0 || c.ok === false
+                                  return jsxs('div', {
+                                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '3px 0', borderBottom: '1px solid var(--am-row-divider)' },
                                     children: [
                                       jsx('span', { className: 'am-ellipsis', children: `${fmtTime(c.ts, true)} · ${c.connector} · ${c.action}` }),
-                                      jsx('span', { className: 'am-mono', style: { flexShrink: 0 }, children: `×${c.call_count || 1}` })
+                                      jsxs('span', {
+                                        className: 'am-mono',
+                                        style: { display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 },
+                                        children: [
+                                          isErr ? jsx('span', { className: 'am-chip am-chip-err', children: tr('sessToolDeniedTag', lang) }) : null,
+                                          `×${c.call_count || 1}`
+                                        ]
+                                      })
                                     ]
                                   }, c.id)
-                                )
+                                })
                               : jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noToolCalls', lang), lang })
                           })
                         ]

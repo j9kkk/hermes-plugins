@@ -323,6 +323,10 @@ function SessionsTable({
                 const hints = Array.isArray(s.hints) ? s.hints : []
                 const profileTarget = s.profile || s.agent
                 const hasCachePct = s.cachePct !== null && s.cachePct !== undefined
+                const displayCachePct = hasCachePct
+                  ? (hints.includes('lowCache') && Number(s.cachePct) >= 80 ? '79.9' : s.cachePct)
+                  : null
+                const lowCacheChipText = displayCachePct !== null ? `${displayCachePct}%` : '<80%'
                 return jsxs('tr', {
                   children: [
                     jsxs('td', {
@@ -334,13 +338,13 @@ function SessionsTable({
                           children: [
                             jsx('strong', { className: 'am-ellipsis', children: cleanTitle }),
                             hints.includes('longSession') ? jsx('span', { className: 'am-chip am-chip-warn', children: '≥60c' }) : null,
-                            hints.includes('lowCache') ? jsx('span', { className: 'am-chip am-chip-err', children: hasCachePct ? `${s.cachePct}%` : '<80%' }) : null,
+                            hints.includes('lowCache') ? jsx('span', { className: 'am-chip am-chip-err', children: lowCacheChipText }) : null,
                             s.channel === 'cron' ? jsx('span', { className: 'am-chip', children: 'cron' }) : null,
                           ]
                         }),
                         jsx('div', {
                           className: 'am-mono',
-                          children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} ${tr('subUnitShort', lang)}` : ''}${hasCachePct ? ` · ${tr('sessCacheShort', lang, { pct: s.cachePct })}` : ''}`
+                          children: `${fmtTime(s.lastTs, true)}${s.subagentCount ? ` · +${s.subagentCount} ${tr('subUnitShort', lang)}` : ''}${displayCachePct !== null ? ` · ${tr('sessCacheShort', lang, { pct: displayCachePct })}` : ''}`
                         })
                       ]
                     }),

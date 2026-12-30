@@ -496,7 +496,80 @@ def test_t2_hud_session_cards_scoped_detail_aux_title_and_cross_profile_isolatio
     wconn.commit()
     wconn.close()
 
+    # Kanban boards in BOTH default and worker profiles to verify AC-2 clean titles & AC-3 cross-profile isolation
+    kb_def = hh / "kanban" / "boards" / "alpha" / "kanban.db"
+    kb_def.parent.mkdir(parents=True, exist_ok=True)
+    kd = sqlite3.connect(str(kb_def))
+    kd.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY, title TEXT, status TEXT, assignee TEXT,
+            workflow_template_id TEXT, session_id TEXT, workspace_path TEXT,
+            created_at REAL, started_at REAL, completed_at REAL
+        );
+        CREATE TABLE task_links (parent_id TEXT, child_id TEXT);
+        CREATE TABLE task_runs (id INTEGER PRIMARY KEY, task_id TEXT, profile TEXT, step_key TEXT, status TEXT, started_at REAL, ended_at REAL, metadata TEXT);
+        """
+    )
+    # Unassigned task on default's board pointing to 'dup-sid' -> MUST bind ONLY to ('default', 'dup-sid'), never worker!
+    kd.execute(
+        "INSERT INTO tasks VALUES ('t_def_unassigned', 'Default Unassigned Dup', 'done', '', '', 'dup-sid', '/work/alpha', ?, ?, ?)",
+        (now - 60, now - 60, now - 10),
+    )
+    # Task on default's board explicitly assigned to 'worker' pointing to 'dup-sid' -> MUST bind ONLY to ('worker', 'dup-sid')!
+    kd.execute(
+        "INSERT INTO tasks VALUES ('t_w_assigned', 'Worker Assigned Dup', 'done', 'worker', '', 'dup-sid', '/work/alpha', ?, ?, ?)",
+        (now - 50, now - 50, now - 8),
+    )
+    kd.commit()
+    kd.close()
+
+    kb_ppt = hh / "kanban" / "boards" / "ppt-board" / "kanban.db"
+    kb_ppt.parent.mkdir(parents=True, exist_ok=True)
+    kp = sqlite3.connect(str(kb_ppt))
+    kp.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY, title TEXT, status TEXT, assignee TEXT,
+            workflow_template_id TEXT, session_id TEXT, workspace_path TEXT,
+            created_at REAL, started_at REAL, completed_at REAL
+        );
+        CREATE TABLE task_links (parent_id TEXT, child_id TEXT);
+        CREATE TABLE task_runs (id INTEGER PRIMARY KEY, task_id TEXT, profile TEXT, step_key TEXT, status TEXT, started_at REAL, ended_at REAL, metadata TEXT);
+        """
+    )
+    # Task pointing to ppt-sess (whose newest SMU row is aux:prompt_suggestion) -> session title in chain MUST stay clean!
+    kp.execute(
+        "INSERT INTO tasks VALUES ('t_ppt_chain', 'PPT Chain', 'done', 'default', '', 'ppt-sess', '/home/user', ?, ?, ?)",
+        (now - 3600, now - 3600, now - 5),
+    )
+    kp.commit()
+    kp.close()
+
+    kb_w = worker_dir / "kanban" / "boards" / "worker-board" / "kanban.db"
+    kb_w.parent.mkdir(parents=True, exist_ok=True)
+    kw = sqlite3.connect(str(kb_w))
+    kw.executescript(
+        """
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY, title TEXT, status TEXT, assignee TEXT,
+            workflow_template_id TEXT, session_id TEXT, workspace_path TEXT,
+            created_at REAL, started_at REAL, completed_at REAL
+        );
+        CREATE TABLE task_links (parent_id TEXT, child_id TEXT);
+        CREATE TABLE task_runs (id INTEGER PRIMARY KEY, task_id TEXT, profile TEXT, step_key TEXT, status TEXT, started_at REAL, ended_at REAL, metadata TEXT);
+        """
+    )
+    # Unassigned task on worker's own board pointing to 'dup-sid' -> MUST bind ONLY to ('worker', 'dup-sid'), never default!
+    kw.execute(
+        "INSERT INTO tasks VALUES ('t_w_unassigned', 'Worker Unassigned Dup', 'done', '', '', 'dup-sid', '/work/alpha', ?, ?, ?)",
+        (now - 50, now - 50, now - 8),
+    )
+    kw.commit()
+    kw.close()
+
     store = TelemetryStore(dd, hermes_home=hh, include_all_profiles=True)
+    store_w = TelemetryStore(tmp_path / "am_data_w", hermes_home=worker_dir, include_all_profiles=True)
     try:
         # 1. LIVE TASKS aggregates ppt-sess (3 in-window rows) into 1 session card with clean title
         hud_live = store.query({"range": "live"})
@@ -515,16 +588,16 @@ def test_t2_hud_session_cards_scoped_detail_aux_title_and_cross_profile_isolatio
         # Fallback trace uses clean session title too (never [aux:...])
         assert all("[aux:" not in tr_item["message"] for tr_item in hud_live["traces"])
 
-        # 2. Scoped get_session_detail matches LIVE TASKS card EXACTLY, while allTime has full lifecycle & true tool count 105
+        # 2. Scoped get_session_detail matches LIVE TASKS card EXACTLY (to 6 decimals), while allTime has full lifecycle & true tool count 105
         det_live = store.get_session_detail("ppt-sess", profile="hermes:default", raw_filters={"range": "live"})
         assert det_live is not None
         assert det_live["scope"] == "filtered"
         assert det_live["windowClipped"] is True
         assert det_live["totalApiCalls"] == card["apiCalls"]
         assert det_live["totalTokens"] == card["tokens"]
-        assert det_live["totalCostUsd"] == round(card["costUsd"], 4)
+        assert det_live["totalCostUsd"] == card["costUsd"]
         assert det_live["allTime"]["totalApiCalls"] == 126
-        assert det_live["allTime"]["totalCostUsd"] == round(card["allTimeCostUsd"], 4)
+        assert det_live["allTime"]["totalCostUsd"] == card["allTimeCostUsd"]
         assert len(det_live["connectorCalls"]) == 80
         assert det_live["totalConnectorCalls"] == 105
 
@@ -536,18 +609,41 @@ def test_t2_hud_session_cards_scoped_detail_aux_title_and_cross_profile_isolatio
         assert det_all["totalApiCalls"] == 126
         assert det_all["totalConnectorCalls"] == 105
 
-        # 3. Cost -> Sessions & Diagnostics use clean session title (not [aux:prompt_suggestion])
+        # 3. Cost -> Sessions, Diagnostics & Kanban chains use clean session title (not [aux:prompt_suggestion])
         sc = store.get_session_costs({"range": "24h"})
         ppt_sc = next(s for s in sc["sessions"] if s["sessionId"] == "ppt-sess")
         assert ppt_sc["title"] == "整理年终总结PPT和汇报素材"
         diag = store.get_cost_diagnostics({"range": "24h"})
         assert diag["categories"]["longSession"]["worstTarget"]["title"] == "整理年终总结PPT和汇报素材"
 
+        kb_chains = store.get_kanban_chain_costs({"range": "24h"})
+        ppt_chain = next(c for c in kb_chains["chains"] if c["taskId"] == "t_ppt_chain")
+        assert ppt_chain["sessions"][0]["title"] == "整理年终总结PPT和汇报素材"
+        # Default unassigned vs worker assigned tasks MUST NOT merge cross-profile 'dup-sid'!
+        def_chain = next(c for c in kb_chains["chains"] if c["taskId"] == "t_def_unassigned")
+        w_assigned_chain = next(c for c in kb_chains["chains"] if c["taskId"] == "t_w_assigned")
+        assert def_chain["sessionCount"] == 1 and def_chain["sessions"][0]["profile"] == "default"
+        assert def_chain["apiCalls"] == 2
+        assert w_assigned_chain["sessionCount"] == 1 and w_assigned_chain["sessions"][0]["profile"] == "worker"
+        assert w_assigned_chain["apiCalls"] == 3
+
+        # From worker profile store (seeing both root & worker boards), unassigned worker board task binds ONLY to worker
+        # (shared 50/50 with t_w_assigned -> sharedBy=2, never merged with ('default', 'dup-sid')!)
+        kb_w_chains = store_w.get_kanban_chain_costs({"range": "24h"})
+        w_unassigned_chain = next(c for c in kb_w_chains["chains"] if c["taskId"] == "t_w_unassigned")
+        def_chain_w = next(c for c in kb_w_chains["chains"] if c["taskId"] == "t_def_unassigned")
+        assert w_unassigned_chain["sessionCount"] == 1 and w_unassigned_chain["sessions"][0]["profile"] == "worker"
+        assert w_unassigned_chain["sessions"][0]["sharedBy"] == 2
+        assert def_chain_w["sessionCount"] == 1 and def_chain_w["sessions"][0]["profile"] == "default"
+        assert def_chain_w["sessions"][0]["sharedBy"] == 0 and def_chain_w["apiCalls"] == 2
+
         # 4. Cross-profile identical 'dup-sid' never merges in HUD/Summary/Pulse/Badges/Projects
         assert hud_live["kpis"]["activeSessions"] == 3  # ppt-sess + (default, dup-sid) + (worker, dup-sid)
         cs = store.get_cost_summary({"range": "24h"})
+        cs_cached = store.get_cost_summary({"range": "24h"})
         assert cs["totals"]["sessions"] == 3
         assert cs["filters"]["bucketMs"] >= 10_000
+        assert cs_cached["filters"]["bucketMs"] == cs["filters"]["bucketMs"]  # cache hit preserves bucketMs!
         pulse = store.get_live_pulse(session_id="dup-sid")
         assert pulse["today"]["activeSessions"] == 3
         # Active profile is 'default', so focused status-bar session ONLY counts default's 2 calls (NOT worker's +3 calls!)
@@ -556,8 +652,117 @@ def test_t2_hud_session_cards_scoped_detail_aux_title_and_cross_profile_isolatio
         badges = store.get_session_row_badges()
         assert badges["sessions"]["dup-sid"]["apiCalls"] == 2  # active_profile='default' only!
         proj = store.get_project_costs({"range": "24h"})
+        proj_cached = store.get_project_costs({"range": "24h"})
+        assert proj_cached["totalCostUsd"] == proj["totalCostUsd"]
+        profs = store.get_profile_costs({"range": "24h"})
+        profs_cached = store.get_profile_costs({"range": "24h"})
+        assert profs_cached["totalCostUsd"] == profs["totalCostUsd"]
         alpha_p = next(p for p in proj["projects"] if p["project"] == "alpha")
         assert alpha_p["sessions"] == 2
+
+        # Ambiguous cross-subprofile bare SID without owner_profile hit must NOT fan out,
+        # and leading-whitespace profile name " Alpha" must match strictly without stripping.
+        from dashboard.agent_monitor_core.kanban_analytics import compute_kanban_chains_full
+
+        ws_p1 = hh / "profiles" / " Alpha"
+        ws_p2 = hh / "profiles" / "Alpha"
+        for pdir, calls_n in ((ws_p1, 4), (ws_p2, 7)):
+            pdir.mkdir(parents=True, exist_ok=True)
+            c_ws = sqlite3.connect(str(pdir / "state.db"))
+            c_ws.executescript(
+                """
+                CREATE TABLE sessions (
+                    id TEXT PRIMARY KEY, parent_session_id TEXT, source TEXT, model TEXT,
+                    billing_provider TEXT, billing_base_url TEXT, title TEXT,
+                    started_at REAL, ended_at REAL, last_activity_at REAL,
+                    message_count INTEGER, tool_call_count INTEGER, api_call_count INTEGER,
+                    input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+                    cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+                    cwd TEXT, git_repo_root TEXT, project_id TEXT,
+                    estimated_cost_usd REAL, actual_cost_usd REAL
+                );
+                CREATE TABLE session_model_usage (
+                    session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+                    billing_mode TEXT, task TEXT, api_call_count INTEGER,
+                    input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+                    cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+                    estimated_cost_usd REAL, actual_cost_usd REAL,
+                    first_seen REAL, last_seen REAL
+                );
+                """
+            )
+            c_ws.execute(
+                "INSERT INTO sessions VALUES ('ambig-sid','','cli','deepseek-v3','deepseek','','Ambig',?,NULL,?,2,0,?,10000,1000,0,0,0,'/home/user','','',0,0)",
+                (now - 30, now - 10, calls_n),
+            )
+            c_ws.execute(
+                "INSERT INTO session_model_usage VALUES ('ambig-sid','deepseek-v3','deepseek','','','',?,10000,1000,0,0,0,0,0,?,?)",
+                (calls_n, now - 30, now - 10),
+            )
+            c_ws.commit()
+            c_ws.close()
+
+        store.clear_cache()
+        snap_ws = store._get_snapshot(include_all_profiles=True)
+        snap_synth = {
+            **snap_ws,
+            "kanbanTasks": [
+                {
+                    "board": "b_exact",
+                    "owner_profile": "default",
+                    "task_id": "t_lead_space",
+                    "workspace": "b_exact",
+                    "title": "Leading Space Exact",
+                    "status": "done",
+                    "assignee": " Alpha",
+                    "workflow_template_id": "",
+                    "session_id": "ambig-sid",
+                    "workspace_path": "",
+                    "created_at": int((now - 30) * 1000),
+                    "started_at": int((now - 30) * 1000),
+                    "completed_at": int((now - 10) * 1000),
+                },
+                {
+                    "board": "b_ambig",
+                    "owner_profile": "default",  # default has NO 'ambig-sid', while ' Alpha' & 'Alpha' both do!
+                    "task_id": "t_ambig_unassigned",
+                    "workspace": "b_ambig",
+                    "title": "Ambiguous Unassigned",
+                    "status": "done",
+                    "assignee": "",
+                    "workflow_template_id": "",
+                    "session_id": "ambig-sid",
+                    "workspace_path": "",
+                    "created_at": int((now - 30) * 1000),
+                    "started_at": int((now - 30) * 1000),
+                    "completed_at": int((now - 10) * 1000),
+                },
+            ],
+            "kanbanRuns": [
+                {
+                    "board": "b_exact",
+                    "owner_profile": "default",
+                    "task_id": "t_lead_space",
+                    "run_id": 1,
+                    "profile": "   ",  # whitespace-only run profile must fall back to assignee=" Alpha"
+                    "step_key": "main",
+                    "session_id": "ambig-sid",
+                    "status": "done",
+                }
+            ],
+            "kanbanLinks": [],
+        }
+        kb_ambig = compute_kanban_chains_full(
+            store,
+            snap_synth,
+            store._resolve_filters({"range": "24h"}, "all", snap_synth["bounds"]),
+        )
+        chain_ids = [c["taskId"] for c in kb_ambig["chains"]]
+        assert chain_ids == ["t_lead_space"]  # t_ambig_unassigned did NOT fan out across profiles!
+        exact_c = kb_ambig["chains"][0]
+        assert exact_c["sessionCount"] == 1
+        assert exact_c["sessions"][0]["profile"] == " Alpha"
+        assert exact_c["apiCalls"] == 4  # ' Alpha' has 4 calls, NOT 'Alpha' (7 calls)!
 
         # 5. Narrow model filter scopes HUD tool calls & zero-tool short window does NOT fabricate from tool_call_count=9
         hud_ds = store.query({"range": "live", "model": "deepseek-v3"})
@@ -565,3 +770,4 @@ def test_t2_hud_session_cards_scoped_detail_aux_title_and_cross_profile_isolatio
         assert hud_ds["funnel"]["toolsPerCall"] == 0.0
     finally:
         store.close()
+        store_w.close()

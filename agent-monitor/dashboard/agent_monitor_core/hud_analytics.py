@@ -238,9 +238,8 @@ def query_hud(
                 "resolvedAt": None,
                 "_models": [],
                 "_modelSet": set(),
-                "_modelCost": {},
+                "_modelProvStats": {},
                 "_auxTasks": set(),
-                "_topProviderCost": -1.0,
             }
             session_cards_map[card_key] = card
         if r["ts"] > card["ts"]:
@@ -269,15 +268,17 @@ def query_hud(
             card["reasoningAnomaly"] = True
         cm_name = r["canonicalModel"] or r["model"]
         if cm_name:
-            card["_modelCost"][cm_name] = card["_modelCost"].get(cm_name, 0.0) + cost
+            mp_key = (cm_name, p_name)
+            mp_st = card["_modelProvStats"].get(mp_key)
+            if mp_st is None:
+                card["_modelProvStats"][mp_key] = [cost, tok, calls, r["model"]]
+            else:
+                mp_st[0] += cost
+                mp_st[1] += tok
+                mp_st[2] += calls
             if cm_name not in card["_modelSet"]:
                 card["_modelSet"].add(cm_name)
                 card["_models"].append(cm_name)
-        if cost > card["_topProviderCost"]:
-            card["_topProviderCost"] = cost
-            card["provider"] = p_name
-            card["model"] = r["model"]
-            card["canonicalModel"] = cm_name
 
     # Compute full-session all-time totals for active session cards so UI can show window vs all-time delta cleanly
     all_time_by_key: dict[tuple[str, str], dict[str, Any]] = {}
@@ -288,20 +289,25 @@ def query_hud(
                 continue
             at = all_time_by_key.get(k)
             if at is None:
-                at = {"costUsd": 0.0, "tokens": 0, "apiCalls": 0, "rows": 0}
+                at = {"costMicro": 0, "tokens": 0, "apiCalls": 0, "rows": 0}
                 all_time_by_key[k] = at
-            at["costUsd"] += r["costUsd"]
+            at["costMicro"] += round(float(r["costUsd"]) * 1_000_000)
             at["tokens"] += r["tokens"]
             at["apiCalls"] += r["apiCalls"]
             at["rows"] += 1
 
     session_task_cards: list[dict[str, Any]] = []
     for ck_pair, card in session_cards_map.items():
-        top_m = (
-            max(card["_modelCost"].items(), key=lambda kv: kv[1])[0]
-            if card["_modelCost"]
-            else (card["canonicalModel"] or card["model"])
-        )
+        if card["_modelProvStats"]:
+            (top_m, top_p), top_st = max(
+                card["_modelProvStats"].items(),
+                key=lambda kv: (kv[1][0], kv[1][1], kv[1][2]),
+            )
+            card["canonicalModel"] = top_m
+            card["provider"] = top_p
+            card["model"] = top_st[3]
+        else:
+            top_m = card["canonicalModel"] or card["model"]
         aux_tasks = sorted(card["_auxTasks"])
         detail_parts = [top_m, f"{card['apiCalls']} calls"]
         if aux_tasks:
@@ -313,7 +319,7 @@ def query_hud(
         card["auxTasks"] = aux_tasks
         at = all_time_by_key.get(ck_pair)
         if at is not None:
-            card["allTimeCostUsd"] = round(at["costUsd"], 6)
+            card["allTimeCostUsd"] = round(at["costMicro"] / 1_000_000.0, 6)
             card["allTimeTokens"] = at["tokens"]
             card["allTimeApiCalls"] = at["apiCalls"]
             card["windowClipped"] = at["rows"] > card["modelRows"]
@@ -324,9 +330,8 @@ def query_hud(
             card["windowClipped"] = False
         card.pop("_models", None)
         card.pop("_modelSet", None)
-        card.pop("_modelCost", None)
+        card.pop("_modelProvStats", None)
         card.pop("_auxTasks", None)
-        card.pop("_topProviderCost", None)
         session_task_cards.append(card)
 
     if not traces and session_task_cards:
@@ -711,8 +716,7 @@ def get_live_pulse(
 
     s_calls = s_tok = s_in = s_cr = s_cw = 0
     s_cost = s_sav = 0.0
-    s_model = ""
-    s_model_rank: tuple[float, int, int] = (-1.0, -1, -1)
+    s_model_stats: dict[str, list[Any]] = {}
 
     for r in snap["usageRecords"]:
         ts = r["ts"]
@@ -746,10 +750,20 @@ def get_live_pulse(
             s_cw += r["cacheWriteTokens"]
             s_cost += r["costUsd"]
             s_sav += r["cacheSavingsUsd"]
-            rank = (float(r["costUsd"]), int(r["tokens"]), int(r["apiCalls"]))
-            if rank >= s_model_rank:
-                s_model_rank = rank
-                s_model = r["canonicalModel"] or r["model"]
+            smk = r["canonicalModel"] or r["model"]
+            sms = s_model_stats.get(smk)
+            if sms is None:
+                s_model_stats[smk] = [r["costUsd"], r["tokens"], r["apiCalls"]]
+            else:
+                sms[0] += r["costUsd"]
+                sms[1] += r["tokens"]
+                sms[2] += r["apiCalls"]
+
+    s_model = (
+        max(s_model_stats.items(), key=lambda kv: (kv[1][0], kv[1][1], kv[1][2]))[0]
+        if s_model_stats
+        else ""
+    )
 
     recent_approvals = store.runtime.list_approvals_in_range(recent_start_ms, now, profile=active_profile)
     _, recent_blk, _ = store.runtime.query_sandbox_logs(recent_start_ms, now, limit=1)

@@ -197,6 +197,8 @@ function HudView({
                             const isNativeMirror = isAsk && !isActionableGate
                             const cleanTitle = sanitizeDisplayTitle(t.title)
                             const wsLabel = formatWorkspaceLabel(t.workspace, lang)
+                            const auxCalls = Number(t.auxCalls || 0)
+                            const auxTitle = Array.isArray(t.auxTasks) && t.auxTasks.length > 0 ? t.auxTasks.join(', ') : undefined
                             return jsxs('div', {
                               className: `am-task ${t.status}`,
                               children: [
@@ -208,6 +210,9 @@ function HudView({
                                       children: [
                                         jsx('span', { className: 'am-chip', children: wsLabel }),
                                         isNativeMirror ? jsx('span', { className: 'am-chip am-chip-warn', children: tr('nativeMirrorBadge', lang) }) : null,
+                                        !isAsk && auxCalls > 0 ? jsx('span', { className: 'am-chip', title: auxTitle, children: tr('sessAuxBadge', lang, { n: auxCalls }) }) : null,
+                                        !isAsk && t.windowClipped ? jsx('span', { className: 'am-chip am-chip-warn', title: tr('sessWindowClippedTip', lang, { allCost: formatMoney(t.allTimeCostUsd, currency, fx) }), children: tr('sessWindowClippedBadge', lang) }) : null,
+                                        !isAsk && t.reasoningAnomaly ? jsx('span', { className: 'am-chip am-chip-warn', title: tr('sessReasoningAnomalyTip', lang), children: tr('sessReasoningAnomalyBadge', lang) }) : null,
                                         jsx('span', { className: 'am-mono am-ellipsis', children: `${t.agent} · ${fmtTime(t.ts, isHistory)}` })
                                       ]
                                     }),
@@ -244,9 +249,13 @@ function HudView({
                               ]
                             }, t.id)
                           }),
-                          (snap?.tasks?.length || 0) > 14
-                            ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '4px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: 14, total: snap.tasks.length }) }, 'tasks-trunc')
-                            : null
+                          (() => {
+                            const totalTasksCount = Number(snap?.tasksTotal ?? snap?.tasks?.length ?? 0)
+                            const shownTasksCount = Math.min(14, (snap?.tasks || []).length)
+                            return totalTasksCount > shownTasksCount
+                              ? jsx('div', { className: 'am-mono', style: { textAlign: 'center', padding: '4px 0', fontSize: 9.5 }, children: tr('showingTopOf', lang, { shown: shownTasksCount, total: totalTasksCount }) }, 'tasks-trunc')
+                              : null
+                          })()
                         ]
                       : [jsx(PanelState, { status: 'empty', compact: true, emptyText: tr('noTasksData', lang), lang }, 'tasks-empty')]
                   })

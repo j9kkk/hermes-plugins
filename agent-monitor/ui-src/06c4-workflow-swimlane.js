@@ -1017,7 +1017,7 @@ function WorkflowSwimlaneView({
                                     style: { display: 'inline-flex', gap: 4, flexShrink: 0 },
                                     children: [
                                       jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionSafe(run.sessionId, targetProf), children: tr('openChat', lang) }),
-                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf), children: tr('detailBtn', lang) }),
+                                      jsx('button', { type: 'button', className: 'am-btn', onClick: () => openSessionModal(run.sessionId, targetProf, { scoped: false, contextNote: 'workflow' }), children: tr('detailBtn', lang) }),
                                     ],
                                   }) : null,
                                 ],

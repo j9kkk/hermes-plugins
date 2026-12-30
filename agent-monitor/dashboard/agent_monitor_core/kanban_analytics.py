@@ -240,23 +240,42 @@ def compute_kanban_chains_full(
         if prof_k not in profiles_by_sid.get(sid_k, ()):
             profiles_by_sid.setdefault(sid_k, []).append(prof_k)
 
-    def _resolve_seed_prof_sids(sid: str, prof_hint: str = "") -> set[tuple[str, str]]:
+    def _resolve_seed_prof_sids(
+        sid: str,
+        prof_hint: str = "",
+        owner_profile: str = "",
+    ) -> set[tuple[str, str]]:
         if not sid:
             return set()
-        ph = str(prof_hint or "").strip()
-        if ph and ((ph, sid) in by_prof_sid or (ph, sid) in meta_by_prof_sid):
-            return {(ph, sid)}
+        raw_hint = str(prof_hint or "")
+        if raw_hint.strip():
+            # Preserve exact profile identity (including leading whitespace like " Alpha")
+            if (raw_hint, sid) in by_prof_sid or (raw_hint, sid) in meta_by_prof_sid:
+                return {(raw_hint, sid)}
+            return set()
+        raw_owner = str(owner_profile or "")
+        if raw_owner.strip() and (
+            (raw_owner, sid) in by_prof_sid or (raw_owner, sid) in meta_by_prof_sid
+        ):
+            return {(raw_owner, sid)}
         profs = profiles_by_sid.get(sid) or []
         if len(profs) == 1:
             return {(profs[0], sid)}
-        if ph:
-            return {(ph, sid)}
-        return {(p, sid) for p in profs}
+        # Ambiguous bare SID across multiple profiles without exact profile match -> never fan out
+        return set()
 
     task_map: dict[tuple[str, str], dict[str, Any]] = {}
     for t in k_tasks:
         td = dict(t)
-        td["seedSessions"] = _resolve_seed_prof_sids(t["session_id"], t.get("assignee") or "") if t["session_id"] else set()
+        td["seedSessions"] = (
+            _resolve_seed_prof_sids(
+                t["session_id"],
+                t.get("assignee") or "",
+                t.get("owner_profile") or "",
+            )
+            if t["session_id"]
+            else set()
+        )
         td["runs"] = []
         td["children"] = []
         td["parents"] = []
@@ -267,7 +286,14 @@ def compute_kanban_chains_full(
         if t is None:
             continue
         if r["session_id"]:
-            t["seedSessions"].update(_resolve_seed_prof_sids(r["session_id"], r.get("profile") or t.get("assignee") or ""))
+            run_prof = r["profile"] if str(r.get("profile") or "").strip() else (t.get("assignee") or "")
+            t["seedSessions"].update(
+                _resolve_seed_prof_sids(
+                    r["session_id"],
+                    run_prof,
+                    r.get("owner_profile") or t.get("owner_profile") or "",
+                )
+            )
         t["runs"].append(r)
 
     for (prof_k, sid), meta in meta_by_prof_sid.items():

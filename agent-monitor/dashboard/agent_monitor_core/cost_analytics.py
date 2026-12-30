@@ -254,6 +254,8 @@ def _resolve_strict_profile(requested: str, available_profiles: set[str]) -> Opt
 def _summarize_session_detail_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     ordered = sorted(rows, key=lambda r: r["ts"], reverse=True)
     pricing_sources = sorted({str(r.get("pricingSource") or "catalog") for r in ordered})
+    cost_micro = sum(round(float(r["costUsd"]) * COST_UNIT_SCALE) for r in ordered)
+    sav_micro = sum(round(float(r["cacheSavingsUsd"]) * COST_UNIT_SCALE) for r in ordered)
     return {
         "totalTaskRows": len(ordered),
         "totalApiCalls": sum(r["apiCalls"] for r in ordered),
@@ -265,8 +267,8 @@ def _summarize_session_detail_rows(rows: list[dict[str, Any]]) -> dict[str, Any]
         "totalReasoningTokens": sum(r["reasoningTokens"] for r in ordered),
         "reasoningAnomalyCount": sum(1 for r in ordered if r.get("reasoningAnomaly")),
         "pricingSources": pricing_sources,
-        "totalCostUsd": round(sum(r["costUsd"] for r in ordered), 4),
-        "totalCacheSavingsUsd": round(sum(r["cacheSavingsUsd"] for r in ordered), 4),
+        "totalCostUsd": round(cost_micro / float(COST_UNIT_SCALE), 6),
+        "totalCacheSavingsUsd": round(sav_micro / float(COST_UNIT_SCALE), 6),
         "tasks": ordered[:60],
     }
 
@@ -513,7 +515,11 @@ def get_cost_summary(
     )
     cached = store._lru_get(store._analytics_cache, ck)
     if cached is not None:
-        return {**cached, "filters": filters, "usdToCny": store.pricing.get_fx_rate()}
+        return {
+            **cached,
+            "filters": {**filters, "bucketMs": cached["filters"]["bucketMs"]},
+            "usdToCny": store.pricing.get_fx_rate(),
+        }
 
     rows = filter_usage(snap["usageRecords"], filters)
 
